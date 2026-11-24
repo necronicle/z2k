@@ -481,13 +481,64 @@ printf '\n=== Autopilot shell mutants (config_official & S99) ===\n'
 
 autopilot_sh_mutant "autopilot-cfg: Z2K_YT_AUTOPILOT=0 fails to pass :autopilot=0 to preflight" \
     'lib/config_official.sh' \
-    '[ "$Z2K_YT_AUTOPILOT" = "0" ] && Z2K_PREFLIGHT_STEP="${Z2K_PREFLIGHT_STEP}:autopilot=0"' \
+    'Z2K_PREFLIGHT_STEP="${Z2K_PREFLIGHT_STEP}:autopilot=0"' \
     ':'
 
 autopilot_sh_mutant "autopilot-s99: stall_guard dropped from TCP:443 NAT masquerade rule" \
     'files/S99zapret2.new' \
     '*--lua-desync=z2k_preflight*|*--lua-desync=z2k_autopilot_stall_guard*)' \
     '*--lua-desync=z2k_preflight*)'
+
+_drain
+
+# ---------------------------------------------------------------------------
+# Webpanel CGI mutants — webpanel/cgi/actions.sh against test_webpanel_autopilot.sh
+# ---------------------------------------------------------------------------
+mkdir -p "$WORK/wp-base/webpanel/cgi" "$WORK/wp-base/lib" "$WORK/wp-base/files/lua" "$WORK/wp-base/tests/lib"
+cp "$ROOT/webpanel/cgi/api.sh" "$ROOT/webpanel/cgi/auth.sh" "$ROOT/webpanel/cgi/actions.sh" "$WORK/wp-base/webpanel/cgi/"
+cp "$ROOT/lib/config_official.sh" "$ROOT/lib/utils.sh" "$WORK/wp-base/lib/"
+cp "$ROOT"/files/lua/*.lua "$WORK/wp-base/files/lua/"
+cp "$ROOT/tests/lib/common.sh" "$ROOT/tests/lib/nfqws2_flatten.awk" "$WORK/wp-base/tests/lib/"
+cp "$ROOT/tests/test_webpanel_autopilot.sh" "$WORK/wp-base/tests/"
+if ! sh "$WORK/wp-base/tests/test_webpanel_autopilot.sh" > "$WORK/wp-baseline.log" 2>&1; then
+    cat "$WORK/wp-baseline.log"
+    printf 'Unmodified webpanel autopilot fixture failed\n' >&2
+    exit 1
+fi
+
+wp_mutant() {
+    desc="$1"; from="$2"; to="$3"
+    _mut_start; _id="$MUT_SEQ"; _dir="$WORK/wp.$_id"
+    (
+        cp -R "$WORK/wp-base" "$_dir"
+        if ! grep -qF "$from" "$_dir/webpanel/cgi/actions.sh"; then
+            printf 'stale\t%s (якорь не найден — мутант протух)\n' "$desc" > "$VERD/$_id"
+            exit 0
+        fi
+        python3 - "$_dir/webpanel/cgi/actions.sh" "$from" "$to" <<'PY6'
+import sys
+path, frm, to = sys.argv[1], sys.argv[2], sys.argv[3]
+s = open(path, encoding='utf-8').read()
+assert frm in s, "anchor not found"
+open(path, 'w', encoding='utf-8').write(s.replace(frm, to, 1))
+PY6
+        if sh "$_dir/tests/test_webpanel_autopilot.sh" >/dev/null 2>&1; then
+            printf 'fail\t%s\n' "$desc" > "$VERD/$_id"
+        else
+            printf 'pass\t%s\n' "$desc" > "$VERD/$_id"
+        fi
+    ) &
+}
+
+printf '\n=== Webpanel CGI mutants (actions.sh) ===\n'
+
+wp_mutant "webpanel: enabling yt-autopilot fails to restore Z2K_GV_SERVER_REPLY2=1" \
+    '    if [ "$want" != "0" ]; then
+        set_flag "Z2K_GV_SERVER_REPLY2" "1" "$CONFIG_FILE" || return 1
+    fi' \
+    '    if false && [ "$want" != "0" ]; then
+        set_flag "Z2K_GV_SERVER_REPLY2" "1" "$CONFIG_FILE" || return 1
+    fi'
 
 _drain
 
