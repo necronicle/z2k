@@ -468,6 +468,15 @@ export function renderCredits() {
           до сообщения «проверил, теперь работает».
         </p>
       </div>
+      <div class="card credits-card sponsor-card">
+        <div class="credits-badge sponsor-badge">${_icons.heart} Спонсор проекта</div>
+        <div class="credits-name">За нашу Советскую Родину</div>
+        <p class="desc">
+          Товарищ, твою радиограмму получили. Точки, тире и перевод на серверы —
+          всё дошло! Спасибо от команды z2k и от тех, чьё «мам, я дома» сегодня
+          пролетит через туннель.
+        </p>
+      </div>
     </div>
   `;
 }

@@ -62,6 +62,7 @@ show_main_menu() {
 |  Шулепов Александр, Андрюшка, Marshmalick,        |
 |  Mustang, Роман Борисович, zelenewruan, Den       |
 |  WanTBeeR, Kurdt_Kobain, Сергей                   |
+|  За нашу Советскую Родину                         |
 +===================================================+
 
 MENU
