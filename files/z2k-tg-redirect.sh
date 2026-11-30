@@ -162,7 +162,8 @@ z2k_tg_remove_rules6() {
 # Install both REDIRECT rules with verify-retry. Returns 0 only when both
 # rules are confirmed present.
 z2k_tg_ensure_rules() {
-    z2k_tg_udp_down
+    # UDP-маршрут здесь НЕ снимается: TCP-правила чинят и сторож, и NDM-хук,
+    # а маршрут UDP живёт по готовности своей сессии (ensure/down зовёт клиент).
     z2k_tg_ensure_ipset || return 1
     z2k_tg_ensure_rules6   # best-effort v6 fast-reject; does not gate v4 success
     _retry=0
