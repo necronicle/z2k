@@ -1767,7 +1767,7 @@ generate_nfqws2_opt_from_strategies() {
     local tg_voice_flag
     tg_voice_flag=$(safe_config_read Z2K_CATEGORY_TG_VOICE "${ZAPRET2_DIR:-/opt/zapret2}/config" 1)
     if [ "$tg_voice_flag" != 0 ] && [ -s "${lists_dir}/telegram_ips.txt" ]; then
-        telegram_udp="--filter-udp=443 --ipset=${lists_dir}/telegram_ips.txt --in-range=a --out-range=a --payload=all --lua-desync=circular:fails=3:time=60:udp_in=1:udp_out=4:key=tg_voice:hostkey=z2k_nohost_key --lua-desync=fake:payload=all:blob=quic5:repeats=4:strategy=1 --lua-desync=fake:payload=all:blob=0x00:repeats=6:strategy=2 --lua-desync=udplen:increment=8:strategy=3 --lua-desync=fake:payload=all:blob=quic5:repeats=2:ipfrag:ipfrag_pos_udp=8:strategy=4"
+        telegram_udp="--filter-udp=443 --ipset=${lists_dir}/telegram_ips.txt --in-range=a --out-range=a --payload=all --lua-desync=circular:fails=3:time=60:udp_in=1:udp_out=4:key=tg_voice:hostkey=z2k_nohost_key --lua-desync=fake:payload=all:blob=quic5:repeats=4:strategy=1 --lua-desync=fake:payload=all:blob=0x00:repeats=6:strategy=2 --lua-desync=udplen:payload=all:increment=8:strategy=3 --lua-desync=fake:payload=all:blob=quic5:repeats=2:ipfrag:ipfrag_pos_udp=8:strategy=4"
         nfqws2_opt_lines="$nfqws2_opt_lines$telegram_udp --new\\n"
     fi
 
@@ -2345,10 +2345,11 @@ create_official_config() {
     fi
 
     # Сохранить пользовательские настройки из существующего конфига
-    local saved_category_youtube saved_category_rkn saved_category_voice
+    local saved_category_youtube saved_category_rkn saved_category_voice saved_category_tg_voice
     saved_category_youtube=$(safe_config_read Z2K_CATEGORY_YOUTUBE "$config_file" 1)
     saved_category_rkn=$(safe_config_read Z2K_CATEGORY_RKN "$config_file" 1)
     saved_category_voice=$(safe_config_read Z2K_CATEGORY_DISCORD_VOICE "$config_file" 1)
+    saved_category_tg_voice=$(safe_config_read Z2K_CATEGORY_TG_VOICE "$config_file" 1)
     local saved_GAME_WARP_ENABLED="0"
     local saved_TG_PROXY_USER_DISABLED="0"
     local saved_ENABLED="1"
@@ -2542,6 +2543,7 @@ Z2K_AUTOHOSTLIST=${saved_Z2K_AUTOHOSTLIST}
 Z2K_CATEGORY_YOUTUBE=${saved_category_youtube}
 Z2K_CATEGORY_RKN=${saved_category_rkn}
 Z2K_CATEGORY_DISCORD_VOICE=${saved_category_voice}
+Z2K_CATEGORY_TG_VOICE=${saved_category_tg_voice}
 
 # Пороги детектора автохостлиста. Действуют только при Z2K_AUTOHOSTLIST=1.
 # Закомментировано = значение по умолчанию самого движка (показано справа).
