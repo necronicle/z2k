@@ -1,0 +1,49 @@
+#!/bin/sh
+# /opt/etc/init.d/S97z2k-tg-udp-route
+#
+# Селективная маршрутизация UDP к подсетям Telegram в TUN туннеля (z2ktg0).
+# Работает только совместно с клиентом, запущенным с --telegram-udp:
+# без TUN скрипт ничего не делает и ничего не ломает.
+#
+# Ставится при установке рядом с S98tg-tunnel; стартует после него.
+
+export PATH=/opt/sbin:/opt/bin:/sbin:/usr/sbin:/bin:/usr/bin
+
+SCRIPT="/opt/zapret2/z2k-tg-udp-route.sh"
+SDA="/opt/sbin/start-stop-daemon"
+PIDF="/var/run/z2k-tg-udp-route.pid"
+
+case "$1" in
+    start)
+        [ -x "$SCRIPT" ] || { echo "z2k-tg-udp-route: $SCRIPT not found"; exit 1; }
+        "$SCRIPT" once
+        if [ -x "$SDA" ]; then
+            $SDA -S -b -x "$SCRIPT" -m -p "$PIDF" -- daemon
+        else
+            "$SCRIPT" daemon &
+        fi
+        ;;
+    stop)
+        if [ -x "$SDA" ]; then
+            $SDA -K -p "$PIDF" 2>/dev/null
+        fi
+        [ -f "$PIDF" ] && kill "$(cat "$PIDF" 2>/dev/null)" 2>/dev/null
+        "$SCRIPT" stop
+        ;;
+    restart)
+        "$0" stop
+        sleep 1
+        "$0" start
+        ;;
+    status)
+        if [ -f "$PIDF" ] && kill -0 "$(cat "$PIDF" 2>/dev/null)" 2>/dev/null; then
+            echo "z2k-tg-udp-route: running (pid $(cat "$PIDF"))"
+        else
+            echo "z2k-tg-udp-route: stopped"
+        fi
+        ;;
+    *)
+        echo "usage: $0 {start|stop|restart|status}"
+        exit 2
+        ;;
+esac

@@ -1,0 +1,13 @@
+# Рендер pcap (IP релея обезличен как <relay-ip>)
+15:36:01.057419 ens192 Out IP <relay-ip>.59121 > 91.108.9.58.596: UDP, length 48
+15:36:01.257974 ens192 Out IP <relay-ip>.34335 > 91.108.9.58.596: UDP, length 48
+15:36:01.458033 ens192 Out IP <relay-ip>.51238 > 91.108.9.58.596: UDP, length 48
+15:36:01.660998 ens192 Out IP <relay-ip>.51410 > 91.108.9.58.596: UDP, length 48
+15:36:01.860357 ens192 Out IP <relay-ip>.48254 > 91.108.9.58.596: UDP, length 48
+15:36:02.061140 ens192 Out IP <relay-ip>.44981 > 91.108.9.58.596: UDP, length 48
+15:36:02.264610 ens192 Out IP <relay-ip>.58223 > 91.108.9.58.596: UDP, length 48
+15:36:02.462372 ens192 Out IP <relay-ip>.53183 > 91.108.9.58.596: UDP, length 48
+15:36:02.669014 ens192 Out IP <relay-ip>.40836 > 91.108.9.58.596: UDP, length 48
+15:36:02.865569 ens192 Out IP <relay-ip>.33269 > 91.108.9.58.596: UDP, length 48
+15:36:03.081526 ens192 Out IP <relay-ip>.40702 > 91.108.9.58.596: UDP, length 48
+15:36:03.267367 ens192 Out IP <relay-ip>.48864 > 91.108.9.58.596: UDP, length 48
