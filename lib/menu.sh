@@ -662,13 +662,24 @@ menu_check_updates() {
         return 1
     fi
 
-    # Branch gate — only z2k-enhanced participates
+    # Branch gate — only z2k-enhanced participates.
+    # Отказы не склеиваем: «метки нет» (установка не помечена) и «ветка другая»
+    # (например master) требуют от человека разных действий. Раньше оба случая
+    # печатались одной строкой про z2k-enhanced, а в логе обновления и вовсе
+    # молчали.
     local branch_file="${ZAPRET2_DIR}/.z2k-branch"
-    local branch="unknown"
-    [ -f "$branch_file" ] && branch=$(cat "$branch_file" 2>/dev/null)
+    local branch=""
+    [ -f "$branch_file" ] && branch=$(tr -d ' \t\r\n' < "$branch_file" 2>/dev/null)
     if [ "$branch" != "z2k-enhanced" ]; then
-        print_warning "Авто-обновление работает только на ветке z2k-enhanced."
-        print_info "Текущая ветка: ${branch}"
+        if [ ! -f "$branch_file" ]; then
+            print_warning "Авто-обновление работает только на ветке z2k-enhanced: файла метки ${branch_file} нет — установка не помечена веткой."
+            print_info "Создать метку: echo z2k-enhanced > ${branch_file}"
+        elif [ -z "$branch" ]; then
+            print_warning "Авто-обновление работает только на ветке z2k-enhanced: файл ${branch_file} пуст."
+        else
+            print_warning "Авто-обновление работает только на ветке z2k-enhanced."
+            print_info "Текущая ветка: ${branch}"
+        fi
         pause
         return 0
     fi
