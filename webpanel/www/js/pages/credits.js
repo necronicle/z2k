@@ -477,6 +477,14 @@ export function renderCredits() {
           пролетит через туннель.
         </p>
       </div>
+      <div class="card credits-card sponsor-card">
+        <div class="credits-badge sponsor-badge">${_icons.heart} Спонсор проекта</div>
+        <div class="credits-name">здесь был Серж</div>
+        <p class="desc">
+          Серж, спасибо за донат! Надпись оставляем тут. Даже если сбросить роутер
+          до заводских и поставить z2k заново, всё равно будет видно, кто здесь был.
+        </p>
+      </div>
     </div>
   `;
 }
