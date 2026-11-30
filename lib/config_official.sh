@@ -1760,6 +1760,17 @@ generate_nfqws2_opt_from_strategies() {
     # + hostkey=z2k_nohost_key for stable hostless rotation keying)
     [ "$category_voice" = 0 ] || nfqws2_opt_lines="$nfqws2_opt_lines$discord_udp --new\\n"
 
+    # Звонки Telegram: голос идёт отдельным UDP/443 к тем же DC и в туннель
+    # (tcp/443 → :1443) не попадает, поэтому обход по hostlist его не видит.
+    # Пул по адресам назначения из lists/telegram_ips.txt: фильтр --ipset,
+    # чужой UDP не задевается. Выключается флагом Z2K_CATEGORY_TG_VOICE=0.
+    local tg_voice_flag
+    tg_voice_flag=$(safe_config_read Z2K_CATEGORY_TG_VOICE "${ZAPRET2_DIR:-/opt/zapret2}/config" 1)
+    if [ "$tg_voice_flag" != 0 ] && [ -s "${lists_dir}/telegram_ips.txt" ]; then
+        telegram_udp="--filter-udp=443 --ipset=${lists_dir}/telegram_ips.txt --in-range=a --out-range=a --payload=all --lua-desync=circular:fails=3:time=60:udp_in=1:udp_out=4:key=tg_voice:hostkey=z2k_nohost_key --lua-desync=fake:payload=all:blob=quic5:repeats=4:strategy=1 --lua-desync=fake:payload=all:blob=0x00:repeats=6:strategy=2 --lua-desync=udplen:increment=8:strategy=3 --lua-desync=fake:payload=all:blob=quic5:repeats=2:ipfrag:ipfrag_pos_udp=8:strategy=4"
+        nfqws2_opt_lines="$nfqws2_opt_lines$telegram_udp --new\\n"
+    fi
+
     # Здесь стоял webrtc_bypass — пустой профиль udp/1024-65535 × l7=stun,
     # который ничего не десинкал и служил щитом: он ловил P2P-STUN (WebRTC в
     # браузере, peer-to-peer голос Discord) РАНЬШЕ широкого профиля game_udp,
