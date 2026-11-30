@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "branch": "z2k-enhanced",
-  "seq": 195,
-  "current": "p-88.17",
+  "seq": 196,
+  "current": "p-88.18",
   "install_map": {
   "common/ipt.sh": ["/opt/zapret2/common/ipt.sh"],
   "files/000-zapret2.sh": ["/opt/etc/ndm/netfilter.d/000-zapret2.sh"],
@@ -240,7 +240,7 @@
   "lib/config.sh": "48ce8a12848dc893ff8b102dc607f9079369b17132a440971dd29870ae852614",
   "lib/config_official.sh": "d82339df81f1e37098639ef9c04e4c776e80896f383228ff7c2a3c832664fbb9",
   "lib/install.sh": "a40948a691304c5a6cd641faaba29a77d0cfcecef10e4674345ffea8a0c88ee3",
-  "lib/menu.sh": "4b504f25612c1999579a7d44b3b53dc786a3560171f859f8cfdd4c465b257549",
+  "lib/menu.sh": "fd9bea8dd264e3c123a2624efedc4918a5eea448471b41831ac5416173ef3ed5",
   "lib/strategies.sh": "87f1ced9815120a019ef1f7f9256e212ca8e32374ea213fd1fc839e3e51fa705",
   "lib/utils.sh": "a7fbfcfb5935f3571b1849e7a60c2dc5f65479fdc65e8208e98d18c6d6a8aff4",
   "lib/wan.sh": "7f66e83516031bf66ea5f185804e0c90442507d7a75c95a7bc27f6b86d639129",
@@ -284,7 +284,7 @@
   "webpanel/www/fonts/FiraSans-600-latin.woff2": "f3cc7b2756c566cf8172bfd269d805c4a1eb953f6b6ce8bf2b2ddf49c5422189",
   "webpanel/www/fonts/FiraSans-700-cyrillic.woff2": "42a8013e902099b563e434d3ccb3bed87ff6d6af8d80fe51ff203f2ac487673b",
   "webpanel/www/fonts/FiraSans-700-latin.woff2": "811e73619cc2909792e8fa134c8d1ed714b898310dd4cc218fc29e40a5dc2890",
-  "webpanel/www/index.html": "c580420191958f59796354fd8548fed4ec1e08c2a33766efa900747da5f03b64",
+  "webpanel/www/index.html": "0bd0d18559b4466a427217c2802f290aa792971f88e72c0d5ddac74786217a57",
   "webpanel/www/js/chrome.js": "3e2217758cde6d87f4809aaf65c4aafca582b936d9c53b19abb4adac1479fdef",
   "webpanel/www/js/core/api.js": "eaa798b49c02373a1cffcdee447587f9969194323dd5471ac74a07d4af7b235f",
   "webpanel/www/js/core/auth.js": "7afe5b139737783402f45fb654b9383b24d68779aae93a0f5f1847608252ad8c",
@@ -295,7 +295,7 @@
   "webpanel/www/js/core/toast.js": "21b8373e69aeff39e6fa2ac5f2427899786506a50ba1937da60d9ec16c6e3bf0",
   "webpanel/www/js/core/whitelist.js": "f05e2250c94649848185f6b12e45d5fb382b3ca106a773550db1675d0e830318",
   "webpanel/www/js/job.js": "b56b81ae5415563cd4789923849a480b99cfd3dfcf9cb21c3447f258c30330be",
-  "webpanel/www/js/pages/credits.js": "3f82b0e58dbb40c101fcb3e11b8db52919f302a76e2c6c9c01b4a971e0f1e737",
+  "webpanel/www/js/pages/credits.js": "319d0f003b7c0add54bc2877d653f7454723e70fd67d16f3a86e30dacb9d1a37",
   "webpanel/www/js/pages/dashboard.js": "4eff0ff0a6e031515974c4402fcfb2fb280c1327ed3bf931644a30d9816d6ae9",
   "webpanel/www/js/pages/diag.js": "01e1d83a7f2d500a9349d714beabdcac1f4a74c6878540d35a0b25a15b4ccaec",
   "webpanel/www/js/pages/exclude.js": "aea5eb43aa4e3759fcdd7356b88dd016a2e8bf1160de2c624555147ca412fadd",
@@ -676,6 +676,7 @@
 {"v": "p-88.13", "type": "patch", "ts": "2026-11-22T18:26:07Z", "ref": "p-88.13", "desc": "Роутер теперь учитывает адреса видеосерверов YouTube, когда устройство обращается к внешнему DNS-серверу по UDP. Исправили проверку DNS по IPv6 и через TLS. Добавили Сергея в благодарности за поддержку проекта.", "changed_files": ["webpanel/www/index.html", "files/S99zapret2.new", "files/z2k-dns-check.sh", "lib/menu.sh", "webpanel/cgi/actions.sh", "webpanel/www/js/pages/credits.js", "z2k-detect/builds/z2k-detect-linux-386", "z2k-detect/builds/z2k-detect-linux-amd64", "z2k-detect/builds/z2k-detect-linux-arm", "z2k-detect/builds/z2k-detect-linux-arm64", "z2k-detect/builds/z2k-detect-linux-mips", "z2k-detect/builds/z2k-detect-linux-mips64le", "z2k-detect/builds/z2k-detect-linux-mipsle", "z2k-detect/builds/z2k-detect-linux-ppc64", "z2k-detect/builds/z2k-detect-linux-riscv64", "UPDATES.json"], "steps": ["refresh-binaries", "restart-service"], "full_install": false},
 {"v": "p-88.15", "type": "patch", "ts": "2026-11-23T09:24:54Z", "ref": "p-88.15", "desc": "Обновили инструкции по настройкам видео YouTube и добавили подсказку по сортировке стратегий по возрасту.", "changed_files": ["webpanel/www/index.html", "webpanel/www/js/pages/strategies.js", "UPDATES.json"], "steps": [], "full_install": false},
 {"v": "p-88.16", "type": "patch", "ts": "2026-11-24T06:46:19Z", "ref": "p-88.16", "desc": "Контрольный выпуск. Только попробуй пожаловаться, что эта версия хоть что-то сломала. Ведь в этой версии ничего не менялось. Иди читай документацию, а не ной.", "changed_files": ["webpanel/www/index.html", "UPDATES.json"], "steps": [], "full_install": false},
-{"v": "p-88.17", "type": "patch", "ts": "2026-11-30T14:39:44Z", "ref": "p-88.17", "desc": "Добавили «За нашу Советскую Родину» в благодарности проекта.", "changed_files": ["webpanel/www/index.html", "lib/menu.sh", "webpanel/www/js/pages/credits.js", "UPDATES.json"], "steps": [], "full_install": false}
+{"v": "p-88.17", "type": "patch", "ts": "2026-11-30T14:39:44Z", "ref": "p-88.17", "desc": "Добавили «За нашу Советскую Родину» в благодарности проекта.", "changed_files": ["webpanel/www/index.html", "lib/menu.sh", "webpanel/www/js/pages/credits.js", "UPDATES.json"], "steps": [], "full_install": false},
+{"v": "p-88.18", "type": "patch", "ts": "2026-11-30T19:48:11Z", "ref": "p-88.18", "desc": "Добавили «здесь был Серж» в благодарности проекта.", "changed_files": ["webpanel/www/index.html", "lib/menu.sh", "webpanel/www/js/pages/credits.js", "UPDATES.json"], "steps": [], "full_install": false}
   ]
 }
