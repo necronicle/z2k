@@ -397,7 +397,7 @@ warp_excl_load() {
     mv -f "$tmp" "$WARP_DOMAINS_EXCL"
 }
 
-warp_ipset_all() {
+warp_ipset_apply() {
     warp_ipset_load || return 1
     warp_domains_load || return 1
     warp_excl_load || return 1
@@ -406,6 +406,20 @@ warp_ipset_all() {
         { warp_sets6_ensure && warp_ipset6_load && warp_excl6_load; } || _wlog "IPv6: адреса из списков не загружены"
     fi
     warp_policy_sync
+}
+
+# An existing destination set may be empty after a failed restore. Record the
+# failure so selfheal can retry without treating intentionally empty lists as errors.
+warp_ipset_all() {
+    local pending="${WARP_DOMAINS}.reload-pending"
+    mkdir -p "$(dirname "$pending")" && touch "$pending" || return 1
+    if warp_ipset_apply; then
+        rm -f "$pending"
+        return $?
+    fi
+    # A concurrent successful refresh may have cleared the marker while we ran.
+    touch "$pending"
+    return 1
 }
 
 # The target Keenetic kernel does not support hash:net,net. The observer uses
@@ -1620,9 +1634,13 @@ warp_selfheal() {
     fi
     warp_daemon_running || { warp_note_death; sh "$WARP_INIT" start >/dev/null 2>&1; return 0; }
     if warp_ready; then
-        ipset list -n "$WARP_IPSET" >/dev/null 2>&1 || warp_ipset_all
+        local reload_failed=0
+        if [ -f "${WARP_DOMAINS}.reload-pending" ] || ! ipset list -n "$WARP_IPSET" >/dev/null 2>&1; then
+            warp_ipset_all || reload_failed=1
+        fi
         warp_pbr_up || return 1
         warp_forward_ensure
+        return "$reload_failed"
     else
         warp_pbr_down            # fail open: напрямую лучше, чем в чёрную дыру
     fi

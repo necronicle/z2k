@@ -78,8 +78,12 @@ cat > "$SB/bin/ipset" <<EOF
 echo "\$*" >> "$SB/ipset.log"
 case "\$1" in
     restore)
-        cat >> "$SB/ipset.log"
+        cat > "$SB/ipset.restore"
+        cat "$SB/ipset.restore" >> "$SB/ipset.log"
         [ -f "$SB/ipset.fail" ] && exit 1
+        ;;
+    swap)
+        [ "\$2" = z2k_warp_new ] && cp "$SB/ipset.restore" "$SB/ipset.destinations"
         ;;
     list)
         [ "\$2" = -n ] && [ -z "\$3" ] && { [ -f "$SB/client-set" ] && echo z2kd_192.168.1.10; [ -f "$SB/client-set6" ] && echo z2kd6_192.168.1.10; exit 0; }
@@ -285,12 +289,30 @@ assert_eq "automatic recovery: disabled flag stays 0" "0" "$(flag)"
 assert_eq "automatic recovery: disabled WARP does not touch ipset" "no" "$([ -e "$SB/ipset.log" ] && echo yes || echo no)"
 printf 'GAME_WARP_ENABLED=1\n' > "$SB/z2k/config"
 touch "$SB/ipset.fail"
+: > "$SB/ipset.destinations"
 rc=0; W enable --if-idle >/dev/null 2>&1 || rc=$?
 assert_eq "automatic recovery: ipset failure returns 1" "1" "$rc"
 assert_eq "automatic recovery: ipset failure preserves enabled flag" "1" "$(flag)"
 assert_eq "automatic recovery: ipset failure is logged" "yes" \
     "$(grep -q 'Automatic restore failed' "$SB/logger.log" 2>/dev/null && echo yes || echo no)"
+assert_eq "automatic recovery: failed restore leaves destination set empty" "no" "$([ -s "$SB/ipset.destinations" ] && echo yes || echo no)"
+ready true ""
+touch "$SB/s51.running"
+rc=0; W selfheal >/dev/null 2>&1 || rc=$?
+assert_eq "automatic recovery: selfheal reports repeated failure" "1" "$rc"
 rm -f "$SB/ipset.fail"
+rc=0; W selfheal >/dev/null 2>&1 || rc=$?
+assert_eq "automatic recovery: selfheal succeeds once failure clears" "0" "$rc"
+assert_eq "automatic recovery: selfheal restores the selected subnet" "yes" \
+    "$(grep -qx 'add z2k_warp_new 1.2.3.0/24 -exist' "$SB/ipset.destinations" && echo yes || echo no)"
+: > "$SB/z2k/lists/warp/my.txt"
+rc=0; W ipset >/dev/null 2>&1 || rc=$?
+assert_eq "automatic recovery: valid empty list is applied successfully" "0" "$rc"
+clearlogs
+W selfheal >/dev/null 2>&1
+assert_eq "automatic recovery: valid empty list stays empty" "no" "$([ -s "$SB/ipset.destinations" ] && echo yes || echo no)"
+assert_eq "automatic recovery: valid empty list is not reloaded" "0" "$(grep -c '^create z2k_warp_new ' "$SB/ipset.log")"
+printf '1.2.3.0/24\n' > "$SB/z2k/lists/warp/my.txt"
 
 # ---------- disable ----------
 ready true ""; W enable >/dev/null 2>&1; clearlogs
