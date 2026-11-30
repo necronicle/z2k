@@ -131,6 +131,9 @@ start() {
         done
     fi
     echo "Starting tg-tunnel supervisor..."
+    # Маркер готовности UDP-сессии (/tmp/z2k-log/tg-udp.ready) пишет клиент —
+    # каталог должен существовать до его старта.
+    mkdir -p /tmp/z2k-log 2>/dev/null || true
     # SUPERVISOR loop (s6/runit pattern in shell — Entware has no systemd/procd).
     # The pidfile holds the SUPERVISOR (parent of the daemon); it respawns the
     # daemon on exit with capped backoff so a transient relay drop can't leave
@@ -154,6 +157,13 @@ start() {
             wss://213.176.74.63.nip.io/ws) _ru="wss://85.192.60.175.nip.io/ws" ;;
         esac
         [ -n "$_ru" ] && TUNNEL_FLAGS="$TUNNEL_FLAGS --tunnel-url=$_ru"
+        # UDP-транспорт для звонков Telegram: отдельная аутентифицированная
+        # сессия к релею (udp-v1) и TUN z2ktg0. По умолчанию ВЫКЛЮЧЕН —
+        # включается только явным Z2K_TG_UDP_RELAY=1. Маршрут к готовности
+        # сессии привязывает сам клиент (маркер + z2k_tg_udp_ensure/down),
+        # отдельного сторожа нет.
+        _udp=$(awk -F= '/^Z2K_TG_UDP_RELAY=/ {gsub(/[" ]/,"",$2); print $2; exit}' /opt/zapret2/config 2>/dev/null)
+        [ "${_udp:-0}" = 1 ] && TUNNEL_FLAGS="$TUNNEL_FLAGS --telegram-udp"
     fi
     _sup_gen="$(date +%s 2>/dev/null || echo 0).$$"
     echo "$_sup_gen" > "$GENFILE" 2>/dev/null

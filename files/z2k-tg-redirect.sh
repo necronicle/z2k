@@ -227,6 +227,50 @@ _z2k_tg_udp_remove_legacy_policy() {
     while ip "$1" rule del pref "$Z2K_TG_UDP_PREF" fwmark "$Z2K_TG_UDP_MARK/$Z2K_TG_UDP_MARK" table "$Z2K_TG_UDP_TABLE" 2>/dev/null; do :; done
 }
 
+# Install the UDP path. Mirrors _z2k_tg_udp_family_down exactly, in reverse
+# order: the LAN diverting rule goes in LAST so that traffic is never steered
+# into a half-built return path.
+_z2k_tg_udp_family_up() {
+    local fam="$1" set="$2" cmd="$3"
+    ip "$fam" route replace default dev "$Z2K_TG_UDP_IF" table "$Z2K_TG_UDP_TABLE" || return 1
+    ip "$fam" rule show | grep -q "fwmark $Z2K_TG_UDP_MARK.*lookup $Z2K_TG_UDP_TABLE" || \
+        ip "$fam" rule add pref "$Z2K_TG_UDP_PREF" fwmark "$Z2K_TG_UDP_MARK/$Z2K_TG_UDP_MARK" table "$Z2K_TG_UDP_TABLE" || return 1
+    "$cmd" -t mangle -N Z2K_TG_UDP 2>/dev/null || true
+    "$cmd" -t mangle -C Z2K_TG_UDP -j MARK --set-xmark "$Z2K_TG_UDP_MARK/$Z2K_TG_UDP_MARK" || \
+        "$cmd" -t mangle -A Z2K_TG_UDP -j MARK --set-xmark "$Z2K_TG_UDP_MARK/$Z2K_TG_UDP_MARK" || return 1
+    "$cmd" -t mangle -C Z2K_TG_UDP -j ACCEPT || "$cmd" -t mangle -A Z2K_TG_UDP -j ACCEPT || return 1
+    # Skip NDM acceleration/routing mark changes for these packets.
+    "$cmd" -t mangle -C PREROUTING -i "$Z2K_TG_UDP_IF" -j ACCEPT || \
+        "$cmd" -t mangle -I PREROUTING 1 -i "$Z2K_TG_UDP_IF" -j ACCEPT || return 1
+    "$cmd" -C FORWARD -o "$Z2K_TG_UDP_IF" -p udp -m set --match-set "$set" dst -j ACCEPT || \
+        "$cmd" -I FORWARD 1 -o "$Z2K_TG_UDP_IF" -p udp -m set --match-set "$set" dst -j ACCEPT || return 1
+    "$cmd" -C FORWARD -i "$Z2K_TG_UDP_IF" -p udp -m set --match-set "$set" src -m conntrack --ctstate ESTABLISHED -j ACCEPT || \
+        "$cmd" -I FORWARD 1 -i "$Z2K_TG_UDP_IF" -p udp -m set --match-set "$set" src -m conntrack --ctstate ESTABLISHED -j ACCEPT || return 1
+    # Keep LAN source tuples intact; NDM otherwise masquerades non-LAN egress.
+    "$cmd" -t nat -C POSTROUTING -o "$Z2K_TG_UDP_IF" -j ACCEPT || \
+        "$cmd" -t nat -I POSTROUTING 1 -o "$Z2K_TG_UDP_IF" -j ACCEPT || return 1
+    "$cmd" -t mangle -C PREROUTING -i br+ -p udp -m set --match-set "$set" dst -j Z2K_TG_UDP || \
+        "$cmd" -t mangle -I PREROUTING 1 -i br+ -p udp -m set --match-set "$set" dst -j Z2K_TG_UDP || return 1
+}
+
+# The readiness marker is written by the client itself once its UDP WSS session
+# is authenticated, and removed when that session ends. No daemon polls it: the
+# client calls ensure/down on the transition, so the route exists exactly while
+# the transport does.
+_z2k_tg_udp_ensure_unlocked() {
+    [ -f "$Z2K_TG_UDP_READY" ] || return 0
+    ip link show "$Z2K_TG_UDP_IF" >/dev/null 2>&1 || { _z2k_tg_udp_down_unlocked; return 1; }
+    ip link set "$Z2K_TG_UDP_IF" mtu 1500 up || return 1
+    # No global rp_filter changes. Replies arrive from a virtual interface.
+    [ ! -e "/proc/sys/net/ipv4/conf/$Z2K_TG_UDP_IF/rp_filter" ] || \
+        echo 0 > "/proc/sys/net/ipv4/conf/$Z2K_TG_UDP_IF/rp_filter"
+    z2k_tg_ensure_ipset && z2k_tg_ensure_ipset6 && \
+        _z2k_tg_udp_family_up -4 "$Z2K_TG_SET" _z2k_tg_ipt && \
+        _z2k_tg_udp_family_up -6 "$Z2K_TG_SET6" _z2k_tg_ipt6 && return 0
+    _z2k_tg_udp_down_unlocked
+    return 1
+}
+
 _z2k_tg_udp_family_down() {
     local fam="$1" set="$2" cmd="$3"
     while "$cmd" -t mangle -C PREROUTING -i br+ -p udp -m set --match-set "$set" dst -j Z2K_TG_UDP; do
@@ -257,10 +301,38 @@ _z2k_tg_udp_down_unlocked() {
     rm -f "$Z2K_TG_UDP_READY"
 }
 
-z2k_tg_udp_down() { _z2k_tg_udp_down_unlocked; }
-# Compatibility with a hook/supervisor already running during file replacement.
-z2k_tg_udp_ensure() { z2k_tg_udp_down; }
-z2k_tg_udp_enabled() { return 1; }
+# NDM, the TCP helper and the client can repair at once. Serialize the whole
+# rule transaction, not individual xtables commands. Entware has no flock.
+_z2k_tg_udp_locked() (
+    lock="${Z2K_TG_UDP_READY}.lockdir"
+    tries=0
+    while ! mkdir "$lock" 2>/dev/null; do
+        # Recover a lock left by SIGKILL; ordinary transactions take < 1 s.
+        if [ -n "$(find "$lock" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then
+            rmdir "$lock" 2>/dev/null || true
+        fi
+        tries=$((tries + 1))
+        [ "$tries" -lt 10 ] || return 1
+        sleep 1
+    done
+    trap 'rmdir "$lock" 2>/dev/null || true' EXIT
+    trap 'exit 1' HUP INT TERM
+    "$@"
+)
+
+z2k_tg_udp_ensure() {
+    [ -f "$Z2K_TG_UDP_READY" ] || return 0
+    _z2k_tg_udp_locked _z2k_tg_udp_ensure_unlocked
+}
+z2k_tg_udp_down() { _z2k_tg_udp_locked _z2k_tg_udp_down_unlocked; }
+# Feature switch: Z2K_TG_UDP_RELAY=1 in config (default off), same parsing as
+# the rest of the tree tolerates quoted values.
+z2k_tg_udp_enabled() {
+    local cfg="${1:-/opt/zapret2/config}"
+    local enabled
+    enabled=$(awk -F= '/^Z2K_TG_UDP_RELAY=/ {gsub(/[" ]/,"",$2); print $2; exit}' "$cfg" 2>/dev/null) || enabled=
+    [ "${enabled:-0}" = 1 ]
+}
 
 # File convergence may replace the old helper before stop runs. Remove the
 # expanded TCP selector explicitly, while retaining the restored 443 rule.
