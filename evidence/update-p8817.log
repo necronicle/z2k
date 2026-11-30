@@ -1,0 +1,27 @@
+[au] подпись манифеста принята впервые — дальше она обязательна
+[au] обновление p-88.16 -> p-88.17; после доставки делать ничего не нужно
+[au] saved 33 feature flags
+[au] нужно обновить файлов: 18
+[au]   [1/18] качаю files/fake/stun2.bin
+[au]   [2/18] качаю webpanel/install.sh
+[au]   [3/18] качаю files/ndm/91-z2k-ttl-bypass.sh
+[au]   [4/18] качаю files/fake/quic_initial_steamcommunity_com.bin
+[au]   [5/18] качаю files/init.d/S98tg-tunnel
+[au]   [6/18] качаю files/fake/tls_clienthello_www_sferum_ru.bin
+[au]   [7/18] качаю files/z2k-tg-redirect.sh
+[au]   [8/18] качаю files/fake/tls_clienthello_sochi_park.bin
+[au]   [9/18] качаю files/ndm/90-z2k-tg-redirect.sh
+[au]   [10/18] качаю webpanel/uninstall.sh
+[au]   [11/18] качаю webpanel/www/js/core/whitelist.js
+[au]   [12/18] качаю webpanel/lighttpd.conf
+[au]   [13/18] качаю files/lua/z2k-preflight.lua
+[au]   [14/18] качаю webpanel/www/js/core/domain-list-editor.js
+[au]   [15/18] качаю files/z2k-fix-tg-watchdog.sh
+[au]   [16/18] качаю files/lua/z2k-nfqws1-compat.lua
+[au]   [17/18] качаю files/lua/z2k-quic-reject.lua
+[au]   [18/18] качаю files/z2k-tg-watchdog.sh
+[au] user flags reapplied (including absent template keys)
+[au] шаги исполняет доставленный код (/opt/zapret2/lib/auto_update.sh)
+[au] проверка после обновления: жду 5 с, потом смотрю, всё ли живо
+[au] проверка пройдена: всё живо
+[au] обновление завершено: p-88.17

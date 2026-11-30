@@ -1,0 +1,49 @@
+# Выдержки: чем ломается установка и обновление (p-88.16 / p-88.17)
+
+## 1. Установка падает на файлах, которых нет в репозитории
+
+    [i] Загрузка fake blobs (TLS + QUIC)...
+    [[OK]] Загружено: files/fake/tls_clienthello_www_google_com.bin
+    [z2k_fetch] VPS не отвечает 2 раз подряд — слой 0 отключён до конца прогона
+    [[FAIL]] Ошибка загрузки files/fake/tls_clienthello_www_onetrust_com.bin
+
+    (после удаления этой строки из списка)
+    [[FAIL]] Ошибка загрузки files/fake/quic_initial_dbankcloud_ru.bin
+
+Проверка: `curl -o /dev/null -w '%{http_code}' https://raw.githubusercontent.com/necronicle/z2k/z2k-enhanced/files/fake/tls_clienthello_www_onetrust_com.bin` → `404`.
+То же для `quic_initial_dbankcloud_ru.bin`. Остальные 15 файлов из списка отдают 200,
+`raw.githubusercontent.com` и `api.github.com` с роутера отвечают за ~0.5 с.
+
+## 2. Полуустановка: сервис не стартует
+
+    /opt/etc/init.d/S99zapret2: .: line 1762: can't open '/opt/zapret2/lib/wan.sh': No such file or directory
+
+Не хватало `lib/wan.sh`, `lib/auto_update.sh`, `lib/release_map.sh` — они не скачались
+(слой VPS недоступен), а установка продолжилась. Файлы есть в репозитории, отдаются 200.
+
+## 3. Панель не ставится
+
+    [4/7] Staging new panel files
+      панель приехала неполной, не хватает:
+        js/pages/extra-domains.js → ../core/domain-list-editor.js
+        js/pages/exclude.js       → ../core/domain-list-editor.js
+      установка прервана — иначе панель открылась бы пустой страницей
+
+`webpanel/www/js/core/domain-list-editor.js` — 404 на ветке (в p-88.17 приезжает),
+`webpanel/www/js/pages/telemetry.js` — 404 на ветке (есть в теге p-85.6).
+
+## 4. Обновление молча ничего не делает
+
+    $ Z2K_AU_MANUAL=1 Z2K_AU_NO_JITTER=1 sh /opt/zapret2/z2k-auto-update.sh apply
+    AU_EXIT=0
+    /tmp/au17.log — пустой
+
+Причина: нет файла `/opt/zapret2/.z2k-branch`. Код:
+
+    if [ ! -f "$BRANCH_FILE" ] || [ "$(cat "$BRANCH_FILE")" != "z2k-enhanced" ]; then
+        if [ "$ACTION" = "check" ]; then echo "Авто-обновление работает только на ветке z2k-enhanced."; fi
+        exit 0
+    fi
+
+После `printf 'z2k-enhanced\n' > /opt/zapret2/.z2k-branch` обновление до p-88.17 прошло
+штатно (см. `update-p8817.log`).
