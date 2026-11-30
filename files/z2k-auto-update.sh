@@ -30,6 +30,7 @@ if [ ! -f "$BRANCH_FILE" ] || [ "$(cat "$BRANCH_FILE" 2>/dev/null)" != "z2k-enha
     if [ "$ACTION" = "check" ]; then
         echo "Авто-обновление работает только на ветке z2k-enhanced."
     fi
+    echo "z2k-auto-update: ветка не z2k-enhanced (нет $BRANCH_FILE) — обновление пропущено" >&2
     exit 0
 fi
 
