@@ -15,10 +15,21 @@ has() { case "$2" in *"$1"*) return 0 ;; *) return 1 ;; esac; }
 nhas() { ! has "$1" "$2"; }
 
 # 1. Lua-часть
-if lua "$ROOT/tests/test_z2k_gv_autopilot.lua"; then
-    ok "test_z2k_gv_autopilot.lua"
-else
-    bad "test_z2k_gv_autopilot.lua"
+LUA="${LUA:-}"
+if [ -z "$LUA" ]; then
+    for _l in lua5.3 lua5.4 lua luajit lua5.1; do
+        if command -v "$_l" >/dev/null 2>&1; then
+            LUA="$_l"
+            break
+        fi
+    done
+fi
+if [ "${Z2K_AP_SHELL_ONLY:-0}" != "1" ]; then
+    if "$LUA" "$ROOT/tests/test_z2k_gv_autopilot.lua"; then
+        ok "test_z2k_gv_autopilot.lua"
+    else
+        bad "test_z2k_gv_autopilot.lua"
+    fi
 fi
 
 # 2. Генератор конфига и тумблеры Z2K_YT_AUTOPILOT
@@ -152,10 +163,12 @@ else
 fi
 
 # 2a. Дополнительные edge-case Lua-тесты (TLS 1.2, TCP FIN/RST, gfe observe, /24 prefix, giveup cleanup)
-if lua "$ROOT/tests/test_z2k_gv_autopilot_edge.lua"; then
-    ok "test_z2k_gv_autopilot_edge.lua"
-else
-    bad "test_z2k_gv_autopilot_edge.lua failed"
+if [ "${Z2K_AP_SHELL_ONLY:-0}" != "1" ]; then
+    if "$LUA" "$ROOT/tests/test_z2k_gv_autopilot_edge.lua"; then
+        ok "test_z2k_gv_autopilot_edge.lua"
+    else
+        bad "test_z2k_gv_autopilot_edge.lua failed"
+    fi
 fi
 
 # 2b. Кастомная QUIC-стратегия без --in-range=a не утекает --in-range=x в circular

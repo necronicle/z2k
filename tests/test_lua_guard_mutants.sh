@@ -106,5 +106,78 @@ run_persist_mutant \
     "if same_strat and not neutral_after and not server_active_after then" \
     "if same_strat and not server_active_after then"
 
+# PR 3: мутанты автопилота YouTube / preflight / stall_guard.
+if [ -f "$PROJECT_ROOT/files/lua/z2k-gv-autopilot.lua" ] && [ -f "$PROJECT_ROOT/tests/test_z2k_gv_autopilot.lua" ]; then
+    mkdir -p "$WORK/ap-base/files/lua" "$WORK/ap-base/tests"
+    cp "$PROJECT_ROOT/files/lua/z2k-quic-reject.lua" \
+       "$PROJECT_ROOT/files/lua/z2k-gv-autopilot.lua" \
+       "$PROJECT_ROOT/files/lua/z2k-preflight.lua" \
+       "$WORK/ap-base/files/lua/"
+    cp "$PROJECT_ROOT/tests/test_z2k_gv_autopilot.lua" \
+       "$PROJECT_ROOT/tests/test_z2k_gv_autopilot_edge.lua" \
+       "$WORK/ap-base/tests/"
+
+    if (
+        cd "$WORK/ap-base" || exit 1
+        TMPDIR="$WORK/ap-base" "$LUA" tests/test_z2k_gv_autopilot.lua >/dev/null 2>&1 \
+            && TMPDIR="$WORK/ap-base" "$LUA" tests/test_z2k_gv_autopilot_edge.lua >/dev/null 2>&1
+    ); then
+        pass "baseline test_z2k_gv_autopilot.lua + edge passes before mutations"
+    else
+        fail "baseline test_z2k_gv_autopilot.lua + edge failed"
+    fi
+
+    run_autopilot_mutant() {
+        desc="$1"; relfile="$2"; frm="$3"; to="$4"
+        SEQ=$((SEQ + 1))
+        mdir="$WORK/m.$SEQ"
+        cp -R "$WORK/ap-base" "$mdir"
+
+        lua_replace "$mdir/$relfile" "$frm" "$to"
+        rc=$?
+        if [ "$rc" -eq 2 ]; then
+            fail "stale mutant (anchor not found): $desc"
+            return
+        elif [ "$rc" -ne 0 ]; then
+            fail "mutant patch error ($rc): $desc"
+            return
+        fi
+
+        if (
+            cd "$mdir" || exit 1
+            TMPDIR="$mdir" "$LUA" tests/test_z2k_gv_autopilot.lua >/dev/null 2>&1 \
+                && TMPDIR="$mdir" "$LUA" tests/test_z2k_gv_autopilot_edge.lua >/dev/null 2>&1
+        ); then
+            fail "survived: $desc"
+        else
+            pass "killed: $desc"
+        fi
+    }
+
+    run_autopilot_mutant \
+        "Safety Fuse disabled (usable>=0 sends RST during total outage)" \
+        "files/lua/z2k-gv-autopilot.lua" \
+        "return ((header.usable_v4 or 0) + (header.usable_v6 or 0)) >= 1" \
+        "return ((header.usable_v4 or 0) + (header.usable_v6 or 0)) >= 0"
+
+    run_autopilot_mutant \
+        "Play/GFE TCP fast-fail protection removed" \
+        "files/lua/z2k-gv-autopilot.lua" \
+        'if entry.kind ~= "google" and entry.kind ~= "isp" then' \
+        'if entry.kind == "never" then'
+
+    run_autopilot_mutant \
+        "stalled_ggc quarantines sole usable node" \
+        "files/lua/z2k-gv-autopilot.lua" \
+        "and usable_total >= 2" \
+        "and usable_total >= 1"
+
+    run_autopilot_mutant \
+        "gvsub Google Contour-2 probe skips z2k_preflight" \
+        "files/lua/z2k-preflight.lua" \
+        'and (not ap_entry or ap_entry.kind ~= "google") then' \
+        "and true then"
+fi
+
 printf "\nPASSED: %d\nFAILED: %d\n" "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

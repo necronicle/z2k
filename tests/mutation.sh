@@ -433,6 +433,64 @@ s99_gvsub_mutant "DISABLE_IPV6=1 gate broken in z2k_gvsub_fw_start" \
 
 _drain
 
+# ---------------------------------------------------------------------------
+# Autopilot shell/init mutants — config_official.sh & S99 against test_z2k_gv_autopilot.sh
+# ---------------------------------------------------------------------------
+mkdir -p "$WORK/ap-base/files/lua" "$WORK/ap-base/lib" "$WORK/ap-base/tests"
+cp "$ROOT/files/lua/z2k-gv-autopilot.lua" \
+   "$ROOT/files/lua/z2k-preflight.lua" \
+   "$ROOT/files/lua/z2k-quic-reject.lua" \
+   "$ROOT/files/lua/z2k-alert.lua" \
+   "$ROOT/files/lua/z2k-quic-silence.lua" \
+   "$WORK/ap-base/files/lua/"
+cp "$ROOT/lib/utils.sh" "$ROOT/lib/config_official.sh" "$ROOT/lib/install.sh" "$WORK/ap-base/lib/"
+cp "$ROOT/files/z2k-config-validator.sh" "$ROOT/files/S99zapret2.new" "$WORK/ap-base/files/"
+cp "$ROOT/z2k_cleanup.sh" "$ROOT/z2k.sh" "$WORK/ap-base/"
+cp "$ROOT/tests/test_z2k_gv_autopilot.sh" "$WORK/ap-base/tests/"
+if ! Z2K_AP_SHELL_ONLY=1 sh "$WORK/ap-base/tests/test_z2k_gv_autopilot.sh" > "$WORK/ap-baseline.log" 2>&1; then
+    cat "$WORK/ap-baseline.log"
+    printf 'Unmodified autopilot shell fixture failed\n' >&2
+    exit 1
+fi
+
+autopilot_sh_mutant() {
+    desc="$1"; relfile="$2"; from="$3"; to="$4"
+    _mut_start; _id="$MUT_SEQ"; _dir="$WORK/ap.$_id"
+    (
+        cp -R "$WORK/ap-base" "$_dir"
+        if ! grep -qF "$from" "$_dir/$relfile"; then
+            printf 'stale\t%s (якорь не найден — мутант протух)\n' "$desc" > "$VERD/$_id"
+            exit 0
+        fi
+        python3 - "$_dir/$relfile" "$from" "$to" <<'PY5'
+import sys
+path, frm, to = sys.argv[1], sys.argv[2].encode('utf-8'), sys.argv[3].encode('utf-8')
+data = open(path, 'rb').read()
+assert frm in data, "anchor not found"
+open(path, 'wb').write(data.replace(frm, to, 1))
+PY5
+        if Z2K_AP_SHELL_ONLY=1 sh "$_dir/tests/test_z2k_gv_autopilot.sh" >/dev/null 2>&1; then
+            printf 'fail\t%s\n' "$desc" > "$VERD/$_id"
+        else
+            printf 'pass\t%s\n' "$desc" > "$VERD/$_id"
+        fi
+    ) &
+}
+
+printf '\n=== Autopilot shell mutants (config_official & S99) ===\n'
+
+autopilot_sh_mutant "autopilot-cfg: Z2K_YT_AUTOPILOT=0 fails to pass :autopilot=0 to preflight" \
+    'lib/config_official.sh' \
+    '[ "$Z2K_YT_AUTOPILOT" = "0" ] && Z2K_PREFLIGHT_STEP="${Z2K_PREFLIGHT_STEP}:autopilot=0"' \
+    ':'
+
+autopilot_sh_mutant "autopilot-s99: stall_guard dropped from TCP:443 NAT masquerade rule" \
+    'files/S99zapret2.new' \
+    '*--lua-desync=z2k_preflight*|*--lua-desync=z2k_autopilot_stall_guard*)' \
+    '*--lua-desync=z2k_preflight*)'
+
+_drain
+
 printf '\n=== mutation score: %d killed, %d survived, %d stale ===\n' "$KILLED" "$SURVIVED" "$STALE"
 if [ "$SURVIVED" -ne 0 ]; then
     printf 'SURVIVING MUTANTS (unguarded behaviour):%b\n' "$SURVIVORS"
