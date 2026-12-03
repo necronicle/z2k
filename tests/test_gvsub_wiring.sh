@@ -84,12 +84,14 @@ fn z2k_gvsub_start > "$TMP/start.sh"
 cat > "$TMP/capture" <<'STUB'
 #!/bin/sh
 printf '%s\n' "$@" > "$GVSUB_ARGS"
+printf '%s\n' "${GODEBUG:-}" > "$GVSUB_GODEBUG"
 STUB
 chmod +x "$TMP/capture"
 for root in default "$TMP/custom root"; do
     ( . "$TMP/start.sh"
       z2k_gvsub_enabled() { return 0; }
       z2k_gvsub_stop() { :; }
+      z2k_gvsub_ensure_observed_owner() { :; }
       Z2K_GVSUB_BIN="$TMP/capture"
       Z2K_GVSUB_QUEUE=210
       Z2K_GVSUB_LOG="$TMP/start.log"
@@ -97,7 +99,8 @@ for root in default "$TMP/custom root"; do
       Z2K_GVSUB_PID="$TMP/start.pid"
       Z2K_GVSUB_IPS="$TMP/ips"
       DISABLE_IPV6=0
-      GVSUB_ARGS="$TMP/args"; export GVSUB_ARGS
+      GVSUB_ARGS="$TMP/args"; GVSUB_GODEBUG="$TMP/godebug"
+      export GVSUB_ARGS GVSUB_GODEBUG
       if [ "$root" = default ]; then unset ZAPRET2_DIR; else ZAPRET2_DIR="$root"; fi
       z2k_gvsub_start >/dev/null
       wait "$(cat "$Z2K_GVSUB_PID")" )
@@ -106,11 +109,33 @@ for root in default "$TMP/custom root"; do
     got=$(awk 'p {print; exit} $0 == "-whitelist" {p=1}' "$TMP/args")
     [ "$got" = "$want" ] && ok "start gvsub передаёт -whitelist: $root" \
         || bad "start gvsub: whitelist '$got', нужен '$want'"
+    [ "$(cat "$TMP/godebug")" = "asyncpreemptoff=1" ] \
+        && ok "start gvsub ставит GODEBUG=asyncpreemptoff=1 ($root)" \
+        || bad "start gvsub без GODEBUG=asyncpreemptoff=1: '$(cat "$TMP/godebug")'"
 done
+
+# z2k_gvsub_enabled также обязан запускать бинарник с GODEBUG=asyncpreemptoff=1 (MIPS SIGURG).
+fn z2k_gvsub_enabled > "$TMP/enabled.sh"
+cat > "$TMP/en_bin" <<'STUB'
+#!/bin/sh
+printf '%s\n' "${GODEBUG:-}" > "$EN_GODEBUG"
+echo "gvsub"
+STUB
+chmod +x "$TMP/en_bin"
+EN_GODEBUG="$TMP/en_godebug"; export EN_GODEBUG
+( . "$TMP/enabled.sh"
+  Z2K_GV_SERVER_REPLY2=1
+  FWTYPE=iptables
+  Z2K_GVSUB_BIN="$TMP/en_bin"
+  z2k_gvsub_enabled ) \
+    && [ "$(cat "$TMP/en_godebug")" = "asyncpreemptoff=1" ] \
+    && ok "z2k_gvsub_enabled ставит GODEBUG=asyncpreemptoff=1" \
+    || bad "z2k_gvsub_enabled без GODEBUG=asyncpreemptoff=1 ('$(cat "$TMP/en_godebug" 2>/dev/null)')"
 
 # --- 10. Очередь DNS в mangle OUTPUT и mangle FORWARD (--ctstate ESTABLISHED) --
 {
     fn z2k_gvsub_enabled
+    fn z2k_gvsub_have_ip6tables
     fn z2k_gvsub_dns_rule
     fn z2k_gvsub_legacy_purge
     fn z2k_gvsub_fw_start
@@ -247,6 +272,41 @@ then
     ok "DISABLE_IPV6=1 пропускает ip6tablesw, а start подгружает xt_string и xt_conntrack"
 else
     bad "DISABLE_IPV6=1 или подгрузка xt_conntrack сработали неверно"
+fi
+
+# Даже при DISABLE_IPV6=0 на прошивке без ip6tables в PATH, fw_start обязан
+# безопасно отработать только по iptablesw и вернуть код 0.
+mkdir -p "$TMP/no6bin"
+for _u in cat grep rm mkdir python3 true chmod; do
+    _up=$(command -v "$_u" 2>/dev/null || :)
+    [ -n "$_up" ] && ln -sf "$_up" "$TMP/no6bin/$_u"
+done
+ln -sf "$(command -v true)" "$TMP/no6bin/iptables"
+if (
+    # Намеренно изолируем PATH от системного ip6tables
+    # shellcheck disable=SC2123
+    PATH="$TMP/no6bin"
+    ZAPRET_BASE="/opt/zapret2"
+    export PATH ZAPRET_BASE
+    run_fw_case 0 noip6 "" '
+        z2k_gvsub_fw_start
+    '
+); then
+    if python3 - "$TMP/fw-noip6.json" <<'PYNO6'
+import json, sys
+from pathlib import Path
+s = json.loads(Path(sys.argv[1]).read_text())
+assert len(s.get("iptablesw/mangle/OUTPUT", [])) == 3, s
+assert len(s.get("iptablesw/mangle/FORWARD", [])) == 3, s
+assert "ip6tablesw/mangle/OUTPUT" not in s and "ip6tablesw/mangle/FORWARD" not in s, s
+PYNO6
+    then
+        ok "DISABLE_IPV6=0 без бинарника ip6tables безопасно пропускает IPv6"
+    else
+        bad "DISABLE_IPV6=0 без ip6tables оставил неправильные правила"
+    fi
+else
+    bad "z2k_gvsub_fw_start упал при отсутствии ip6tables"
 fi
 
 printf '\nPASSED: %d\nFAILED: %d\n' "$PASS" "$FAIL"
