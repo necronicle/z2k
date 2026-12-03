@@ -13,7 +13,9 @@
 
 set -e
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-GO="${GO:-$HOME/go/bin/go1.25.13}"
+if [ -z "${GO:-}" ]; then
+    if [ -x "$HOME/go/bin/go1.25.13" ]; then GO="$HOME/go/bin/go1.25.13"; else GO="go"; fi
+fi
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
@@ -295,6 +297,248 @@ init_mutant "second start spawns a second daemon" \
 init_mutant "MIPS async-preempt guard removed" \
     'case "$(uname -m)" in mips*) export GODEBUG=asyncpreemptoff=1 ;; esac' \
     ':'
+
+_drain
+
+# ---------------------------------------------------------------------------
+# Go mutants — z2k-detect/internal/gvsub
+# ---------------------------------------------------------------------------
+mkdir -p "$WORK/gvsub-base/internal"
+cp "$ROOT/z2k-detect/go.mod" "$ROOT/z2k-detect/go.sum" "$WORK/gvsub-base/"
+cp -R "$ROOT/z2k-detect/internal/." "$WORK/gvsub-base/internal/"
+if ! (cd "$WORK/gvsub-base" && CGO_ENABLED=0 "$GO" test -count=1 ./internal/gvsub > "$WORK/gvsub-baseline.log" 2>&1); then
+    cat "$WORK/gvsub-baseline.log"
+    printf 'Unmodified gvsub fixture failed\n' >&2
+    exit 1
+fi
+
+gvsub_mutant() {
+    desc="$1"; relfile="$2"; from="$3"; to="$4"
+    _mut_start; _id="$MUT_SEQ"; _dir="$WORK/gvsub.$_id"
+    (
+        cp -R "$WORK/gvsub-base" "$_dir"
+        if ! grep -qF "$from" "$_dir/$relfile"; then
+            printf 'stale\tgvsub: %s (якорь не найден — мутант протух)\n' "$desc" > "$VERD/$_id"
+            exit 0
+        fi
+        python3 - "$_dir/$relfile" "$from" "$to" <<'PY3'
+import sys
+path, frm, to = sys.argv[1], sys.argv[2], sys.argv[3]
+s = open(path, encoding='utf-8').read()
+assert frm in s, "anchor not found"
+open(path, 'w', encoding='utf-8').write(s.replace(frm, to, 1))
+PY3
+        if (cd "$_dir" && CGO_ENABLED=0 "$GO" test -count=1 ./internal/gvsub >/dev/null 2>&1); then
+            printf 'fail\tgvsub: %s\n' "$desc" > "$VERD/$_id"
+        else
+            printf 'pass\tgvsub: %s\n' "$desc" > "$VERD/$_id"
+        fi
+    ) &
+}
+
+printf '\n=== Go mutants (z2k-detect/internal/gvsub) ===\n'
+
+# Общие фронтенды googlevideo (redirector/manifest) не должны попадать в gv-ips.txt как HostCluster.
+gvsub_mutant "SharedGFE misclassified as HostCluster (pollutes gv-ips.txt)" \
+    'internal/gvsub/dns.go' \
+    'return HostSharedGFE' \
+    'return HostCluster'
+
+# Повторный ответ SharedGFE не должен затирать более приоритетный HostCluster (или HostYouTubeCache) в entry.name.
+gvsub_mutant "SharedGFE overwrites HostCluster name priority in OnDNS" \
+    'internal/gvsub/service.go' \
+    'if e.name == "" || targetRank(kind) >= targetRank(ClassifyTarget(e.name)) {' \
+    'if true {'
+
+# Мёртвый маршрут за меткой политики обязан сбрасываться в 0, а не оставаться поломанным.
+gvsub_mutant "VerifyPolicyMark keeps dead VPN mark on C2 failure" \
+    'internal/gvsub/check.go' \
+    '	for range reachable {
+		if <-resCh {
+			return policyMark
+		}
+	}
+	return 0' \
+    '	for range reachable {
+		if <-resCh {
+			return policyMark
+		}
+	}
+	return policyMark'
+
+# При NoV6=true (DISABLE_IPV6=1) адреса IPv6 не должны попадать в published/ipfile/policy.dat.
+gvsub_mutant "Service NoV6 leaks IPv6 into ipfile and policy" \
+    'internal/gvsub/service.go' \
+    '		if !a.IsValid() || !a.IsGlobalUnicast() {
+			continue
+		}
+		if s.NoV6 && a.Is6() {
+			continue
+		}' \
+    '		if !a.IsValid() || !a.IsGlobalUnicast() {
+			continue
+		}'
+
+_drain
+
+# ---------------------------------------------------------------------------
+# Init mutants — files/S99zapret2.new (gvsub) against tests/test_gvsub_wiring.sh
+# ---------------------------------------------------------------------------
+mkdir -p "$WORK/s99-base/files" "$WORK/s99-base/lib" "$WORK/s99-base/tests"
+cp "$ROOT/files/S99zapret2.new" "$WORK/s99-base/files/"
+cp "$ROOT/lib/utils.sh" "$ROOT/lib/release_map.sh" "$ROOT/lib/install.sh" "$WORK/s99-base/lib/"
+cp "$ROOT/z2k_cleanup.sh" "$WORK/s99-base/"
+cp "$ROOT/tests/test_gvsub_wiring.sh" "$ROOT/tests/test_play_serverhello.sh" "$WORK/s99-base/tests/"
+if ! sh "$WORK/s99-base/tests/test_gvsub_wiring.sh" > "$WORK/s99-baseline.log" 2>&1; then
+    cat "$WORK/s99-baseline.log"
+    printf 'Unmodified s99 gvsub fixture failed\n' >&2
+    exit 1
+fi
+
+s99_gvsub_mutant() {
+    desc="$1"; from="$2"; to="$3"
+    _mut_start; _id="$MUT_SEQ"; _dir="$WORK/s99.$_id"
+    (
+        cp -R "$WORK/s99-base" "$_dir"
+        if ! grep -qF "$from" "$_dir/files/S99zapret2.new"; then
+            printf 'stale\ts99-gvsub: %s (якорь не найден — мутант протух)\n' "$desc" > "$VERD/$_id"
+            exit 0
+        fi
+        python3 - "$_dir/files/S99zapret2.new" "$from" "$to" <<'PY4'
+import sys
+path, frm, to = sys.argv[1], sys.argv[2].encode('utf-8'), sys.argv[3].encode('utf-8')
+data = open(path, 'rb').read()
+assert frm in data, "anchor not found"
+open(path, 'wb').write(data.replace(frm, to, 1))
+PY4
+        if sh "$_dir/tests/test_gvsub_wiring.sh" >/dev/null 2>&1; then
+            printf 'fail\ts99-gvsub: %s\n' "$desc" > "$VERD/$_id"
+        else
+            printf 'pass\ts99-gvsub: %s\n' "$desc" > "$VERD/$_id"
+        fi
+    ) &
+}
+
+printf '\n=== Init mutants (S99zapret2.new gvsub) ===\n'
+
+s99_gvsub_mutant "MIPS asyncpreemptoff=1 guard removed from gvsub start" \
+    '    GODEBUG=asyncpreemptoff=1 "$Z2K_GVSUB_BIN" gvsub' \
+    '    "$Z2K_GVSUB_BIN" gvsub'
+
+s99_gvsub_mutant "DISABLE_IPV6=1 gate broken in z2k_gvsub_fw_start" \
+    '        if [ "$T" = ip6tablesw ]; then
+            [ "$DISABLE_IPV6" = "1" ] && continue' \
+    '        if [ "$T" = ip6tablesw ]; then
+            [ "$DISABLE_IPV6" = "9" ] && continue'
+
+_drain
+
+# ---------------------------------------------------------------------------
+# Autopilot shell/init mutants — config_official.sh & S99 against test_z2k_gv_autopilot.sh
+# ---------------------------------------------------------------------------
+mkdir -p "$WORK/ap-base/files/lua" "$WORK/ap-base/lib" "$WORK/ap-base/tests"
+cp "$ROOT/files/lua/z2k-gv-autopilot.lua" \
+   "$ROOT/files/lua/z2k-preflight.lua" \
+   "$ROOT/files/lua/z2k-quic-reject.lua" \
+   "$ROOT/files/lua/z2k-alert.lua" \
+   "$ROOT/files/lua/z2k-quic-silence.lua" \
+   "$WORK/ap-base/files/lua/"
+cp "$ROOT/lib/utils.sh" "$ROOT/lib/config_official.sh" "$ROOT/lib/install.sh" "$WORK/ap-base/lib/"
+cp "$ROOT/files/z2k-config-validator.sh" "$ROOT/files/S99zapret2.new" "$WORK/ap-base/files/"
+cp "$ROOT/z2k_cleanup.sh" "$ROOT/z2k.sh" "$WORK/ap-base/"
+cp "$ROOT/tests/test_z2k_gv_autopilot.sh" "$WORK/ap-base/tests/"
+if ! Z2K_AP_SHELL_ONLY=1 sh "$WORK/ap-base/tests/test_z2k_gv_autopilot.sh" > "$WORK/ap-baseline.log" 2>&1; then
+    cat "$WORK/ap-baseline.log"
+    printf 'Unmodified autopilot shell fixture failed\n' >&2
+    exit 1
+fi
+
+autopilot_sh_mutant() {
+    desc="$1"; relfile="$2"; from="$3"; to="$4"
+    _mut_start; _id="$MUT_SEQ"; _dir="$WORK/ap.$_id"
+    (
+        cp -R "$WORK/ap-base" "$_dir"
+        if ! grep -qF "$from" "$_dir/$relfile"; then
+            printf 'stale\t%s (якорь не найден — мутант протух)\n' "$desc" > "$VERD/$_id"
+            exit 0
+        fi
+        python3 - "$_dir/$relfile" "$from" "$to" <<'PY5'
+import sys
+path, frm, to = sys.argv[1], sys.argv[2].encode('utf-8'), sys.argv[3].encode('utf-8')
+data = open(path, 'rb').read()
+assert frm in data, "anchor not found"
+open(path, 'wb').write(data.replace(frm, to, 1))
+PY5
+        if Z2K_AP_SHELL_ONLY=1 sh "$_dir/tests/test_z2k_gv_autopilot.sh" >/dev/null 2>&1; then
+            printf 'fail\t%s\n' "$desc" > "$VERD/$_id"
+        else
+            printf 'pass\t%s\n' "$desc" > "$VERD/$_id"
+        fi
+    ) &
+}
+
+printf '\n=== Autopilot shell mutants (config_official & S99) ===\n'
+
+autopilot_sh_mutant "autopilot-cfg: Z2K_YT_AUTOPILOT=0 fails to pass :autopilot=0 to preflight" \
+    'lib/config_official.sh' \
+    'Z2K_PREFLIGHT_STEP="${Z2K_PREFLIGHT_STEP}:autopilot=0"' \
+    ':'
+
+autopilot_sh_mutant "autopilot-s99: stall_guard dropped from TCP:443 NAT masquerade rule" \
+    'files/S99zapret2.new' \
+    '*--lua-desync=z2k_preflight*|*--lua-desync=z2k_autopilot_stall_guard*)' \
+    '*--lua-desync=z2k_preflight*)'
+
+_drain
+
+# ---------------------------------------------------------------------------
+# Webpanel CGI mutants — webpanel/cgi/actions.sh against test_webpanel_autopilot.sh
+# ---------------------------------------------------------------------------
+mkdir -p "$WORK/wp-base/webpanel/cgi" "$WORK/wp-base/lib" "$WORK/wp-base/files/lua" "$WORK/wp-base/tests/lib"
+cp "$ROOT/webpanel/cgi/api.sh" "$ROOT/webpanel/cgi/auth.sh" "$ROOT/webpanel/cgi/actions.sh" "$WORK/wp-base/webpanel/cgi/"
+cp "$ROOT/lib/config_official.sh" "$ROOT/lib/utils.sh" "$WORK/wp-base/lib/"
+cp "$ROOT"/files/lua/*.lua "$WORK/wp-base/files/lua/"
+cp "$ROOT/tests/lib/common.sh" "$ROOT/tests/lib/nfqws2_flatten.awk" "$WORK/wp-base/tests/lib/"
+cp "$ROOT/tests/test_webpanel_autopilot.sh" "$WORK/wp-base/tests/"
+if ! sh "$WORK/wp-base/tests/test_webpanel_autopilot.sh" > "$WORK/wp-baseline.log" 2>&1; then
+    cat "$WORK/wp-baseline.log"
+    printf 'Unmodified webpanel autopilot fixture failed\n' >&2
+    exit 1
+fi
+
+wp_mutant() {
+    desc="$1"; from="$2"; to="$3"
+    _mut_start; _id="$MUT_SEQ"; _dir="$WORK/wp.$_id"
+    (
+        cp -R "$WORK/wp-base" "$_dir"
+        if ! grep -qF "$from" "$_dir/webpanel/cgi/actions.sh"; then
+            printf 'stale\t%s (якорь не найден — мутант протух)\n' "$desc" > "$VERD/$_id"
+            exit 0
+        fi
+        python3 - "$_dir/webpanel/cgi/actions.sh" "$from" "$to" <<'PY6'
+import sys
+path, frm, to = sys.argv[1], sys.argv[2], sys.argv[3]
+s = open(path, encoding='utf-8').read()
+assert frm in s, "anchor not found"
+open(path, 'w', encoding='utf-8').write(s.replace(frm, to, 1))
+PY6
+        if sh "$_dir/tests/test_webpanel_autopilot.sh" >/dev/null 2>&1; then
+            printf 'fail\t%s\n' "$desc" > "$VERD/$_id"
+        else
+            printf 'pass\t%s\n' "$desc" > "$VERD/$_id"
+        fi
+    ) &
+}
+
+printf '\n=== Webpanel CGI mutants (actions.sh) ===\n'
+
+wp_mutant "webpanel: enabling yt-autopilot fails to restore Z2K_GV_SERVER_REPLY2=1" \
+    '    if [ "$want" != "0" ]; then
+        set_flag "Z2K_GV_SERVER_REPLY2" "1" "$CONFIG_FILE" || return 1
+    fi' \
+    '    if false && [ "$want" != "0" ]; then
+        set_flag "Z2K_GV_SERVER_REPLY2" "1" "$CONFIG_FILE" || return 1
+    fi'
 
 _drain
 
