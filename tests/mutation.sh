@@ -13,7 +13,9 @@
 
 set -e
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-GO="${GO:-$HOME/go/bin/go1.25.13}"
+if [ -z "${GO:-}" ]; then
+    if [ -x "$HOME/go/bin/go1.25.13" ]; then GO="$HOME/go/bin/go1.25.13"; else GO="go"; fi
+fi
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
@@ -295,6 +297,58 @@ init_mutant "second start spawns a second daemon" \
 init_mutant "MIPS async-preempt guard removed" \
     'case "$(uname -m)" in mips*) export GODEBUG=asyncpreemptoff=1 ;; esac' \
     ':'
+
+_drain
+
+# ---------------------------------------------------------------------------
+# Go mutants — z2k-detect/internal/gvsub
+# ---------------------------------------------------------------------------
+mkdir -p "$WORK/gvsub-base/internal"
+cp "$ROOT/z2k-detect/go.mod" "$ROOT/z2k-detect/go.sum" "$WORK/gvsub-base/"
+cp -R "$ROOT/z2k-detect/internal/." "$WORK/gvsub-base/internal/"
+if ! (cd "$WORK/gvsub-base" && CGO_ENABLED=0 "$GO" test -count=1 ./internal/gvsub > "$WORK/gvsub-baseline.log" 2>&1); then
+    cat "$WORK/gvsub-baseline.log"
+    printf 'Unmodified gvsub fixture failed\n' >&2
+    exit 1
+fi
+
+gvsub_mutant() {
+    desc="$1"; relfile="$2"; from="$3"; to="$4"
+    _mut_start; _id="$MUT_SEQ"; _dir="$WORK/gvsub.$_id"
+    (
+        cp -R "$WORK/gvsub-base" "$_dir"
+        if ! grep -qF "$from" "$_dir/$relfile"; then
+            printf 'stale\tgvsub: %s (якорь не найден — мутант протух)\n' "$desc" > "$VERD/$_id"
+            exit 0
+        fi
+        python3 - "$_dir/$relfile" "$from" "$to" <<'PY3'
+import sys
+path, frm, to = sys.argv[1], sys.argv[2], sys.argv[3]
+s = open(path, encoding='utf-8').read()
+assert frm in s, "anchor not found"
+open(path, 'w', encoding='utf-8').write(s.replace(frm, to, 1))
+PY3
+        if (cd "$_dir" && CGO_ENABLED=0 "$GO" test -count=1 ./internal/gvsub >/dev/null 2>&1); then
+            printf 'fail\tgvsub: %s\n' "$desc" > "$VERD/$_id"
+        else
+            printf 'pass\tgvsub: %s\n' "$desc" > "$VERD/$_id"
+        fi
+    ) &
+}
+
+printf '\n=== Go mutants (z2k-detect/internal/gvsub) ===\n'
+
+# Общие фронтенды googlevideo (redirector/manifest) не должны попадать в gv-ips.txt как HostCluster.
+gvsub_mutant "SharedGFE misclassified as HostCluster (pollutes gv-ips.txt)" \
+    'internal/gvsub/dns.go' \
+    'return HostSharedGFE' \
+    'return HostCluster'
+
+# Повторный ответ SharedGFE не должен затирать более приоритетный HostCluster (или HostYouTubeCache) в entry.name.
+gvsub_mutant "SharedGFE overwrites HostCluster name priority in OnDNS" \
+    'internal/gvsub/service.go' \
+    'if e.name == "" || targetRank(kind) >= targetRank(ClassifyTarget(e.name)) {' \
+    'if true {'
 
 _drain
 
