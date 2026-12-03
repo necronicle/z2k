@@ -85,6 +85,8 @@ var preflightSNICandidates = []string{
 	"gosuslugi.ru",
 }
 
+const fallbackOracleSNI = "ya.ru"
+
 var (
 	defaultOraclesV4 = []netip.Addr{
 		netip.MustParseAddr("1.1.1.1"),
@@ -93,6 +95,15 @@ var (
 	defaultOraclesV6 = []netip.Addr{
 		netip.MustParseAddr("2606:4700:4700::1111"),
 		netip.MustParseAddr("2001:4860:4860::8888"),
+	}
+	// Резервный отечественный TCP/TLS-оракул используется только при полной недоступности
+	// зарубежных anycast-оракулов для калибровки RTT, preflight_sni и VerifyPolicyMark.
+	defaultFallbackOraclesV4 = []netip.Addr{
+		netip.MustParseAddr("77.88.55.242"),
+		netip.MustParseAddr("77.88.44.242"),
+	}
+	defaultFallbackOraclesV6 = []netip.Addr{
+		netip.MustParseAddr("2a02:6b8::2:242"),
 	}
 )
 
@@ -376,6 +387,18 @@ func (nc NetChecker) oracleList() []netip.Addr {
 	return out
 }
 
+func (nc NetChecker) fallbackOracleList() []netip.Addr {
+	if nc.oraclesFn != nil {
+		return nil
+	}
+	out := make([]netip.Addr, 0, len(defaultFallbackOraclesV4)+len(defaultFallbackOraclesV6))
+	out = append(out, defaultFallbackOraclesV4...)
+	if !nc.NoV6 {
+		out = append(out, defaultFallbackOraclesV6...)
+	}
+	return out
+}
+
 // VerifyPolicyMark проверяет, что автоопределённая метка политики (POLICY_EXCLUDE=0)
 // действительно выпускает трафик в рабочий WAN, а не в мёртвый VPN/маршрут.
 func (nc NetChecker) VerifyPolicyMark(ctx context.Context, policyMark uint32) uint32 {
@@ -416,6 +439,19 @@ func (nc NetChecker) VerifyPolicyMark(ctx context.Context, policyMark uint32) ui
 			}
 		}
 	}
+	probeSNI := ProbeSNI
+	if len(reachable) == 0 {
+		for _, ora := range nc.fallbackOracleList() {
+			if ctx.Err() != nil {
+				break
+			}
+			if tcpOK, tlsOK, _ := nc.dialAndTLS(ctx, ora, fallbackOracleSNI, 0, true, TCPTimeout, TLSTimeout); tcpOK && tlsOK {
+				reachable = append(reachable, ora)
+				probeSNI = fallbackOracleSNI
+				break
+			}
+		}
+	}
 	if len(reachable) == 0 {
 		// Нет уверенности в доступности WAN через C1 — не сбрасываем метку вслепую.
 		return policyMark
@@ -427,7 +463,7 @@ func (nc NetChecker) VerifyPolicyMark(ctx context.Context, policyMark uint32) ui
 	resCh := make(chan bool, len(reachable))
 	for _, ora := range reachable {
 		go func(addr netip.Addr) {
-			tcpOK, tlsOK, _ := nc.dialAndTLS(c2Ctx, addr, ProbeSNI, policyMark, false, TCPTimeout, TLSTimeout)
+			tcpOK, tlsOK, _ := nc.dialAndTLS(c2Ctx, addr, probeSNI, policyMark, false, TCPTimeout, TLSTimeout)
 			ok := tcpOK && tlsOK
 			if ok {
 				cancelC2()
@@ -502,6 +538,30 @@ func (nc NetChecker) ProbeOracles(ctx context.Context, _ uint32) OracleReport {
 	}
 	if rep.ReachableOracles > 0 && quicOKCount == 0 {
 		rep.GlobalQUICBlocked = true
+	}
+	if rep.ReachableOracles == 0 {
+		for _, ora := range nc.fallbackOracleList() {
+			if ctx.Err() != nil {
+				break
+			}
+			tcpOK, tlsOK, rtt := nc.dialAndTLS(ctx, ora, fallbackOracleSNI, 0, true, 1500*time.Millisecond, 1500*time.Millisecond)
+			if !tcpOK || !tlsOK {
+				continue
+			}
+			rep.ReachableOracles++
+			if !firstOracle.IsValid() {
+				firstOracle = ora
+			}
+			if rtt > 0 {
+				rtts = append(rtts, rtt)
+			}
+		}
+		if len(rtts) > 0 {
+			sort.Slice(rtts, func(i, j int) bool { return rtts[i] < rtts[j] })
+			rep.BaselineRTT = rtts[len(rtts)/2]
+		}
+		// Резервный оракул проверяет только базовую связность/RTT и префлайт-SNI,
+		// не выставляя GlobalQUICBlocked.
 	}
 	if firstOracle.IsValid() {
 		for _, cand := range preflightSNICandidates {

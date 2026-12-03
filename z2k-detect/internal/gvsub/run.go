@@ -60,6 +60,7 @@ func Run(parent context.Context, cfg Config) error {
 		Checker:          nc,
 		Prober:           nc,
 		Rules:            rules,
+		NoV6:             cfg.NoIPv6,
 		StatusPath:       cfg.StatusPath,
 		IPFile:           cfg.IPFile,
 		Whitelist:        cfg.Whitelist,

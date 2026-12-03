@@ -65,6 +65,7 @@ type Service struct {
 	Checker          Checker
 	Prober           Prober
 	Rules            Rules
+	NoV6             bool
 	Now              func() time.Time
 	StatusPath       string
 	IPFile           string
@@ -219,6 +220,9 @@ func (s *Service) OnDNS(name string, addrs []netip.Addr) <-chan struct{} {
 	for _, a := range addrs {
 		a = a.Unmap()
 		if !a.IsValid() || !a.IsGlobalUnicast() {
+			continue
+		}
+		if s.NoV6 && a.Is6() {
 			continue
 		}
 		if kind == HostCluster {
@@ -762,7 +766,7 @@ func (s *Service) ProcessObservedFile() int {
 				}
 			}
 		}
-		if !foundAddr.IsValid() || foundHost == "" {
+		if !foundAddr.IsValid() || foundHost == "" || (s.NoV6 && foundAddr.Is6()) {
 			continue
 		}
 		key := observedKey{addr: foundAddr, host: foundHost}
@@ -1016,7 +1020,7 @@ func (s *Service) Restore() int {
 	if f, err := os.Open(s.IPFile); err == nil {
 		sc := bufio.NewScanner(f)
 		for sc.Scan() {
-			if a, err := netip.ParseAddr(strings.TrimSpace(sc.Text())); err == nil && !a.IsUnspecified() && a.IsGlobalUnicast() {
+			if a, err := netip.ParseAddr(strings.TrimSpace(sc.Text())); err == nil && !a.IsUnspecified() && a.IsGlobalUnicast() && !(s.NoV6 && a.Is6()) {
 				s.published[a] = struct{}{}
 			}
 		}
@@ -1048,6 +1052,9 @@ func (s *Service) Restore() int {
 			continue
 		}
 		a = a.Unmap()
+		if s.NoV6 && a.Is6() {
+			continue
+		}
 		if s.known[a] == nil {
 			e := &entry{
 				seen:    k.Seen,

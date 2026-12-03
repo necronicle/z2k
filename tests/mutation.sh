@@ -350,6 +350,87 @@ gvsub_mutant "SharedGFE overwrites HostCluster name priority in OnDNS" \
     'if e.name == "" || targetRank(kind) >= targetRank(ClassifyTarget(e.name)) {' \
     'if true {'
 
+# Мёртвый маршрут за меткой политики обязан сбрасываться в 0, а не оставаться поломанным.
+gvsub_mutant "VerifyPolicyMark keeps dead VPN mark on C2 failure" \
+    'internal/gvsub/check.go' \
+    '	for range reachable {
+		if <-resCh {
+			return policyMark
+		}
+	}
+	return 0' \
+    '	for range reachable {
+		if <-resCh {
+			return policyMark
+		}
+	}
+	return policyMark'
+
+# При NoV6=true (DISABLE_IPV6=1) адреса IPv6 не должны попадать в published/ipfile/policy.dat.
+gvsub_mutant "Service NoV6 leaks IPv6 into ipfile and policy" \
+    'internal/gvsub/service.go' \
+    '		if !a.IsValid() || !a.IsGlobalUnicast() {
+			continue
+		}
+		if s.NoV6 && a.Is6() {
+			continue
+		}' \
+    '		if !a.IsValid() || !a.IsGlobalUnicast() {
+			continue
+		}'
+
+_drain
+
+# ---------------------------------------------------------------------------
+# Init mutants — files/S99zapret2.new (gvsub) against tests/test_gvsub_wiring.sh
+# ---------------------------------------------------------------------------
+mkdir -p "$WORK/s99-base/files" "$WORK/s99-base/lib" "$WORK/s99-base/tests"
+cp "$ROOT/files/S99zapret2.new" "$WORK/s99-base/files/"
+cp "$ROOT/lib/utils.sh" "$ROOT/lib/release_map.sh" "$ROOT/lib/install.sh" "$WORK/s99-base/lib/"
+cp "$ROOT/z2k_cleanup.sh" "$WORK/s99-base/"
+cp "$ROOT/tests/test_gvsub_wiring.sh" "$ROOT/tests/test_play_serverhello.sh" "$WORK/s99-base/tests/"
+if ! sh "$WORK/s99-base/tests/test_gvsub_wiring.sh" > "$WORK/s99-baseline.log" 2>&1; then
+    cat "$WORK/s99-baseline.log"
+    printf 'Unmodified s99 gvsub fixture failed\n' >&2
+    exit 1
+fi
+
+s99_gvsub_mutant() {
+    desc="$1"; from="$2"; to="$3"
+    _mut_start; _id="$MUT_SEQ"; _dir="$WORK/s99.$_id"
+    (
+        cp -R "$WORK/s99-base" "$_dir"
+        if ! grep -qF "$from" "$_dir/files/S99zapret2.new"; then
+            printf 'stale\ts99-gvsub: %s (якорь не найден — мутант протух)\n' "$desc" > "$VERD/$_id"
+            exit 0
+        fi
+        python3 - "$_dir/files/S99zapret2.new" "$from" "$to" <<'PY4'
+import sys
+path, frm, to = sys.argv[1], sys.argv[2].encode('utf-8'), sys.argv[3].encode('utf-8')
+data = open(path, 'rb').read()
+assert frm in data, "anchor not found"
+open(path, 'wb').write(data.replace(frm, to, 1))
+PY4
+        if sh "$_dir/tests/test_gvsub_wiring.sh" >/dev/null 2>&1; then
+            printf 'fail\ts99-gvsub: %s\n' "$desc" > "$VERD/$_id"
+        else
+            printf 'pass\ts99-gvsub: %s\n' "$desc" > "$VERD/$_id"
+        fi
+    ) &
+}
+
+printf '\n=== Init mutants (S99zapret2.new gvsub) ===\n'
+
+s99_gvsub_mutant "MIPS asyncpreemptoff=1 guard removed from gvsub start" \
+    '    GODEBUG=asyncpreemptoff=1 "$Z2K_GVSUB_BIN" gvsub' \
+    '    "$Z2K_GVSUB_BIN" gvsub'
+
+s99_gvsub_mutant "DISABLE_IPV6=1 gate broken in z2k_gvsub_fw_start" \
+    '        if [ "$T" = ip6tablesw ]; then
+            [ "$DISABLE_IPV6" = "1" ] && continue' \
+    '        if [ "$T" = ip6tablesw ]; then
+            [ "$DISABLE_IPV6" = "9" ] && continue'
+
 _drain
 
 printf '\n=== mutation score: %d killed, %d survived, %d stale ===\n' "$KILLED" "$SURVIVED" "$STALE"

@@ -1103,3 +1103,112 @@ func (b *budgetCheckProber) ProbeOracles(ctx context.Context, m uint32) OracleRe
 func (b *budgetCheckProber) VerifyPolicyMark(ctx context.Context, m uint32) uint32 {
 	return b.inner.VerifyPolicyMark(ctx, m)
 }
+
+func TestServiceNoV6SkipsIPv6InDNSObservedAndRestore(t *testing.T) {
+	dir := t.TempDir()
+	statusPath := filepath.Join(dir, "gvsub.json")
+	ipPath := filepath.Join(dir, "ips.txt")
+	policyPath := filepath.Join(dir, "policy.dat")
+	obsPath := filepath.Join(dir, "observed.tsv")
+
+	// Предзаполняем файлы предыдущего запуска устаревшими IPv6-записями,
+	// чтобы проверить очистку/фильтрацию в Restore при переключении в NoV6=true.
+	if err := os.WriteFile(ipPath, []byte(ipFileSentinels+"74.125.100.10\n2001:db8::99\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	prevStatus := `{"known":2,"addrs":[{"addr":"74.125.100.11","name":"rr1---sn-x.googlevideo.com","seen":"` + time.Now().UTC().Format(time.RFC3339) + `","verdict":"good_direct"},{"addr":"2001:db8::88","name":"rr2---sn-x.googlevideo.com","seen":"` + time.Now().UTC().Format(time.RFC3339) + `","verdict":"bad_bypassable"}]}`
+	if err := os.WriteFile(statusPath, []byte(prevStatus), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(obsPath, []byte("2a00:1450:4001::77\trr3---sn-x.googlevideo.com\n74.125.100.12\trr4---sn-x.googlevideo.com\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	sp := &scriptProber{
+		onProbe: func(req ProbeRequest) ProbeResult {
+			if req.Addr.Is6() {
+				t.Errorf("NoV6=true must never probe IPv6 address %v", req.Addr)
+			}
+			return ProbeResult{Verdict: VerdictBadBypassable, RTT: 20 * time.Millisecond, TLSFast: true}
+		},
+	}
+	s := &Service{
+		Prober:       sp,
+		NoV6:         true,
+		StatusPath:   statusPath,
+		IPFile:       ipPath,
+		PolicyPath:   policyPath,
+		ObservedPath: obsPath,
+		NeutralWait:  -1,
+	}
+	t.Cleanup(s.Shutdown)
+
+	if restored := s.Restore(); restored != 1 {
+		t.Fatalf("Restore with NoV6=true expected 1 IPv4 entry, got %d", restored)
+	}
+	s.ProcessObservedFile()
+	wait(t, s.OnDNS("rr5---sn-x.googlevideo.com", []netip.Addr{
+		netip.MustParseAddr("2a00:1450:4001::99"),
+		netip.MustParseAddr("74.125.100.13"),
+	}))
+
+	s.mu.Lock()
+	for a := range s.known {
+		if a.Is6() {
+			s.mu.Unlock()
+			t.Fatalf("NoV6=true leaked IPv6 %v into known", a)
+		}
+	}
+	for a := range s.published {
+		if a.Is6() {
+			s.mu.Unlock()
+			t.Fatalf("NoV6=true leaked IPv6 %v into published", a)
+		}
+	}
+	s.mu.Unlock()
+
+	ipBytes, _ := os.ReadFile(ipPath)
+	if strings.Contains(string(ipBytes), "2001:db8") || strings.Contains(string(ipBytes), "2a00:1450") {
+		t.Fatalf("NoV6=true leaked IPv6 into ipfile:\n%s", string(ipBytes))
+	}
+	polBytes, _ := os.ReadFile(policyPath)
+	if strings.Contains(string(polBytes), "2001:db8") || strings.Contains(string(polBytes), "2a00:1450") {
+		t.Fatalf("NoV6=true leaked IPv6 into policy.dat:\n%s", string(polBytes))
+	}
+}
+
+func TestDomesticFallbackOracleWhenForeignAnycastBlocked(t *testing.T) {
+	nc := NetChecker{
+		NoV6: true,
+		probeTLSFn: func(_ context.Context, addr netip.Addr, sni string, mark uint32, bypass bool, _, _ time.Duration) (bool, bool, time.Duration) {
+			// Зарубежные anycast-оракулы 1.1.1.1/8.8.8.8 заблокированы по TCP:443.
+			if addr == netip.MustParseAddr("1.1.1.1") || addr == netip.MustParseAddr("8.8.8.8") {
+				return false, false, 0
+			}
+			// Отечественный резервный оракул отвечает, а метка 0x0dead000 ведёт в мёртвый VPN.
+			if !bypass && mark == 0x0dead000 {
+				return false, false, 0
+			}
+			if sni == "www.google.com" {
+				return true, false, 20 * time.Millisecond // preflight SNI под блоком
+			}
+			return true, true, 24 * time.Millisecond
+		},
+		probeQUICFn: func(context.Context, netip.Addr, string, uint32, time.Duration) error {
+			return errors.New("unreachable")
+		},
+	}
+	rep := nc.ProbeOracles(context.Background(), 0)
+	if rep.ReachableOracles == 0 || rep.BaselineRTT != 24*time.Millisecond || rep.PreflightSNI != "example.com" {
+		t.Fatalf("expected calibrated fallback oracle report, got %+v", rep)
+	}
+	if rep.GlobalQUICBlocked {
+		t.Fatalf("domestic fallback oracle must NOT infer GlobalQUICBlocked=true: %+v", rep)
+	}
+	if got := nc.VerifyPolicyMark(context.Background(), 0x0dead000); got != 0 {
+		t.Fatalf("expected dead VPN mark fallback to 0 via domestic oracle, got %#x", got)
+	}
+	if got := nc.VerifyPolicyMark(context.Background(), 0x0ffffaab); got != 0x0ffffaab {
+		t.Fatalf("expected working policy mark 0x0ffffaab preserved via domestic oracle, got %#x", got)
+	}
+}

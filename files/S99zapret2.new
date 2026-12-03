@@ -3150,7 +3150,7 @@ z2k_gvsub_enabled()
     [ "${Z2K_GV_SERVER_REPLY2:-1}" = "1" ] || return 1
     [ "$FWTYPE" = "iptables" ] || return 1
     [ -x "$Z2K_GVSUB_BIN" ] || return 1
-    "$Z2K_GVSUB_BIN" 2>&1 | grep -q "gvsub" || return 1
+    GODEBUG=asyncpreemptoff=1 "$Z2K_GVSUB_BIN" 2>&1 | grep -q "gvsub" || return 1
     return 0
 }
 
@@ -3194,6 +3194,15 @@ z2k_gvsub_dns_rule()
     fi
 }
 
+z2k_gvsub_have_ip6tables()
+{
+    if [ -n "${ZAPRET_BASE:-}" ]; then
+        command -v ip6tables >/dev/null 2>&1 && [ -e /proc/net/if_inet6 ]
+    else
+        command -v ip6tablesw >/dev/null 2>&1
+    fi
+}
+
 z2k_gvsub_fw_start()
 {
     z2k_gvsub_legacy_purge
@@ -3202,7 +3211,10 @@ z2k_gvsub_fw_start()
     grep -qw conntrack /proc/net/ip_tables_matches 2>/dev/null || z2k_insmod_fw xt_conntrack || true
     local T chain kind
     for T in iptablesw ip6tablesw; do
-        [ "$T" = ip6tablesw ] && [ "$DISABLE_IPV6" = "1" ] && continue
+        if [ "$T" = ip6tablesw ]; then
+            [ "$DISABLE_IPV6" = "1" ] && continue
+            { ! command -v z2k_gvsub_have_ip6tables >/dev/null 2>&1 || z2k_gvsub_have_ip6tables; } || continue
+        fi
         for chain in OUTPUT FORWARD; do
             # Remove exact pre-123 match forms before adding the current rules.
             for kind in video cache gvt1; do
@@ -3227,6 +3239,7 @@ z2k_gvsub_legacy_purge()
         /tmp/z2k-provider-cache.lease.attempt4 /tmp/z2k-provider-cache.lease.attempt6
     local T t
     for T in iptablesw ip6tablesw; do
+        [ "$T" = ip6tablesw ] && command -v z2k_gvsub_have_ip6tables >/dev/null 2>&1 && ! z2k_gvsub_have_ip6tables && continue
         while "$T" -t filter -D FORWARD -j Z2K_GVSUB_Q 2>/dev/null; do :; done
         "$T" -t filter -F Z2K_GVSUB_Q 2>/dev/null
         "$T" -t filter -X Z2K_GVSUB_Q 2>/dev/null
@@ -3244,7 +3257,7 @@ z2k_gvsub_fw_stop()
     z2k_gvsub_legacy_purge
     local T chain kind shape
     for T in iptablesw ip6tablesw; do
-        [ "$T" = ip6tablesw ] && [ "$DISABLE_IPV6" = "1" ] && continue
+        [ "$T" = ip6tablesw ] && { [ "$DISABLE_IPV6" = "1" ] || { command -v z2k_gvsub_have_ip6tables >/dev/null 2>&1 && ! z2k_gvsub_have_ip6tables; }; } && continue
         for chain in OUTPUT FORWARD; do
             for kind in video cache gvt1; do
                 for shape in current legacy; do
@@ -3270,7 +3283,7 @@ z2k_gvsub_start()
     # отдельно (ночь на 10.11.2026). Если init её больше не знает или
     # обход выключен — уходит и снимает каркас за собой.
     # shellcheck disable=SC2086  # пустой $_no6 — нет аргумента
-    "$Z2K_GVSUB_BIN" gvsub -queue "$Z2K_GVSUB_QUEUE" -status "$Z2K_GVSUB_STATUS" $_no6 \
+    GODEBUG=asyncpreemptoff=1 "$Z2K_GVSUB_BIN" gvsub -queue "$Z2K_GVSUB_QUEUE" -status "$Z2K_GVSUB_STATUS" $_no6 \
         -owner "$0" -config "${ZAPRET2_DIR:-/opt/zapret2}/config" -ipfile "$Z2K_GVSUB_IPS" \
         -whitelist "${ZAPRET2_DIR:-/opt/zapret2}/lists/whitelist.txt" \
         >>"$Z2K_GVSUB_LOG" 2>&1 </dev/null &
