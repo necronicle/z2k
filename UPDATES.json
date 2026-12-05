@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "branch": "z2k-enhanced",
-  "seq": 201,
-  "current": "p-88.23",
+  "seq": 202,
+  "current": "p-88.24",
   "install_map": {
   "common/ipt.sh": ["/opt/zapret2/common/ipt.sh"],
   "files/000-zapret2.sh": ["/opt/etc/ndm/netfilter.d/000-zapret2.sh"],
@@ -248,7 +248,7 @@
   "lib/config.sh": "48ce8a12848dc893ff8b102dc607f9079369b17132a440971dd29870ae852614",
   "lib/config_official.sh": "1916f1585f4c43a90b6171df7277b48c927631d19e58c1666e07af7ff5cfb2bd",
   "lib/install.sh": "8c4a699170ca199b8d005727eb40d8aacba99252151454064a98ebb9bba3b5d1",
-  "lib/menu.sh": "bf8ab6c2da049e7b7153a3c03eb3bd650ead9f49342193caf394b37703765c82",
+  "lib/menu.sh": "9b3a6122da6526c0155b438fd74983a95adc3424e64305598567657ec93404c4",
   "lib/strategies.sh": "87f1ced9815120a019ef1f7f9256e212ca8e32374ea213fd1fc839e3e51fa705",
   "lib/utils.sh": "a7fbfcfb5935f3571b1849e7a60c2dc5f65479fdc65e8208e98d18c6d6a8aff4",
   "lib/wan.sh": "7f66e83516031bf66ea5f185804e0c90442507d7a75c95a7bc27f6b86d639129",
@@ -292,7 +292,7 @@
   "webpanel/www/fonts/FiraSans-600-latin.woff2": "f3cc7b2756c566cf8172bfd269d805c4a1eb953f6b6ce8bf2b2ddf49c5422189",
   "webpanel/www/fonts/FiraSans-700-cyrillic.woff2": "42a8013e902099b563e434d3ccb3bed87ff6d6af8d80fe51ff203f2ac487673b",
   "webpanel/www/fonts/FiraSans-700-latin.woff2": "811e73619cc2909792e8fa134c8d1ed714b898310dd4cc218fc29e40a5dc2890",
-  "webpanel/www/index.html": "843c1d977da29327c0136b28da29d37cca33cfe63145ff5a9959851e35a9b62a",
+  "webpanel/www/index.html": "4883cb307773f5247266c29b10a11cd6794184f261ba12c2daa6771289051bdd",
   "webpanel/www/js/chrome.js": "3e2217758cde6d87f4809aaf65c4aafca582b936d9c53b19abb4adac1479fdef",
   "webpanel/www/js/core/api.js": "eaa798b49c02373a1cffcdee447587f9969194323dd5471ac74a07d4af7b235f",
   "webpanel/www/js/core/auth.js": "7afe5b139737783402f45fb654b9383b24d68779aae93a0f5f1847608252ad8c",
@@ -303,7 +303,7 @@
   "webpanel/www/js/core/toast.js": "21b8373e69aeff39e6fa2ac5f2427899786506a50ba1937da60d9ec16c6e3bf0",
   "webpanel/www/js/core/whitelist.js": "f05e2250c94649848185f6b12e45d5fb382b3ca106a773550db1675d0e830318",
   "webpanel/www/js/job.js": "b56b81ae5415563cd4789923849a480b99cfd3dfcf9cb21c3447f258c30330be",
-  "webpanel/www/js/pages/credits.js": "8ed7fd715a2c6d42f4a03864b5f6b30a1069134f9a28da85832f5a82f79111c5",
+  "webpanel/www/js/pages/credits.js": "a1fac0d7e877419b2480b4a808db0ecb3f19634411ccdc2d51a3568649a8b4c5",
   "webpanel/www/js/pages/dashboard.js": "4eff0ff0a6e031515974c4402fcfb2fb280c1327ed3bf931644a30d9816d6ae9",
   "webpanel/www/js/pages/diag.js": "01e1d83a7f2d500a9349d714beabdcac1f4a74c6878540d35a0b25a15b4ccaec",
   "webpanel/www/js/pages/exclude.js": "aea5eb43aa4e3759fcdd7356b88dd016a2e8bf1160de2c624555147ca412fadd",
@@ -690,6 +690,7 @@
 {"v": "p-88.20", "type": "patch", "ts": "2026-12-05T07:07:56Z", "ref": "p-88.20", "desc": "Обновили пул стратегий для голосовых звонков Discord.", "changed_files": ["webpanel/www/index.html", "lib/config_official.sh", "UPDATES.json"], "steps": ["regen-config", "validate-config", "restart-service"], "full_install": false},
 {"v": "p-88.21", "type": "patch", "ts": "2026-12-05T07:48:26Z", "ref": "p-88.21", "desc": "Обновили пул стратегий для голосовых звонков Discord.", "changed_files": ["webpanel/www/index.html", "files/S99zapret2.new", "lib/config_official.sh", "UPDATES.json"], "steps": ["regen-config", "validate-config", "restart-service"], "full_install": false},
 {"v": "p-88.22", "type": "patch", "ts": "2026-12-05T12:58:58Z", "ref": "p-88.22", "desc": "Исправили автоматический подбор стратегий для сайтов. Теперь он учитывает ранние повторные передачи данных, а успешное подключение к одному поддомену больше не сбрасывает ошибки соседнего. После снятия ручного закрепления подбор снова останавливается на конечной стратегии, если она задана.", "changed_files": ["webpanel/www/index.html", "files/S99zapret2.new", "files/lua/z2k-alert.lua", "files/lua/z2k-modern-core.lua", "files/lua/z2k-state-persist.lua", "lib/config_official.sh", "webpanel/www/js/pages/strategies.js", "UPDATES.json"], "steps": ["regen-config", "validate-config", "restart-service"], "full_install": false},
-{"v": "p-88.23", "type": "patch", "ts": "2026-12-05T18:48:50Z", "ref": "p-88.23", "desc": "Добавили Bart555 в список спонсоров и опубликовали персональную благодарность в веб-панели.", "changed_files": ["webpanel/www/index.html", "lib/menu.sh", "webpanel/www/js/pages/credits.js", "UPDATES.json"], "steps": [], "full_install": false}
+{"v": "p-88.23", "type": "patch", "ts": "2026-12-05T18:48:50Z", "ref": "p-88.23", "desc": "Добавили Bart555 в список спонсоров и опубликовали персональную благодарность в веб-панели.", "changed_files": ["webpanel/www/index.html", "lib/menu.sh", "webpanel/www/js/pages/credits.js", "UPDATES.json"], "steps": [], "full_install": false},
+{"v": "p-88.24", "type": "patch", "ts": "2026-12-05T23:37:16Z", "ref": "p-88.24", "desc": "Добавили RuGvid в список спонсоров и опубликовали благодарность в веб-панели.", "changed_files": ["webpanel/www/index.html", "lib/menu.sh", "webpanel/www/js/pages/credits.js", "UPDATES.json"], "steps": [], "full_install": false}
   ]
 }
