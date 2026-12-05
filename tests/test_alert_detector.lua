@@ -40,21 +40,50 @@ H.test('ClientHello tail retransmissions retain native counting and one accepted
     for i=1,4 do h,c=H.step(H.tcp(d.track,true,41,H.client:sub(41),'unknown',true)) end
     H.eq(true,c.failure); H.eq(1,h.failure_counter); H.eq(1,#H.sent)
 end)
-H.test('application-data retransmissions after the first request are ignored',function()
-    local d=H.tcp(nil,true,1,H.client,'tls_client_hello'); H.step(d)
-    local h,c
-    for i=1,4 do h,c=H.step(H.tcp(d.track,true,#H.client+1,'app data','unknown',true)) end
-    H.eq(nil,c.failure); H.eq(nil,h.failure_counter); H.eq(0,#H.sent)
+H.test('early retransmissions after ServerHello and unclassified requests vote without a client reset',function()
+    for _,kind in ipairs({'after_hello','unknown'}) do
+        local h
+        for i=1,3 do
+            local track=H.track(kind..'.example')
+            local seq=1
+            if kind=='after_hello' then
+                H.step(H.tcp(track,true,1,H.client,'tls_client_hello'))
+                H.step(H.tcp(track,false,1,H.hello,'tls_server_hello'))
+                seq=#H.client+1
+            end
+            H.step(H.tcp(track,true,seq,'data','unknown'))
+            for n=1,2 do h=H.step(H.tcp(track,true,seq,'data','unknown',true)) end
+            H.eq(i<3 and 1 or 2,h.nstrategy)
+            H.eq(0,#H.sent)
+        end
+    end
 end)
-H.test('HTTP request header continuation is included but keepalive second request is not',function()
+H.test('mixed first-request and later retransmissions vote passively',function()
+    local t=H.track()
+    H.step(H.tcp(t,true,1,H.client,'tls_client_hello'))
+    H.step(H.tcp(t,true,#H.client+1,'more','unknown',true))
+    local h,c=H.step(H.tcp(t,true,1,H.client,'tls_client_hello',true))
+    H.eq(true,c.failure); H.eq(1,h.failure_counter); H.eq(0,#H.sent)
+end)
+H.test('TCP probes against a closed receive window do not vote',function()
+    local t=H.track()
+    for i=1,4 do
+        local d=H.tcp(t,true,1,'x','unknown',true)
+        d.track.pos.reverse.tcp.winsize=0
+        local h=H.step(d); H.eq(nil,h.failure_counter)
+    end
+end)
+H.test('HTTP first request retransmissions can reset but later data only votes',function()
     local request='GET / HTTP/1.1\r\nHost: review.example\r\n\r\n'
-    local d=H.tcp(nil,true,1,request:sub(1,20),'http_req'); H.step(d)
-    H.step(H.tcp(d.track,true,21,request:sub(21),'unknown'))
-    local h,c
-    for i=1,3 do h,c=H.step(H.tcp(d.track,true,#request+1,request,'http_req',true)) end
-    H.eq(nil,c.failure)
-    for i=1,3 do h,c=H.step(H.tcp(d.track,true,21,request:sub(21),'unknown',true)) end
-    H.eq(true,c.failure); H.eq(1,h.failure_counter)
+    for _,later in ipairs({false,true}) do
+        local t=H.track()
+        H.step(H.tcp(t,true,1,request:sub(1,20),'http_req'))
+        H.step(H.tcp(t,true,21,request:sub(21),'unknown'))
+        local seq=later and #request+1 or 21
+        local h,c
+        for i=1,2 do h,c=H.step(H.tcp(t,true,seq,request,'unknown',true)) end
+        H.eq(true,c.failure); H.eq(1,#H.sent)
+    end
 end)
 H.test('RST with payload does not authenticate its own TTL',function()
     local d=H.tcp(nil,false,1,'injected'); d.dis.tcp.th_flags=TH_RST+TH_ACK

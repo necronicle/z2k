@@ -88,7 +88,7 @@ _z2k_migrate_gv_named_state_v1
 [ ! -s "$STATE" ]
 [ -f "$MARKER" ]
 # Startup runs SLD normalization first: c.youtube.com is a valid GV service,
-# and must become youtube.com rather than be discarded as an unrelated name.
+# and must retain its exact key.
 awk '/^_z2k_migrate_rotator_sld\(\)/,/^}/' "$ROOT/files/S99zapret2.new" > "$TMP/sld.sh"
 . "$TMP/sld.sh"
 PIDDIR=$TMP/pids
@@ -97,7 +97,7 @@ rm "$MARKER" "$Z2K_STATE_FALLBACK"
 printf 'gv_tcp\tc.youtube.com|6\t3\t100\tauto\n' > "$STATE"
 _z2k_migrate_rotator_sld
 _z2k_migrate_gv_named_state_v1
-printf 'gv_tcp\tyoutube.com|6\t3\t100\tauto\n' > "$TMP/normalized"
+printf 'gv_tcp\tc.youtube.com|6\t3\t100\tauto\n' > "$TMP/normalized"
 sed '/^#/d' "$STATE" > "$TMP/service"
 cmp "$TMP/normalized" "$TMP/service"
 printf '[PASS] GV sample: 160 auto rows removed; four service keys and frozen retained; locks, fallback, snapshots, retries and empty output\n'

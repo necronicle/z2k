@@ -322,27 +322,27 @@ generate_nfqws2_opt_from_strategies() {
     [ -z "$rkn_tcp" ] && rkn_tcp=$(_z2k_pool_default rkn_tcp)
 
 
-    # Share rotation between subdomains using the native two-label scope.
-    # The fallback must use the same keys when the optional helper is absent.
+    # Fall back to exact names when the service-specific host key is unavailable.
     ensure_circular_host_scope() {
         local input="$1" out="" token="" opts="" part="" rest=""
-        local old_ifs="$IFS" explicit_hostkey=""
+        local old_ifs="$IFS" explicit_hostkey="" scope=""
         set -f
         for token in $input; do
             case "$token" in
                 --lua-desync=circular:*)
                     opts="${token#--lua-desync=circular:}"
-                    rest=""; explicit_hostkey=""
+                    rest=""; explicit_hostkey=""; scope=""
                     IFS=':'
                     for part in $opts; do
                         case "$part" in
-                            nld=*) ;;
+                            nld=*) scope="$part" ;;
                             hostkey=*) explicit_hostkey=1; rest="${rest:+$rest:}$part" ;;
                             *) rest="${rest:+$rest:}$part" ;;
                         esac
                     done
                     IFS="$old_ifs"
-                    token="--lua-desync=circular:${rest:+$rest:}nld=2"
+                    if [ -z "$explicit_hostkey" ]; then scope="nld=0"; fi
+                    token="--lua-desync=circular${rest:+:$rest}${scope:+:$scope}"
                     if [ -z "$explicit_hostkey" ] && [ -f "${ZAPRET2_DIR:-/opt/zapret2}/lua/z2k-modern-core.lua" ]; then
                         token="${token}:hostkey=z2k_service_hostkey"
                     fi
@@ -1646,7 +1646,7 @@ generate_nfqws2_opt_from_strategies() {
     # Phase 3 merge: YouTube + googlevideo collapsed to a single google_tls
     # profile. Hostlist triggers OR — hostlist=YT/List.txt ∪ hostlist-domains=
     # googlevideo.com (confirmed by hostlist.c:262-281). Circular pins per-SLD
-    # thanks to nld=2, so youtube.com and googlevideo.com maintain independent
+    # by service hostkey, so youtube.com and googlevideo.com maintain independent
     # strategy picks even though they share the key=google_tls state.
     # GV strategies are renumbered past YT's last slot so the two sets do not
     # collide. The offset is READ from the YT pool, not hardcoded: it was a
@@ -1800,6 +1800,7 @@ generate_nfqws2_opt_from_strategies() {
     http_rkn="--filter-tcp=80 $wl_excl --hostlist=${extra_strats_dir}/TCP/RKN/List.txt${rkn_http_extras} --in-range=-s5556 --payload=all --lua-desync=circular:fails=3:time=60:key=http_rkn:nld=2 --lua-desync=http_methodeol:payload=http_req:dir=out:strategy=1 --lua-desync=syndata:payload=http_req:dir=out:strategy=2 --lua-desync=multisplit:payload=http_req:dir=out:strategy=2 --lua-desync=hostfakesplit:payload=http_req:dir=out:ip_ttl=2:repeats=1:strategy=3 --lua-desync=fake:payload=http_req:dir=out:blob=fake_default_http:badsum:repeats=1:strategy=4 --lua-desync=fakedsplit:payload=http_req:dir=out:pos=method+2:badsum:strategy=5 --lua-desync=fake:payload=http_req:dir=out:blob=0x0E0E0F0E:tcp_md5:strategy=6 --lua-desync=multisplit:payload=http_req:dir=out:pos=host+1:seqovl=2:strategy=6 --lua-desync=fake:payload=http_req:dir=out:blob=fake_default_http:badsum:repeats=1:strategy=7 --lua-desync=multisplit:payload=http_req:dir=out:pos=method+2:strategy=7 --lua-desync=fake:payload=http_req:dir=out:blob=fake_default_http:badsum:repeats=1:strategy=8 --lua-desync=fakedsplit:payload=http_req:dir=out:pos=method+2:ip_autottl=2,1-64:badsum:strategy=8 --in-range=x --new"
 
     # HTTP shares the same retrans/reset policy as TLS.
+    http_rkn=$(ensure_circular_host_scope "$http_rkn")
     http_rkn=$(ensure_circular_doc_args "$http_rkn")
     # HTTP-пул создаётся после общей проводки: подключаем обёртку здесь.
     if [ -f "${ZAPRET2_DIR:-/opt/zapret2}/lua/z2k-alert.lua" ]; then

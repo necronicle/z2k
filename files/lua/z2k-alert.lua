@@ -335,12 +335,19 @@ function z2k_fail_tls_alert(desync, crec)
     if desync.outgoing then
         first_request(desync, crec)
         discord_tls_observe(desync, crec)
+        -- A one-byte probe against a closed window measures receiver flow control.
+        local peer = desync.track and desync.track.pos.reverse.tcp
+        if #p == 0 or (#p == 1 and peer and peer.winsize == 0) or not is_retransmission(desync) then return false end
         local seq = pos_get(desync, 's')
-        if crec.request_end and not crec.server_hello and not crec.http_started
-            and seq >= crec.request_start and seq < crec.request_end then
-            return native_failure(desync, crec)
-        end
-        return false
+        local first = crec.request_end and not crec.server_hello and not crec.http_started
+            and seq >= crec.request_start and seq < crec.request_end
+        local previous = crec.retrans
+        local failed = native_failure(desync, crec)
+        if not first and previous ~= crec.retrans then crec.passive_retrans = true end
+        -- A mixed series also votes passively: one first-request retransmission
+        -- alone must not reset a client just because a different byte repeated.
+        if crec.passive_retrans then crec.retrans_failure = nil end
+        return failed
     end
     discord_tls_observe(desync, crec)
     -- RST is a transport failure within the native window, regardless of TTL.

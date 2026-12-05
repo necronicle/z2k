@@ -50,25 +50,27 @@ function z2k_nohost_key(desync)
     return "nohost"
 end
 
--- Share subdomains using native nld=2; preserve packet hostname, IP literals,
--- address-family splitting and hostless fallback semantics of the native core.
+-- Use full hostnames for automatic decisions except for the video CDN.
 function z2k_service_hostkey(desync)
     -- gv_tcp selects its service bucket only after SNI is known. A SYN or a
     -- nameless ServerHello must not create an unrelated IP bucket (including
     -- through persistence's pre-circular lookup). Other pools retain IP keys
     -- for protocols/flows that can legitimately stay nameless, e.g. ECH.
-    if desync.arg.key == "gv_tcp" then
-        local t = desync.track
-        if not t or not t.hostname or t.hostname == "" or t.hostname_is_ip then
-            return nil
-        end
+    local track, pool = desync.track, desync.arg.key
+    if not track or not track.hostname or track.hostname == "" or track.hostname_is_ip then
+        if pool == "gv_tcp" then return nil end
+        return standard_hostkey(desync)
     end
-    local copy, arg = {}, {}
-    for k, v in pairs(desync) do copy[k] = v end
-    for k, v in pairs(desync.arg) do arg[k] = v end
-    arg.nld = "2"
-    copy.arg = arg
-    return standard_hostkey(copy)
+    local name = track.hostname:lower():gsub("%.$", "")
+    local video_pool = pool == "gv_tcp" or pool == "quic" or pool == "google_tls" or pool == "yt_quic"
+    if video_pool and name:sub(-16) == ".googlevideo.com" then name = "googlevideo.com" end
+    local key = standard_hostkey({
+        track={hostname=name}, arg={family_split=desync.arg.family_split}, dis=desync.dis
+    })
+    if z2k_state_persist and z2k_state_persist.pinned_hostkey then
+        return z2k_state_persist.pinned_hostkey(pool, key)
+    end
+    return key
 end
 
 local function z2k_num(v, fallback)

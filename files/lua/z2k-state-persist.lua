@@ -573,14 +573,27 @@ local function reconcile_external_edits(force)
   last_written = snapshot_strategies(disk)
 end
 
+-- An explicit two-label pin still controls its former group. Automatic
+-- records never redirect another hostname; an exact freeze takes precedence.
+local function pinned_hostkey(askey, key)
+  local hosts = state[askey]
+  if not hosts or (hosts[key] and hosts[key].mode == "frozen") then return key end
+  local parent = key:match("%.([^.]+%.[^.]+)$")
+  if parent and hosts[parent] and hosts[parent].mode == "frozen" then return parent end
+  return key
+end
+
 local function apply_pin(askey, hostn, hrec)
   if not hrec or not askey or not hostn then return end
   local srec = state[askey] and state[askey][hostn]
   if srec and srec.mode == "frozen" and tonumber(srec.strategy) then
+    if not hrec.z2k_pinned then hrec.z2k_profile_final = hrec.final end
+    hrec.z2k_pinned = true
     hrec.nstrategy = tonumber(srec.strategy)
-    hrec.final = tonumber(srec.strategy)
-  else
-    hrec.final = nil
+    hrec.final = hrec.nstrategy
+  elseif hrec.z2k_pinned then
+    hrec.final = hrec.z2k_profile_final
+    hrec.z2k_profile_final, hrec.z2k_pinned = nil, nil
   end
 end
 
@@ -594,17 +607,28 @@ if type(circular) == "function" then
     local askey_before, hostn_before, hrec_before
     local nstrategy_before_circular   -- used for initial seed recovery
     -- pre-block errors stay swallowed: never break the nfqws desync path.
+    pcall(load_state)
+    pcall(reconcile_external_edits)
     pcall(function()
       askey_before, hostn_before, hrec_before = get_record_for_desync(desync, true)
     end)
 
-    -- Apply external state.tsv edits (webpanel × / manual) to the live autostate
-    -- BEFORE the rotator runs, so an operator reset takes effect this packet
-    -- (debounced internally). Errors swallowed — must never break the desync.
-    pcall(reconcile_external_edits)
-
+    local cold_pin = false
+    local uses_service_key = desync and desync.arg and desync.arg.hostkey == "z2k_service_hostkey"
     pcall(function()
       apply_pin(askey_before, hostn_before, hrec_before)
+      -- On first use the core discovers :final while counting the plan.
+      -- Let it discover the original value, but suppress a vote on this
+      -- explicitly frozen connection before executing the selected strategy.
+      if hrec_before and hrec_before.z2k_pinned and not hrec_before.ctstrategy
+          and type(automate_conn_record) == "function" then
+        local c = automate_conn_record(desync, hrec_before)
+        if c then
+          cold_pin = true
+          c.nocheck, c.neutral = true, true
+          hrec_before.final = nil
+        end
+      end
       if hrec_before and not hrec_before.on_strategy_changed then
         hrec_before.on_strategy_changed = function(rec)
           persist_if_changed(askey_before, hostn_before, rec)
@@ -612,6 +636,9 @@ if type(circular) == "function" then
         hrec_before.before_async_result = function(rec)
           -- No packet may arrive between an operator pin and a QUIC timeout.
           reconcile_external_edits(true)
+          if uses_service_key and pinned_hostkey(askey_before, hostn_before) ~= hostn_before then
+            rec.generation = nil -- a parent freeze superseded this exact attempt
+          end
           apply_pin(askey_before, hostn_before, rec)
         end
       end
@@ -624,6 +651,10 @@ if type(circular) == "function" then
 
     -- pcall ONLY to guarantee hostname restore before re-propagating errors.
     local ok, verdict_or_err = pcall(orig_circular, ctx, desync)
+    if cold_pin then
+      hrec_before.z2k_profile_final = hrec_before.final
+      hrec_before.final = hrec_before.nstrategy
+    end
     local verdict
     if ok then
       verdict = verdict_or_err
@@ -756,6 +787,7 @@ end
 z2k_state_persist = {
   load_state = load_state,
   get_record = get_record_for_desync,
+  pinned_hostkey = pinned_hostkey,
   persist_if_changed = persist_if_changed,
   clear_persisted = clear_persisted,
   write_state = write_state,

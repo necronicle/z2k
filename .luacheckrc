@@ -40,7 +40,7 @@ globals = {
     -- ровно для нашего случая: состояние ротации меняет не детектор, а человек
     -- (пин/выбор стратегии в панели). Зовём через гейт на существование, так
     -- что на старом движке без него ничего не ломается.
-    "automate_failure_counter_reset",
+    "automate_failure_counter_reset", "automate_conn_record",
     -- Счётчик неудач хоста. Из таймера вызывается штатно: ему нужны только
     -- hrec/crec и os.time(), никакого desync (lua/zapret-auto.lua).
     "automate_failure_counter",

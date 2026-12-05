@@ -12,11 +12,15 @@ export ZAPRET_BASE Z2K_STATE_FALLBACK
 mkdir -p "$ZAPRET_BASE/extra_strats/cache/autocircular"
 STATE=$ZAPRET_BASE/extra_strats/cache/autocircular/state.tsv
 printf 'rkn_tcp\tapi.discord.com|4\t2\t100\tfrozen\tgood.example\nrkn_tcp\tcdn.discord.com|4\t4\t200\tauto\t\nrkn_tcp\tapi.discord.com|6\t5\t110\tauto\t\nquic\tcdn.discord.com|4\t3\t200\tauto\t\ndiscord_udp\tnohost\t1\t200\tfrozen\t\nrkn_tcp\t1.2.3.4|4\t1\t200\tauto\t\n' > "$STATE"
-printf 'rkn_tcp\twww.discord.com|4\t6\t150\tfrozen\tnew.example\n' > "$Z2K_STATE_FALLBACK"
+printf 'rkn_tcp\tapi.discord.com|4\t6\t150\tfrozen\tnew.example\n' > "$Z2K_STATE_FALLBACK"
+printf 'gv_tcp\trr1.googlevideo.com|4\t2\t110\tauto\ngv_tcp\trr2.googlevideo.com|4\t4\t170\tfrozen\nyt_tcp\tshop.alpha.co.uk|4\t2\t190\tauto\nyt_tcp\tshop.beta.co.uk|4\t3\t200\tauto\n' >> "$STATE"
 cp "$STATE" "$TMP/original"
 _z2k_migrate_rotator_sld
-awk -F '\t' '$1=="rkn_tcp" && $2=="discord.com|4" && $3==6 && $5=="frozen" && $6=="new.example" {ok=1} END{exit !ok}' "$STATE"
-[ "$(awk '!/^#/ && NF{n++} END{print n}' "$STATE")" = 5 ]
+awk -F '\t' '$1=="rkn_tcp" && $2=="api.discord.com|4" && $3==6 && $5=="frozen" && $6=="new.example" {ok=1} END{exit !ok}' "$STATE"
+[ "$(awk '!/^#/ && NF{n++} END{print n}' "$STATE")" = 9 ]
+awk -F '\t' '$1=="gv_tcp" && $2=="googlevideo.com|4" && $3==4 && $5=="frozen"{ok=1} END{exit !ok}' "$STATE"
+grep -Fq 'shop.alpha.co.uk|4' "$STATE"
+grep -Fq 'shop.beta.co.uk|4' "$STATE"
 cmp "$STATE" "$Z2K_STATE_FALLBACK"
 cmp "$TMP/original" "$STATE.pre-86.2"
 grep -q '1.2.3.4|4' "$STATE"

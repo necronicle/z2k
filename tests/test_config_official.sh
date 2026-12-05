@@ -94,11 +94,12 @@ LISTS_DIR="$MOCK_LISTS"
 eval "$(awk '/^    ensure_circular_host_scope\(\) \{/,/^    \}/' "$SCRIPT_DIR/lib/config_official.sh")"
 INPUT="--filter-tcp=443 --lua-desync=circular:fails=3:nld=2:key=test --lua-desync=fake:strategy=1"
 RESULT=$(ensure_circular_host_scope "$INPUT")
-assert_contains "second-level domains: nld=2" "nld=2" "$RESULT"
-assert_not_contains "second-level domains: no nld=0" "nld=0" "$RESULT"
+assert_contains "fallback uses exact hosts" "nld=0" "$RESULT"
+assert_not_contains "fallback strips two-label scope" "nld=2" "$RESULT"
 assert_contains "host scope preserves quorum" "fails=3" "$RESULT"
-INPUT="--lua-desync=circular:key=test:hostkey=z2k_nohost_key"
+INPUT="--lua-desync=circular:key=test:hostkey=z2k_nohost_key:nld=3"
 RESULT=$(ensure_circular_host_scope "$INPUT")
+assert_contains "custom hostkey scope preserved" "nld=3" "$RESULT"
 assert_contains "explicit hostkey preserved" "hostkey=z2k_nohost_key" "$RESULT"
 
 printf "\n--- Austerus mode removed (all_tcp443) ---\n"
