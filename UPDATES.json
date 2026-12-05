@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "branch": "z2k-enhanced",
-  "seq": 197,
-  "current": "r-88.19",
+  "seq": 198,
+  "current": "p-88.20",
   "install_map": {
   "common/ipt.sh": ["/opt/zapret2/common/ipt.sh"],
   "files/000-zapret2.sh": ["/opt/etc/ndm/netfilter.d/000-zapret2.sh"],
@@ -246,7 +246,7 @@
   "files/z2k-warp.sh": "543cf65324279cac65a2cb62d2f62fe3283e3cf0570db6424025ddea220831d2",
   "lib/auto_update.sh": "6f6aa297c9c660b2d0e3f73230f40e27b4b7df7b7346a68d6e1c9c8c6906bf4c",
   "lib/config.sh": "48ce8a12848dc893ff8b102dc607f9079369b17132a440971dd29870ae852614",
-  "lib/config_official.sh": "d82339df81f1e37098639ef9c04e4c776e80896f383228ff7c2a3c832664fbb9",
+  "lib/config_official.sh": "faf2d8ce36a99911d42fdac558283a1e7772e2ffba0553240141a1a2836ad289",
   "lib/install.sh": "8c4a699170ca199b8d005727eb40d8aacba99252151454064a98ebb9bba3b5d1",
   "lib/menu.sh": "51979d28fb8b4c191efb39e0a6ffeac6000839ee52693877e274adcbc2912478",
   "lib/strategies.sh": "87f1ced9815120a019ef1f7f9256e212ca8e32374ea213fd1fc839e3e51fa705",
@@ -292,7 +292,7 @@
   "webpanel/www/fonts/FiraSans-600-latin.woff2": "f3cc7b2756c566cf8172bfd269d805c4a1eb953f6b6ce8bf2b2ddf49c5422189",
   "webpanel/www/fonts/FiraSans-700-cyrillic.woff2": "42a8013e902099b563e434d3ccb3bed87ff6d6af8d80fe51ff203f2ac487673b",
   "webpanel/www/fonts/FiraSans-700-latin.woff2": "811e73619cc2909792e8fa134c8d1ed714b898310dd4cc218fc29e40a5dc2890",
-  "webpanel/www/index.html": "c39e8260269d31beb9df9dd34757b0970d14c2ed5259debc138457cb7ad0104c",
+  "webpanel/www/index.html": "fd89f9f12db26e920252c8d779ed08e4b17b4cbb41774cab3e41f2468330995b",
   "webpanel/www/js/chrome.js": "3e2217758cde6d87f4809aaf65c4aafca582b936d9c53b19abb4adac1479fdef",
   "webpanel/www/js/core/api.js": "eaa798b49c02373a1cffcdee447587f9969194323dd5471ac74a07d4af7b235f",
   "webpanel/www/js/core/auth.js": "7afe5b139737783402f45fb654b9383b24d68779aae93a0f5f1847608252ad8c",
@@ -686,6 +686,7 @@
 {"v": "p-88.16", "type": "patch", "ts": "2026-11-24T06:46:19Z", "ref": "p-88.16", "desc": "Контрольный выпуск. Только попробуй пожаловаться, что эта версия хоть что-то сломала. Ведь в этой версии ничего не менялось. Иди читай документацию, а не ной.", "changed_files": ["webpanel/www/index.html", "UPDATES.json"], "steps": [], "full_install": false},
 {"v": "p-88.17", "type": "patch", "ts": "2026-11-30T14:39:44Z", "ref": "p-88.17", "desc": "Добавили «За нашу Советскую Родину» в благодарности проекта.", "changed_files": ["webpanel/www/index.html", "lib/menu.sh", "webpanel/www/js/pages/credits.js", "UPDATES.json"], "steps": [], "full_install": false},
 {"v": "p-88.18", "type": "patch", "ts": "2026-11-30T19:48:11Z", "ref": "p-88.18", "desc": "Добавили «здесь был Серж» в благодарности проекта.", "changed_files": ["webpanel/www/index.html", "lib/menu.sh", "webpanel/www/js/pages/credits.js", "UPDATES.json"], "steps": [], "full_install": false},
-{"v": "r-88.19", "type": "reinstall", "ts": "2026-12-05T06:37:27Z", "ref": "r-88.19", "desc": "Обновили пул стратегий.", "changed_files": ["webpanel/www/index.html", "files/S99zapret2.new", "files/fake/quic_initial_www_google_com_2.bin", "files/fake/quic_initial_www_google_com_3.bin", "files/fake/tls_clienthello_www_google_com_2.bin", "files/fake/tls_clienthello_www_google_com_3.bin", "files/z2k-config-validator.sh", "lib/install.sh", "lib/menu.sh", "quic_strats.ini", "strats_new2.txt", "webpanel/www/js/pages/credits.js", "z2k.sh", "UPDATES.json"], "steps": ["regen-strategies", "regen-config", "validate-config", "restart-service"], "full_install": true}
+{"v": "r-88.19", "type": "reinstall", "ts": "2026-12-05T06:37:27Z", "ref": "r-88.19", "desc": "Обновили пул стратегий.", "changed_files": ["webpanel/www/index.html", "files/S99zapret2.new", "files/fake/quic_initial_www_google_com_2.bin", "files/fake/quic_initial_www_google_com_3.bin", "files/fake/tls_clienthello_www_google_com_2.bin", "files/fake/tls_clienthello_www_google_com_3.bin", "files/z2k-config-validator.sh", "lib/install.sh", "lib/menu.sh", "quic_strats.ini", "strats_new2.txt", "webpanel/www/js/pages/credits.js", "z2k.sh", "UPDATES.json"], "steps": ["regen-strategies", "regen-config", "validate-config", "restart-service"], "full_install": true},
+{"v": "p-88.20", "type": "patch", "ts": "2026-12-05T07:07:56Z", "ref": "p-88.20", "desc": "Обновили пул стратегий для голосовых звонков Discord.", "changed_files": ["webpanel/www/index.html", "lib/config_official.sh", "UPDATES.json"], "steps": ["regen-config", "validate-config", "restart-service"], "full_install": false}
   ]
 }
