@@ -485,6 +485,14 @@ export function renderCredits() {
           до заводских и поставить z2k заново, всё равно будет видно, кто здесь был.
         </p>
       </div>
+      <div class="card credits-card sponsor-card">
+        <div class="credits-badge sponsor-badge">${_icons.heart} Спонсор проекта</div>
+        <div class="credits-name">Jora</div>
+        <p class="desc">
+          Jora, спасибо за донат! Когда всё заработало на первом роутере, мы
+          достаём второй. Твоя поддержка помогает нам ловить сюрпризы до релиза.
+        </p>
+      </div>
     </div>
   `;
 }
