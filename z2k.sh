@@ -1179,6 +1179,8 @@ download_fake_blobs() {
 tls_clienthello_max_ru.bin
 tls_clienthello_14.bin
 tls_clienthello_www_google_com.bin
+tls_clienthello_www_google_com_2.bin
+tls_clienthello_www_google_com_3.bin
 tls_clienthello_www_sferum_ru.bin
 tls_clienthello_sochi_park.bin
 stun2.bin
@@ -1191,6 +1193,8 @@ rdp.bin
 syn_packet.bin
 stun.bin
 quic_initial_www_google_com.bin
+quic_initial_www_google_com_2.bin
+quic_initial_www_google_com_3.bin
 quic_initial_rutracker_org.bin
 quic_initial_steamcommunity_com.bin
 quic_1.bin

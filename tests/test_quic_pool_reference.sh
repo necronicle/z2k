@@ -17,7 +17,8 @@
 #   * send не проверяет payload= сам, поэтому плечи стоят под --payload=quic_initial:
 #     под --payload=all send дублировал каждый короткий пакет потока (замер стенда).
 # Простой fake без send+drop — это родная запись nfqws2 (плечи 5 и 6), она уже
-# совпадает со своим источником.
+# совпадает со своим источником. Плечи 1 и 18 используют два фейка
+# и udplen без дополнительной отправки исходного пакета.
 #
 # ЧТО ОХРАНЯЕТСЯ: состав и порядок плеч; одна копия пула (холодный старт
 # генератора берёт аварийный пул, а не свой список плеч).
@@ -37,7 +38,7 @@ HEAD='--in-range=a --out-range=a --payload=all --lua-desync=circular:fails=3:tim
 
 # Плечо на строку: инстансы без хвоста :strategy=N.
 EXPECTED=$(cat <<'ARMS'
-fake:blob=quic_google:repeats=11 send:dir=out drop:dir=out
+fake:blob=quic_initial_www_google_com_2:repeats=4 fake:blob=quic_initial_www_google_com_3:repeats=1 udplen:increment=32:min=1200:max=1300
 fake:payload=quic_initial:dir=out:blob=0x00:repeats=11 send:payload=quic_initial:dir=out drop:payload=quic_initial:dir=out
 fake:blob=quic4:repeats=2:out_range=-n4 udplen:increment=8:pattern=0xFEA82025:out_range=-n4 send:dir=out:out_range=-n4 drop:dir=out:out_range=-n4
 fake:blob=quic4:repeats=2:out_range=-n3 udplen:increment=4:out_range=-n3 send:dir=out:out_range=-n3 drop:dir=out:out_range=-n3
@@ -54,7 +55,7 @@ fake:payload=quic_initial:dir=out:blob=quic5:repeats=3 send:payload=quic_initial
 fake:blob=quic5:repeats=2:out_range=-n3 udplen:increment=25:out_range=-n3 send:dir=out:out_range=-n3 drop:dir=out:out_range=-n3
 fake:payload=quic_initial:dir=out:blob=quic5:repeats=1 send:payload=quic_initial:dir=out drop:payload=quic_initial:dir=out
 fake:payload=quic_initial:dir=out:blob=quic5:badsum
-fake:blob=quic_google:repeats=6 send:dir=out drop:dir=out
+fake:blob=quic_initial_www_google_com_2:repeats=2 fake:blob=quic_initial_www_google_com_3:repeats=1 udplen:increment=32:min=1200:max=1300
 fake:blob=quic5:repeats=3:out_range=-n3 send:dir=out:ipfrag:ipfrag_pos_udp=8:out_range=-n3 drop:dir=out:out_range=-n3
 fake:blob=fake_default_quic:repeats=6 send:dir=out drop:dir=out
 ARMS

@@ -1480,6 +1480,11 @@ TLS_14_BLOB="$ZAPRET_BASE/files/fake/tls_clienthello_14.bin"
 TLS_GOOGLE_BLOB="$ZAPRET_BASE/files/fake/tls_clienthello_www_google_com.bin"
 [ -s "$TLS_GOOGLE_BLOB" ] && NFQWS2_OPT_BASE="$NFQWS2_OPT_BASE --blob=tls_clienthello_www_google_com:@$TLS_GOOGLE_BLOB"
 
+TLS_GOOGLE2_BLOB="$ZAPRET_BASE/files/fake/tls_clienthello_www_google_com_2.bin"
+[ -s "$TLS_GOOGLE2_BLOB" ] && NFQWS2_OPT_BASE="$NFQWS2_OPT_BASE --blob=tls_clienthello_www_google_com_2:@$TLS_GOOGLE2_BLOB"
+TLS_GOOGLE3_BLOB="$ZAPRET_BASE/files/fake/tls_clienthello_www_google_com_3.bin"
+[ -s "$TLS_GOOGLE3_BLOB" ] && NFQWS2_OPT_BASE="$NFQWS2_OPT_BASE --blob=tls_clienthello_www_google_com_3:@$TLS_GOOGLE3_BLOB"
+
 TLS_STUN_BLOB="$ZAPRET_BASE/files/fake/stun.bin"
 [ -s "$TLS_STUN_BLOB" ] && NFQWS2_OPT_BASE="$NFQWS2_OPT_BASE --blob=stun:@$TLS_STUN_BLOB"
 
@@ -1504,6 +1509,11 @@ SYN_PACKET_BLOB="$ZAPRET_BASE/files/fake/syn_packet.bin"
 
 QUIC_GOOGLE_BLOB="$ZAPRET_BASE/files/fake/quic_initial_www_google_com.bin"
 [ -s "$QUIC_GOOGLE_BLOB" ] && NFQWS2_OPT_BASE="$NFQWS2_OPT_BASE --blob=quic_google:@$QUIC_GOOGLE_BLOB"
+
+QUIC_GOOGLE2_BLOB="$ZAPRET_BASE/files/fake/quic_initial_www_google_com_2.bin"
+[ -s "$QUIC_GOOGLE2_BLOB" ] && NFQWS2_OPT_BASE="$NFQWS2_OPT_BASE --blob=quic_initial_www_google_com_2:@$QUIC_GOOGLE2_BLOB"
+QUIC_GOOGLE3_BLOB="$ZAPRET_BASE/files/fake/quic_initial_www_google_com_3.bin"
+[ -s "$QUIC_GOOGLE3_BLOB" ] && NFQWS2_OPT_BASE="$NFQWS2_OPT_BASE --blob=quic_initial_www_google_com_3:@$QUIC_GOOGLE3_BLOB"
 
 QUIC5_BLOB="$ZAPRET_BASE/files/fake/quic_5.bin"
 [ -s "$QUIC5_BLOB" ] && NFQWS2_OPT_BASE="$NFQWS2_OPT_BASE --blob=quic5:@$QUIC5_BLOB"
