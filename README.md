@@ -251,7 +251,7 @@ netsh interface tcp set global timestamps=disabled
 > **Altaec** · **DIDIQ Rawa** · **GregMSK** · **Кожевников** · **bootnet** · **ewgen911**<br>
 > **cmfifty** · **Ret80** · **Шулепов Александр** · **Андрюшка** · **Marshmalick** · **Mustang**<br>
 > **Роман Борисович** · **zelenewruan** · **Den** · **WanTBeeR** · **Kurdt_Kobain** · **Сергей**<br>
-> **За нашу Советскую Родину** · **здесь был Серж** · **Jora** · **Bart555**<br>
+> **За нашу Советскую Родину** · **здесь был Серж** · **Jora** · **Bart555** · **RuGvid**<br>
 
 ## Лицензия
 

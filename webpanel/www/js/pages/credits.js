@@ -502,6 +502,14 @@ export function renderCredits() {
           Почерк знакомый. Спасибо за донат!
         </p>
       </div>
+      <div class="card credits-card sponsor-card">
+        <div class="credits-badge sponsor-badge">${_icons.heart} Спонсор проекта</div>
+        <div class="credits-name">RuGvid</div>
+        <p class="desc">
+          RuGvid — за тихое волшебство, которое дома замечают по одной фразе:
+          «Да всё грузится, а что?» Спасибо, что помогаешь нам слышать её почаще.
+        </p>
+      </div>
     </div>
   `;
 }

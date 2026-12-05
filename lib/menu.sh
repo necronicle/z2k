@@ -63,7 +63,7 @@ show_main_menu() {
 |  Mustang, Роман Борисович, zelenewruan, Den       |
 |  WanTBeeR, Kurdt_Kobain, Сергей                   |
 |  За нашу Советскую Родину, здесь был Серж, Jora,  |
-|  Bart555                                          |
+|  Bart555, RuGvid                                  |
 +===================================================+
 
 MENU
