@@ -3,7 +3,9 @@ package gvsub
 // DNS interception only; no address substitution.
 import (
 	"fmt"
+	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 )
 
@@ -47,8 +49,20 @@ func (r IPTables) out(bin string, args ...string) (string, error) {
 	return outCmd(bin, args...)
 }
 
+func ip6tablesAvailable() bool {
+	if _, err := exec.LookPath("ip6tables"); err != nil {
+		return false
+	}
+	if runtime.GOOS == "linux" {
+		if _, err := os.Stat("/proc/net/if_inet6"); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
 func (r IPTables) bins() []string {
-	if r.NoV6 {
+	if r.NoV6 || (r.Run == nil && !ip6tablesAvailable()) {
 		return []string{"iptables"}
 	}
 	return []string{"iptables", "ip6tables"}
