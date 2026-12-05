@@ -83,6 +83,23 @@ assert_eq "valid config: exit code 0" "0" "$VALID_RC"
 assert_contains "valid config: reports OK status" "OK" "$VALID_OUTPUT"
 assert_contains "valid config: ENABLED found" "ENABLED" "$VALID_OUTPUT"
 
+# A successful dry-run can still report profiles that catch all remaining traffic.
+cat > "$MOCK_ZAPRET2/nfq2/nfqws2" <<'MOCK'
+#!/bin/sh
+case "$1" in
+    --help) echo '--dry-run' ;;
+    --dry-run)
+        echo 'WARNING ! Profile 2 (rkn) has empty filter. Everything after this profile is unreachable.' >&2
+        echo 'WARNING ! Profile 3 (noname) has empty filter. Everything after this profile is unreachable.' >&2
+        ;;
+esac
+MOCK
+ENGINE_WARN_OUTPUT=$(ZAPRET_BASE="$MOCK_ZAPRET2" sh "$VALIDATOR" "$VALID_CONFIG" 2>&1)
+assert_eq "engine warnings: exit code 1" "1" "$?"
+assert_contains "engine warnings: named profile" "[WARN] У профиля 2 (rkn) нет фильтра" "$ENGINE_WARN_OUTPUT"
+assert_contains "engine warnings: unnamed profile" "[WARN] У профиля 3 (noname) нет фильтра" "$ENGINE_WARN_OUTPUT"
+printf '#!/bin/sh\necho "nfqws2 mock"\n' > "$MOCK_ZAPRET2/nfq2/nfqws2"
+
 # ==============================================================================
 # TEST: Missing hostlist files -> exit 2 (FAIL)
 # ==============================================================================

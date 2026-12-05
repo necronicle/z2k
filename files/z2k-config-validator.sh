@@ -153,6 +153,17 @@ check_nfqws2_dry_run() {
     _dry_rc=$?
     if [ "$_dry_rc" -eq 0 ]; then
         report_ok "nfqws2 разобрал конфигурацию (--dry-run)"
+        while IFS= read -r _dry_line; do
+            case "$_dry_line" in
+                'WARNING ! Profile '*') has empty filter. Everything after this profile is unreachable.')
+                    _profile=${_dry_line#WARNING ! Profile }
+                    _profile=${_profile% has empty filter.*}
+                    report_warn "У профиля $_profile нет фильтра. Все следующие профили недостижимы."
+                    ;;
+            esac
+        done <<EOF
+$_dry_out
+EOF
         return 0
     fi
 

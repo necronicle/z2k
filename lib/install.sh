@@ -1928,11 +1928,10 @@ TMPJUNK
     # it was still pinned to v1.0-z2k-r0 from May, i.e. those users would have installed
     # an engine WITHOUT the contains() fix and kept paying ~17 s of every restart while
     # everyone else got 1.5 s. Bump this together with the fork release.
-    local fallback_url="https://github.com/necronicle/zapret2-z2k/releases/download/v1.0.7-z2k-r0/zapret2-v1.0.7-z2k-r0-openwrt-embedded.tar.gz"
+    local fallback_url="https://github.com/necronicle/zapret2-z2k/releases/download/v1.0.8-z2k-r0/zapret2-v1.0.8-z2k-r0-openwrt-embedded.tar.gz"
     local openwrt_url=""
 
-    # Эталон install_bin.sh из ПРИКРЕПЛЁННОГО релиза (v1.0.7-z2k-r0; сам файл
-    # не менялся с v1.0.4-z2k-r0, поэтому сумма та же).
+    # SHA-256 файла install_bin.sh из embedded-архива v1.0.8-z2k-r0.
     #
     # Этот скрипт исполняется от root сразу после распаковки, а апстримный
     # sha256sum.txt его НЕ покрывает: там 46 записей, и все — на бинарники
@@ -1943,7 +1942,7 @@ TMPJUNK
     # Пин обновляется ВМЕСТЕ с fallback_url выше — они меняются одним бампом.
     # Пусто = проверка не применяется (путь отката, если апстрим начнёт
     # публиковать сумму сам).
-    local install_bin_sha="524321c662d5f77feae034208e52a404bdc4286d2b779616e60f420b3b0d93f6"
+    local install_bin_sha="64fe0e1961a0359c7b04f9086af9e603c69bb4921f59f94cf84d9144071e4e46"
 
     # Try the API via z2k_fetch (it triggers the layer-4 ndmc DNS
     # override on api.github.com if the host is poisoned by the user's
