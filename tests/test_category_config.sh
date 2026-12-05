@@ -138,6 +138,12 @@ output=$(generate_nfqws2_opt_from_strategies)
 assert_contains "default YT" "--hostlist=$MOCK_EXTRA_STRATS/TCP/YT/List.txt" "$output"
 assert_contains "default RKN" "key=rkn_tcp" "$output"
 assert_contains "default voice" "key=discord_udp" "$output"
+voice_profile=$(printf '%s\n' "$output" | grep 'key=discord_udp:')
+assert_contains "voice: only initial Discord/STUN packets" '--in-range=x --out-range=-d4 --payload=discord_ip_discovery,stun' "$voice_profile"
+assert_contains "voice: only Discord discovery gets the additional STUN sample" \
+    '--payload=discord_ip_discovery --lua-desync=fake:payload=all:blob=stun:repeats=3:strategy=9 --payload=discord_ip_discovery,stun --lua-desync=fake:payload=all:blob=quic_initial_steamcommunity_com:repeats=3:strategy=9' "$voice_profile"
+assert_contains "voice: bounded UDP padding in strategy 12" '--lua-desync=udplen:payload=all:increment=32:min=1200:max=1300:strategy=12' "$voice_profile"
+assert_not_contains "voice: unclassified UDP stays outside the profile" 'discord,stun,unknown' "$voice_profile"
 # Full regeneration must preserve switches, including a second regeneration.
 printf 'ENABLED=0\nDISABLE_IPV6=1\nZ2K_CATEGORY_YOUTUBE=0\nZ2K_CATEGORY_RKN=0\nZ2K_CATEGORY_DISCORD_VOICE=0\n' > "$MOCK_ZAPRET2/config"
 for pass in 1 2; do

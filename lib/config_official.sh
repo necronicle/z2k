@@ -277,6 +277,14 @@ generate_nfqws2_opt_from_strategies() {
     # voice холодно стартует на каждом новом DC-IP). Нативная замена archived
     # allow_nohost (z2k-autocircular) — алгоритм ротации остаётся circular().
     discord_udp="--filter-udp=50000-50100,1400,3478-3481,5349,19294-19344 --filter-l7=discord,stun --in-range=a --out-range=a --payload=all --lua-desync=circular:fails=3:time=60:udp_in=1:udp_out=4:key=discord_udp:hostkey=z2k_nohost_key --in-range=x --out-range=-d4 --payload=discord_ip_discovery,stun --lua-desync=fake:payload=all:blob=quic_initial_steamcommunity_com:repeats=6:strategy=1 --lua-desync=fake:payload=all:blob=quic_initial_steamcommunity_com:repeats=10:strategy=2 --lua-desync=fake:payload=all:blob=quic_initial_steamcommunity_com:repeats=3:strategy=3 --lua-desync=fake:payload=all:blob=quic_initial_steamcommunity_com:repeats=6:ip_autottl=-2,3-20:strategy=4 --lua-desync=fake:payload=all:blob=quic_initial_steamcommunity_com:repeats=4:strategy=5 --lua-desync=fake:payload=all:blob=quic_initial_steamcommunity_com:repeats=5:strategy=6"
+    # Номера 1–6 сохранены для роутеров с закреплённой голосовой стратегией.
+    discord_udp="$discord_udp --lua-desync=fake:payload=all:blob=quic_initial_steamcommunity_com:repeats=6:strategy=7 --lua-desync=fake:payload=all:blob=quic_initial_www_google_com_2:repeats=3:strategy=7"
+    discord_udp="$discord_udp --lua-desync=fake:payload=all:blob=quic_initial_steamcommunity_com:repeats=6:strategy=8 --lua-desync=fake:payload=all:blob=quic_initial_www_google_com_3:repeats=1:strategy=8"
+    # В №9 только Discord Discovery получает дополнительный STUN-фейк.
+    discord_udp="$discord_udp --payload=discord_ip_discovery --lua-desync=fake:payload=all:blob=stun:repeats=3:strategy=9 --payload=discord_ip_discovery,stun --lua-desync=fake:payload=all:blob=quic_initial_steamcommunity_com:repeats=3:strategy=9"
+    discord_udp="$discord_udp --lua-desync=fake:payload=all:blob=quic_initial_www_google_com_2:repeats=5:strategy=10 --lua-desync=fake:payload=all:blob=quic_initial_steamcommunity_com:repeats=2:strategy=10"
+    discord_udp="$discord_udp --lua-desync=fake:payload=all:blob=quic_initial_steamcommunity_com:repeats=6:strategy=11 --lua-desync=fake:payload=all:blob=quic_initial_www_google_com_2:repeats=3:strategy=11 --lua-desync=fake:payload=all:blob=quic_initial_www_google_com_3:repeats=1:strategy=11"
+    discord_udp="$discord_udp --lua-desync=fake:payload=all:blob=quic_initial_www_google_com_2:repeats=6:strategy=12 --lua-desync=fake:payload=all:blob=quic_initial_www_google_com_3:repeats=1:strategy=12 --lua-desync=udplen:payload=all:increment=32:min=1200:max=1300:strategy=12"
 
     # Дефолт для пула, чей Strategy.txt пуст или нечитаем.
     #
