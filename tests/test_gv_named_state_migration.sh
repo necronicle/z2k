@@ -43,6 +43,7 @@ awk '/^start_daemons\(\)/,/^}/' "$ROOT/files/S99zapret2.new" > "$TMP/start.sh"
 . "$TMP/start.sh"
 z2k_daemon_fail_reset() { :; }
 stop_all_nfqws() { :; }
+_z2k_migrate_pool_renumber_v6() { :; }
 _z2k_migrate_broad_udp_removal_v1() { :; }
 _z2k_cleanup_retired_role() { :; }
 ensure_autocircular_files() { :; }

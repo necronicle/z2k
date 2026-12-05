@@ -78,7 +78,7 @@ H.test('Discord observer sees replies and unknown data while fakes stay within o
     for _,ins in ipairs(all.discord_udp) do
         if ins.func~='circular' then
             H.eq('x',ins.range_in); H.eq('-d4',ins.range_out)
-            local discovery_only = ins.arg.strategy=='9' and ins.arg.blob=='stun'
+            local discovery_only = ins.arg.strategy=='3' and ins.arg.blob=='stun'
             H.eq(discovery_only and 'discord_ip_discovery' or 'discord_ip_discovery,stun',ins.payload)
         end
     end

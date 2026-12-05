@@ -35,6 +35,7 @@ awk '/^ensure_autocircular_files\(\)/,/^}/; /^start_daemons\(\)/,/^}/' "$ROOT/fi
 . "$TMP/start.sh"
 z2k_daemon_fail_reset() { :; }
 stop_all_nfqws() { :; }
+_z2k_migrate_pool_renumber_v6() { :; }
 _z2k_migrate_broad_udp_removal_v1() { :; }
 _z2k_cleanup_retired_role() { :; }
 standard_mode_daemons() { touch "$TMP/started"; }

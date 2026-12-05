@@ -774,6 +774,30 @@ _z2k_migrate_pool_renumber_v5()
 		{ print }'
 }
 
+# p-88.20 временно расширил голосовой пул до 12. При переходе на шесть
+# переносим точные соответствия. Снятые комбинации возвращаем в автоподбор.
+_z2k_migrate_pool_renumber_v6()
+{
+	[ -f "$ZAPRET_BASE/state/pool-renumber-v6.done" ] && return 0
+	if grep -qvE '^[[:space:]]*(#|$)' "$ZAPRET_BASE/lists/custom-strategies/discord_udp.txt" 2>/dev/null; then
+		return 0
+	fi
+	# Отложить перенос при отключённом голосе или ручной конфигурации.
+	case "${NFQWS2_OPT:-}" in
+		*'key=discord_udp:'*'blob=stun:repeats=3:strategy=3 '*':increment=32:min=1200:max=1300:strategy=5 '*) ;;
+		*) return 0 ;;
+	esac
+	_z2k_migrate_pool_renumber v6 'discord_udp' 'Discord Voice: 12 -> 6' '
+		BEGIN { OFS="\t" }
+		$1 == "discord_udp" && NF >= 3 {
+			if ($3 == 9) $3 = 3
+			else if ($3 == 11) $3 = 2
+			else if ($3 == 12) $3 = 5
+			else if ($3 == 7 || $3 == 8 || $3 == 10) { $3 = 1; $5 = "auto" }
+		}
+		{ print }'
+}
+
 # ПОЛЬЗОВАТЕЛЬСКИЕ СТРАТЕГИИ НА СНЯТОМ ГОЛОСОВОМ БЛОБЕ (25.10.2026).
 #
 # Голосовой пул переехал с quic_dbankcloud на quic_initial_steamcommunity_com, и
@@ -2295,6 +2319,7 @@ start_daemons()
     # Direct start_daemons must stop orphan writers as well as normal restart.
     stop_all_nfqws
     ensure_autocircular_files
+    _z2k_migrate_pool_renumber_v6
     _z2k_migrate_broad_udp_removal_v1 || return 1
     _z2k_cleanup_retired_role
     _z2k_migrate_rotator_sld || {

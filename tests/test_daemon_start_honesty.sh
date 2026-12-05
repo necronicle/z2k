@@ -60,6 +60,7 @@ stop_all_nfqws() { :; }
 _z2k_migrate_rotator_sld() { return 0; }
 _z2k_migrate_gv_named_state_v1() { return 0; }
 _z2k_retire_cf_extra_state() { return 0; }
+_z2k_migrate_pool_renumber_v6() { return 0; }
 _z2k_migrate_broad_udp_removal_v1() { return 0; }
 _z2k_cleanup_retired_role() { :; }
 ensure_autocircular_files() { return 0; }
