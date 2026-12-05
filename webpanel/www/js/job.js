@@ -443,10 +443,19 @@ export function openJobModal(title, jobId, opts = {}) {
     logEl.scrollTop = logEl.scrollHeight;
     if (done) {
       const isLockHeld = (log || "").includes("lock held by pid=");
-      if (d && d.exit === 0) {
+      const exit = d && typeof d.exit === "number" ? d.exit : null;
+      if (exit === 0) {
         closeBtn.textContent = "Готово";
       } else if (isLockHeld) {
         closeBtn.textContent = "ОК — обновление уже идёт";
+      } else if (exit !== null) {
+        // Ненулевой код — это отказ, и панель обязана назвать его вслух.
+        // Раньше кнопка просто звала «Закрыть», а причина оставалась в логе —
+        // который обновление, отказавшее ДО первой строки, оставляло пустым
+        // (поле p-88.16: «панель пишет обновление идёт, лог пустой, код 0» —
+        // тогдашний гейт ветки выходил с нулём и молча). Теперь код виден в
+        // самой подписи кнопки, даже если в лог не попало ни строки.
+        closeBtn.textContent = `Закрыть — не удалось (код ${exit})`;
       } else {
         closeBtn.textContent = "Закрыть";
       }

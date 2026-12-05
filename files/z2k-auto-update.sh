@@ -25,12 +25,43 @@ ZAPRET2_DIR="/opt/zapret2"
 ACTION="${1:-apply}"
 
 # Branch gate — apply only for z2k-enhanced
+#
+# ТРИ РАЗНЫХ ОТКАЗА — ТРИ РАЗНЫХ СООБЩЕНИЯ И НЕНУЛЕВОЙ КОД.
+#
+# Раньше все случаи сходились в одну строку `exit 0`, и в `apply` не печаталось
+# вообще ничего. Снаружи это выглядело так (поле p-88.16): «жму Обновить,
+# панель пишет “обновление идёт”, лог пустой, код 0». Панель получает код 0 →
+# модалка показывает «Готово», то есть подтверждает успех, которого не было.
+#
+# «Нет файла ветки», «файл пуст» и «ветка другая» — разные диагнозы с разными
+# действиями человека, поэтому у каждого свой текст и свой код:
+#   2 — файла метки нет (установка не помечена веткой),
+#   3 — файл есть, но пуст,
+#   4 — ветка другая (сюда же master: на нём автообновление не работает).
 BRANCH_FILE="${ZAPRET2_DIR}/.z2k-branch"
-if [ ! -f "$BRANCH_FILE" ] || [ "$(cat "$BRANCH_FILE" 2>/dev/null)" != "z2k-enhanced" ]; then
-    if [ "$ACTION" = "check" ]; then
-        echo "Авто-обновление работает только на ветке z2k-enhanced."
+AU_BRANCH=""
+if [ -f "$BRANCH_FILE" ]; then
+    AU_BRANCH=$(tr -d ' \t\r\n' < "$BRANCH_FILE" 2>/dev/null)
+fi
+if [ "$AU_BRANCH" != "z2k-enhanced" ]; then
+    if [ ! -f "$BRANCH_FILE" ]; then
+        _au_gate_msg="Авто-обновление не запущено: нет файла ${BRANCH_FILE} — установка не помечена веткой. Создайте его ('echo z2k-enhanced > ${BRANCH_FILE}') или переустановите z2k."
+        _au_gate_rc=2
+    elif [ -z "$AU_BRANCH" ]; then
+        _au_gate_msg="Авто-обновление не запущено: файл ${BRANCH_FILE} пуст — ветка не указана. Впишите в него z2k-enhanced."
+        _au_gate_rc=3
+    else
+        _au_gate_msg="Авто-обновление не запущено: в ${BRANCH_FILE} указана ветка «${AU_BRANCH}», а работает оно только на z2k-enhanced."
+        _au_gate_rc=4
     fi
-    exit 0
+    # В stderr (его ловит панель в job-лог) и в журнал обновлений — тот же след,
+    # что у отказа «отключено в настройках»: иначе по журналу не отличить
+    # сработавшую метку от «ночь не наступала».
+    echo "$_au_gate_msg" >&2
+    _au_gate_log="${Z2K_AU_LOG_FILE:-/opt/var/log/z2k-auto-update.log}"
+    mkdir -p "$(dirname "$_au_gate_log")" 2>/dev/null
+    echo "$(date '+%Y-%m-%d %H:%M:%S') [auto-update] $_au_gate_msg" >> "$_au_gate_log" 2>/dev/null
+    exit "$_au_gate_rc"
 fi
 
 # User gate — Z2K_AUTO_UPDATE_ENABLED (default 1, i.e. unchanged behaviour).

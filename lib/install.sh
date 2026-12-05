@@ -74,6 +74,54 @@ deploy_critical_file() {
     return 1
 }
 
+# Модули lib/, без которых установка не имеет права считаться успешной.
+#
+# МНОЖЕСТВО ОБЯЗАНО СОВПАДАТЬ С $MODULES В z2k.sh (он их скачивает).
+# Сверяет tests/test_install_required_files.sh.
+#
+# lib/release_map.sh здесь намеренно НЕТ: он не доставляется на роутер (см. его
+# шапку — таблицы читает только сборка, на роутер они едут данными). Его
+# отсутствие в /opt/zapret2/lib — норма.
+#
+# Почему список отдельный, а не «всё, что найдётся»: прежний цикл копирования
+# шёл по именам и молча пропускал ненайденное, а в конце печатал количество.
+# Поле p-88.16: не доехали lib/wan.sh и lib/auto_update.sh, установка
+# отрапортовала успех, и S99zapret2 упал на `. /opt/zapret2/lib/wan.sh` —
+# роутер остался без сервиса и без единого признака, что установка неполная.
+Z2K_LIB_MODULES="utils install strategies config config_official webpanel menu auto_update wan"
+
+# z2k_deploy_lib_modules <каталог-источник> <каталог-назначение>
+# Копирует обязательные модули и проверяет, что каждый доехал НЕПУСТЫМ.
+# Возвращает 1 со списком пропавших — вызывающий обязан прервать установку
+# (в step_build_zapret2 это return 1 → откат на прежнее дерево), а не
+# продолжать «успешно».
+z2k_deploy_lib_modules() {
+    local _src="$1" _dst="$2" _m _miss="" _n=0
+    mkdir -p "$_dst" || return 1
+    for _m in $Z2K_LIB_MODULES; do
+        # -s: пустой файл — такой же недоезд, как отсутствующий, но `cp` его
+        # копирует «успешно», и дальше сервис падает на сорсе пустого модуля.
+        if [ ! -s "${_src}/${_m}.sh" ]; then
+            _miss="$_miss ${_m}.sh"
+            continue
+        fi
+        if cp -f "${_src}/${_m}.sh" "${_dst}/${_m}.sh" 2>/dev/null \
+           && [ -s "${_dst}/${_m}.sh" ]; then
+            _n=$((_n + 1))
+        else
+            _miss="$_miss ${_m}.sh"
+        fi
+    done
+    if [ -n "$_miss" ]; then
+        print_error "Обязательные модули lib/ не установлены:${_miss}"
+        print_error "Без lib/wan.sh сервис не стартует (S99zapret2 грузит его через точку)."
+        print_error "Установка прервана, прежняя версия не тронута — повторите запуск (проверьте сеть и место на /opt)."
+        return 1
+    fi
+    print_info "Установлено: ${_n} lib/*.sh модулей в персистентный ${_dst}"
+    return 0
+}
+
 # Каталог, в котором установка держит user-data, пока пересобирает дерево.
 #
 # Путь нужен четырём разным функциям — бэкапу (step_build_zapret2),
@@ -2312,7 +2360,7 @@ TMPJUNK
     deploy_critical_file "files/z2k-warp-list-filter.awk" "${ZAPRET2_DIR}/z2k-warp-list-filter.awk" 644 \
         || print_warning "WARP: не удалось установить фильтр адресов и доменов"
 
-    # Install ALL lib/*.sh modules to persistent ${ZAPRET2_DIR}/lib/.
+    # Install ALL required lib/*.sh modules to persistent ${ZAPRET2_DIR}/lib/.
     # Background: z2k.sh sources modules from $WORK_DIR/lib (tmpfs) which
     # gets wiped on reboot or when GitHub raw CDN serves a stale copy
     # during the post-push 3-5 min cache window. A user filed 2026-05-24
@@ -2330,16 +2378,16 @@ TMPJUNK
     # fix needed to make $ZAPRET2_DIR/lib the source of truth) — at
     # least keep the persistent copy fresh so au_apply_patch and any
     # future restructure operate on correct data.
-    mkdir -p "${ZAPRET2_DIR}/lib"
-    local _module _src _dst _copied=0
-    for _module in utils install strategies config config_official webpanel menu auto_update wan; do
-        _src="${WORK_DIR}/lib/${_module}.sh"
-        _dst="${ZAPRET2_DIR}/lib/${_module}.sh"
-        if [ -f "$_src" ]; then
-            cp -f "$_src" "$_dst" 2>/dev/null && _copied=$((_copied + 1))
-        fi
-    done
-    print_info "Установлено: ${_copied} lib/*.sh модулей в персистентный ${ZAPRET2_DIR}/lib/"
+    #
+    # ПОЧЕМУ ТЕПЕРЬ return 1. Прежний цикл копировал `if [ -f $_src ]`,
+    # молча пропускал ненайденное и печатал «Установлено: N модулей» —
+    # n меньше девяти, а установка шла дальше и завершалась «успешно».
+    # Поле p-88.16: не доехали lib/wan.sh и lib/auto_update.sh, и
+    # S99zapret2 умер на `. /opt/zapret2/lib/wan.sh`; человек видел
+    # «установлено», роутер — без сервиса. Полуустановка обязана быть
+    # отказом: z2k_deploy_lib_modules возвращает 1, run_full_install
+    # откатывает дерево на прежнее и возвращает ненулевой код.
+    z2k_deploy_lib_modules "${WORK_DIR}/lib" "${ZAPRET2_DIR}/lib" || return 1
 
     # Web panel is now installed on-demand via menu [P] → [1].
     # Files live in webpanel/ in the repo and are copied to /tmp/z2k/webpanel
@@ -2888,6 +2936,25 @@ ${ZAPRET2_DIR}/common
     if [ $missing -gt 0 ]; then
         print_warning "Некоторые компоненты отсутствуют, но это может быть нормально"
     fi
+
+    # Модули lib/ — НЕ «может быть нормально».
+    #
+    # S99zapret2 грузит lib/wan.sh точкой на старте: без него сервис падает
+    # целиком (`can't open /opt/zapret2/lib/wan.sh`), а обход не поднимается.
+    # step_build_zapret2 уже требует их при раскладке, но проверка стоит и
+    # здесь: она ловит случай, когда модуль пропал ПОСЛЕ раскладки (нехватка
+    # места на /opt, вычищенный каталог, чужой скрипт). Полуустановка должна
+    # быть отказом с кодом, а не «успехом» с мёртвым сервисом.
+    local _lib_miss="" _lm
+    for _lm in $Z2K_LIB_MODULES; do
+        [ -s "${ZAPRET2_DIR}/lib/${_lm}.sh" ] || _lib_miss="$_lib_miss ${_lm}.sh"
+    done
+    if [ -n "$_lib_miss" ]; then
+        print_error "[FAIL] в ${ZAPRET2_DIR}/lib/ нет обязательных модулей:${_lib_miss}"
+        print_error "Сервис на таком дереве не стартует (S99zapret2 грузит lib/wan.sh)."
+        return 1
+    fi
+    print_info "[OK] все обязательные модули lib/ на месте"
 
     # Проверить все бинарники (установленные через install_bin.sh)
     print_info "Проверка бинарников..."

@@ -1097,6 +1097,14 @@ func runTunnel() error {
 	// a transient registration failure never blocks the tunnel.
 	tc.registerURL = deriveRegisterURL(*tunnelURL)
 	go tc.identityLoop()
+	// --telegram-udp: the voice path lives in its own WSS session, so a stalled
+	// call stream can never eat the TCP tunnel's window. It is opt-in; without
+	// the flag nothing below runs and no TUN is opened.
+	if *telegramUDP {
+		udpDone := make(chan struct{})
+		go func() { defer close(udpDone); tc.runUDP() }()
+		defer func() { tc.cancel(); <-udpDone }()
+	}
 
 	go tc.run()
 	go tc.routeRefreshLoop()

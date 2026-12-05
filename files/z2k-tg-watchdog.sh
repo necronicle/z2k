@@ -265,7 +265,11 @@ fi
 TG_REDIR_LIB="/opt/zapret2/z2k-tg-redirect.sh"
 if [ -r "$TG_REDIR_LIB" ]; then
     . "$TG_REDIR_LIB"
-    z2k_tg_udp_down
+    # UDP-маршрут принадлежит UDP-сессии: сторож его не снимает, а только
+    # доставляет, если он слетел (ensure сам выходит, когда маркера готовности
+    # нет). Раньше здесь стоял z2k_tg_udp_down — сторож раз в минуту рвал
+    # маршрут прямо во время звонка.
+    if command -v z2k_tg_udp_ensure >/dev/null 2>&1; then z2k_tg_udp_ensure || true; fi
     if ! z2k_tg_rule_present PREROUTING || ! z2k_tg_rule_present OUTPUT; then
         logger -t tg-watchdog "REDIRECT rules missing — re-inserting (ipset, -w)"
         z2k_tg_remove_legacy_rules
