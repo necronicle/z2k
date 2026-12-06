@@ -57,7 +57,7 @@ _z2k_tg_ipt6() { ip6tables -w "$@" 2>/dev/null || ip6tables "$@" 2>/dev/null; }
 # DPI резал их по имени (15.11.2026: static/mmg.whatsapp.net через VPS висели до
 # таймаута, без исключения — ответ за 0,3 с). Пакеты устройств идут через
 # FORWARD и метку не получают.
-Z2K_OWNED_RELAYS="85.192.60.175 45.146.90.136"
+Z2K_OWNED_RELAYS="85.192.60.175 109.120.146.246 45.146.90.136"
 Z2K_OWNED_RELAY_MARK="0x40000000/0x40000000"
 
 z2k_owned_relay_rule_present() {

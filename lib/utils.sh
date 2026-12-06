@@ -56,7 +56,9 @@ GITHUB_RAW="${GITHUB_RAW:-https://raw.githubusercontent.com/necronicle/z2k/z2k-e
 # RU блокирует Fastly anycast github; наш VPS форвардит SNI-совпавшие
 # github(usercontent) хосты на реальный backend с сертом github → обычный
 # `--resolve <host>:443:<VPS>` качает по валидному TLS. Транзиентно.
-Z2K_VPS_GH_IP="${Z2K_VPS_GH_IP:-85.192.60.175}"
+case "${Z2K_VPS_GH_IP:-}" in
+    ''|85.192.60.175|213.176.74.63) Z2K_VPS_GH_IP=109.120.146.246 ;;
+esac
 
 # Бюджет коннекта Layer 0 и число попыток.
 #
@@ -112,7 +114,10 @@ _z2k_vps_gh_resolve() {
 # curl нет или opkg передал незнакомый ключ — настоящий wget.
 #
 # Глобальный opkg.conf не трогаем: свои `opkg update` человек делает как раньше.
-Z2K_OPKG_VPS="${Z2K_OPKG_VPS:-${Z2K_VPS_GH_IP:-85.192.60.175}}"
+case "${Z2K_OPKG_VPS:-}" in
+    '') Z2K_OPKG_VPS="$Z2K_VPS_GH_IP" ;;
+    85.192.60.175|213.176.74.63) Z2K_OPKG_VPS=109.120.146.246 ;;
+esac
 
 # Текст временного wget. Адрес узла вшивается при создании: скрипт
 # самодостаточен, его можно получить и без остального utils.sh (панель).
@@ -129,6 +134,16 @@ fallback() {
     echo "z2k: нечем скачать (нет ни curl, ни wget)" >&2
     exit 1
 }
+# Former project mirror URLs may still be set in opkg.conf. Rewrite them also
+# for BusyBox wget on routers that are installing curl for the first time.
+for a do
+    shift
+    case "$a" in
+        http://85.192.60.175/entware/*|http://213.176.74.63/entware/*)
+            a="http://109.120.146.246/entware/${a#*/entware/}" ;;
+    esac
+    set -- "$@" "$a"
+done
 command -v curl >/dev/null 2>&1 || fallback "$@"
 # Ключи, с которыми opkg зовёт wget: -q, --no-check-certificate, --timeout N,
 # -Y on (есть прокси в opkg.conf), -O файл, URL. Всё прочее — не наш случай.
@@ -1421,6 +1436,64 @@ setup_signal_handlers() {
 
 # Все функции автоматически доступны после source этого файла
 
+
+# Move only exact former stock endpoints. Reseller/custom URLs and secrets stay intact.
+migrate_vps_endpoints() {
+    local cfg="$1" tmp="${1}.vps-migrate.$$"
+    [ -f "$cfg" ] || return 0
+    cp -p "$cfg" "$tmp" || return 1
+    (umask 077; awk '
+        BEGIN {
+            old["Z2K_RELAY_URL"]="wss://213.176.74.63.nip.io/ws"
+            new["Z2K_RELAY_URL"]="wss://85.192.60.175.nip.io/ws"
+            old["Z2K_WARP_VPS_PROXY"]="http://z2kwarp:z2kW4rpR3g2026@213.176.74.63:8119"
+            prev["Z2K_WARP_VPS_PROXY"]="http://z2kwarp:z2kW4rpR3g2026@85.192.60.175:8119"
+            new["Z2K_WARP_VPS_PROXY"]="http://z2kwarp:z2kW4rpR3g2026@109.120.146.246:8119"
+            old["Z2K_VPS_GH_IP"]="213.176.74.63"; prev["Z2K_VPS_GH_IP"]="85.192.60.175"; new["Z2K_VPS_GH_IP"]="109.120.146.246"
+            old["Z2K_OPKG_VPS"]="213.176.74.63"; prev["Z2K_OPKG_VPS"]="85.192.60.175"; new["Z2K_OPKG_VPS"]="109.120.146.246"
+        }
+        {
+            pos=index($0,"="); key=substr($0,1,pos-1); value=substr($0,pos+1)
+            gsub(/^[ \t]+|[ \t]+$/, "", value)
+            quote=substr(value,1,1)
+            if ((quote == "\"" || quote == sprintf("%c",39)) && substr(value,length(value),1) == quote) value=substr(value,2,length(value)-2)
+            if ((key in old && value == old[key]) || (key in prev && value == prev[key])) print key "=\"" new[key] "\""
+            else print
+        }
+    ' "$cfg" > "$tmp") || { rm -f "$tmp"; return 1; }
+    if cmp -s "$tmp" "$cfg"; then rm -f "$tmp"; else mv -f "$tmp" "$cfg"; fi
+}
+
+# During a patch, move only existing stock pins. Installation also fills missing hosts.
+z2k_whatsapp_pins() {
+    command -v ndmc >/dev/null 2>&1 || return 0
+    local cfg host ips ip custom current changed=0
+    local relay=109.120.146.246
+    cfg=$(LD_LIBRARY_PATH= ndmc -c "show running-config" 2>/dev/null) || return 1
+    for host in whatsapp.com whatsapp.net g.whatsapp.net static.whatsapp.net mmg.whatsapp.net pps.whatsapp.net dit.whatsapp.net v.whatsapp.net crashlogs.whatsapp.net; do
+        ips=$(printf '%s\n' "$cfg" | awk -v h="$host" '$1=="ip" && $2=="host" && $3==h {print $4}')
+        [ -n "$ips" ] || [ "$1" = install ] || continue
+        custom=0; current=0
+        for ip in $ips; do
+            case "$ip" in
+                "$relay") current=1 ;;
+                85.192.60.175|213.176.74.63) ;;
+                *) custom=1 ;;
+            esac
+        done
+        [ "$custom" = 0 ] || continue
+        if [ "$current" = 0 ]; then
+            LD_LIBRARY_PATH= ndmc -c "ip host $host $relay" >/dev/null || return 1
+            changed=1
+        fi
+        for ip in $ips; do
+            [ "$ip" != "$relay" ] || continue
+            LD_LIBRARY_PATH= ndmc -c "no ip host $host $ip" >/dev/null || return 1
+            changed=1
+        done
+    done
+    [ "$changed" = 0 ] || LD_LIBRARY_PATH= ndmc -c "system configuration save" >/dev/null
+}
 
 # Force-push снёс код, но записи в running-config persistent (system save).
 # Юзеры с этого окна страдают: github проксируется через VPS Frankfurt → 5-10x

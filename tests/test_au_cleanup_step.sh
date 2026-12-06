@@ -36,6 +36,8 @@ case "$2" in
     echo 'ip host gh-proxy.com 172.67.1.1'
     echo 'ip host www.instagram.com 157.240.1.1'
     echo 'ip host example.com 9.9.9.9'
+    echo 'ip host g.whatsapp.net 85.192.60.175'
+    echo 'ip host whatsapp.net 203.0.113.5'
     ;;
   "system configuration save") ;;
   *) echo "$2" >> "$NDMC_LOG" ;;
@@ -78,6 +80,12 @@ if grep -qE '^no ip host (www\.instagram\.com|example\.com) ' "$SB/ndmc.log"; th
 else
     ok "чужие записи не тронуты"
 fi
+
+grep -Fxq 'ip host g.whatsapp.net 109.120.146.246' "$SB/ndmc.log" &&
+    grep -Fxq 'no ip host g.whatsapp.net 85.192.60.175' "$SB/ndmc.log" &&
+    ! grep -Eq 'ip host (whatsapp\.net|mmg\.whatsapp\.net) ' "$SB/ndmc.log" &&
+    ok "патч переносит только существующий штатный адрес WhatsApp" ||
+    bad "ошибка переноса записей WhatsApp"
 
 printf '\nPASSED: %d\nFAILED: %d\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ] && exit 0 || exit 1

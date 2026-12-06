@@ -97,6 +97,12 @@ eq "застрявшая загрузка обрывается по скорос
 mkdir -p "$SB/nocurl"; ln -sf "$(command -v sh)" "$SB/nocurl/sh"
 reset; env PATH="$SB/nocurl" Z2K_REAL_WGET="$SB/real/wget" "$SB/nocurl/sh" "$SB/shim" -q -O "$SB/out" http://bin.entware.net/x
 eq "нет curl: исходные аргументы ушли настоящему wget" "-q -O $SB/out http://bin.entware.net/x" "$(cat "$SB/realwget.log" 2>/dev/null)"
+for old in 85.192.60.175 213.176.74.63; do
+    reset; env PATH="$SB/nocurl" Z2K_REAL_WGET="$SB/real/wget" "$SB/nocurl/sh" "$SB/shim" -q -O "$SB/out" "http://$old/entware/x"
+    eq "старое зеркало $old: wget получает новый IP" "-q -O $SB/out http://109.120.146.246/entware/x" "$(cat "$SB/realwget.log")"
+    reset; SHIMRUN -q -O "$SB/out" "http://$old/entware/x"
+    eq "старое зеркало $old: curl получает новый IP" 1 "$(grep -c ' http://109.120.146.246/entware/x$' "$SB/curl.log")"
+done
 reset; SHIMRUN --post-data=x -O "$SB/out" http://bin.entware.net/x
 eq "незнакомый ключ: настоящий wget с исходными аргументами" "--post-data=x -O $SB/out http://bin.entware.net/x" "$(cat "$SB/realwget.log" 2>/dev/null)"
 eq "незнакомый ключ: curl не звали" "0" "$(cat "$SB/curl.log" 2>/dev/null | wc -l | tr -d ' ')"

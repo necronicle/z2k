@@ -3837,35 +3837,6 @@ z2k_instagram_dns_add_fallback() {
     return 0
 }
 
-# Move only exact former stock endpoints. Reseller/custom URLs and secrets stay intact.
-migrate_vps_endpoints() {
-    local cfg="$1" tmp="${1}.vps-migrate.$$"
-    [ -f "$cfg" ] || return 0
-    (umask 077; awk '
-        BEGIN {
-            old["Z2K_RELAY_URL"]="wss://213.176.74.63.nip.io/ws"
-            new["Z2K_RELAY_URL"]="wss://85.192.60.175.nip.io/ws"
-            old["Z2K_WARP_VPS_PROXY"]="http://z2kwarp:z2kW4rpR3g2026@213.176.74.63:8119"
-            new["Z2K_WARP_VPS_PROXY"]="http://z2kwarp:z2kW4rpR3g2026@85.192.60.175:8119"
-            old["Z2K_VPS_GH_IP"]="213.176.74.63"; new["Z2K_VPS_GH_IP"]="85.192.60.175"
-            old["Z2K_OPKG_VPS"]="213.176.74.63"; new["Z2K_OPKG_VPS"]="85.192.60.175"
-        }
-        {
-            pos=index($0,"="); key=substr($0,1,pos-1); value=substr($0,pos+1)
-            gsub(/^[ \t]+|[ \t]+$/, "", value)
-            quote=substr(value,1,1)
-            if ((quote == "\"" || quote == sprintf("%c",39)) && substr(value,length(value),1) == quote) value=substr(value,2,length(value)-2)
-            if (key in old && value == old[key]) print key "=\"" new[key] "\""
-            else print
-        }
-    ' "$cfg" > "$tmp") || { rm -f "$tmp"; return 1; }
-    # Keep the existing file permissions (config may contain a private secret).
-    cat "$tmp" > "$cfg"
-    local rc=$?
-    rm -f "$tmp"
-    return "$rc"
-}
-
 step_finalize() {
     migrate_vps_endpoints "$ZAPRET2_DIR/config" || return 1
     migrate_vps_endpoints "$Z2K_UPGRADE_BACKUP/config" || return 1
@@ -4137,9 +4108,9 @@ step_finalize() {
     # shared infra). Fixed VPS IP → NO refresh needed (unlike rotating Meta
     # edges). cleanup_legacy_ip_hosts() exempts these hostnames so the pins
     # survive reinstalls; this block also re-asserts them idempotently and
-    # upgrades any stale (e.g. facebook-edge) pins to the VPS.
+    # moves previous project pins to the current service address.
     if command -v ndmc >/dev/null 2>&1; then
-        local relay_vps="85.192.60.175"
+        local relay_vps="109.120.146.246"
         # RELAY ONLY the geo-WAF'd app endpoints. The CDN/asset hosts (ticketm.net,
         # tmol.io/.co, *.ticketmaster.com static/js/media) are Fastly and return 200
         # DIRECT from a RU IP — they are NOT geo-blocked. r-52 wrongly pinned them
@@ -4154,7 +4125,6 @@ step_finalize() {
         # теряли записи, нужные им самим. Имена перечислены ниже в relay_unpin,
         # то есть у уже поставивших пины снимаются, а не просто перестают
         # ставиться.
-        local relay_hosts="whatsapp.com whatsapp.net g.whatsapp.net static.whatsapp.net mmg.whatsapp.net pps.whatsapp.net dit.whatsapp.net v.whatsapp.net crashlogs.whatsapp.net"
         # CDN/asset hosts r-51/r-52 wrongly pinned — un-pin so they go DIRECT (Fastly).
         # Un-pin (→ go DIRECT): TM CDN/asset hosts (Fastly, not geo-blocked).
         #
@@ -4167,24 +4137,13 @@ step_finalize() {
         # адрес живым запросом и прописывает тот, что ответил.
         # Мобильные точки (g/mmg/static/…whatsapp.net) как шли через релей, так и идут.
         local relay_unpin="static.ticketmaster.com js.ticketmaster.com media.ticketmaster.com s1.ticketm.net media.ticketm.net spon.ticketmaster.net prismic-images.tmol.io mapsapi.tmol.io venue.tmol.co ticketmaster.com www.ticketmaster.com app.ticketmaster.com api.ticketmaster.com auth.ticketmaster.com identity.ticketmaster.com checkout.ticketmaster.com checkout.prod.ticketmaster.com secure-entry.ticketmaster.com my.ticketmaster.com pubapi.ticketmaster.com help.ticketmaster.com blog.ticketmaster.com legal.ticketmaster.com travel.ticketmaster.com privacy.ticketmaster.com business.ticketmaster.com offeradapter.ticketmaster.com rsvp.ticketmaster.com fan-wallet.ticketmaster.com developer.ticketmaster.com"
-        # Run when a CDN pin still lingers (old install → migrate) OR the app isn't
-        # pinned yet (fresh install). Idempotent; skips on an already-migrated box.
-        # Запускаем, если остался ЛЮБОЙ снимаемый пин (в том числе ticketmaster,
-        # который мы теперь убираем) или если WhatsApp ещё не закреплён.
-        if LD_LIBRARY_PATH= ndmc -c "show running-config" 2>/dev/null | grep -qE "ip host ([a-z0-9.-]*ticketmaster[a-z.]*|[a-z0-9.-]*ticketm\.net|[a-z0-9.-]*tmol\.(io|co)|web\.whatsapp\.com|www\.whatsapp\.com) $relay_vps" \
-           || ! LD_LIBRARY_PATH= ndmc -c "show running-config" 2>/dev/null | grep -q "ip host g.whatsapp.net $relay_vps"; then
-            print_info "Настройка релея WhatsApp (шлюзы → VPS); записи Ticketmaster снимаются..."
-            local _u _uold _rh _rold
+        z2k_whatsapp_pins install || return 1
+        if LD_LIBRARY_PATH= ndmc -c "show running-config" 2>/dev/null | grep -qE "ip host ([a-z0-9.-]*ticketmaster[a-z.]*|[a-z0-9.-]*ticketm\.net|[a-z0-9.-]*tmol\.(io|co)) ($relay_vps|85\.192\.60\.175|213\.176\.74\.63)$"; then
+            local _u _uold
             for _u in $relay_unpin; do
-                for _uold in $(LD_LIBRARY_PATH= ndmc -c "show running-config" 2>/dev/null | awk -v h="$_u" '/^ip host/ && $3==h {print $4}'); do
+                for _uold in $(LD_LIBRARY_PATH= ndmc -c "show running-config" 2>/dev/null | awk -v h="$_u" -v ip="$relay_vps" '/^ip host/ && $3==h && ($4==ip || $4=="85.192.60.175" || $4=="213.176.74.63") {print $4}'); do
                     LD_LIBRARY_PATH= ndmc -c "no ip host $_u $_uold" >/dev/null 2>&1
                 done
-            done
-            for _rh in $relay_hosts; do
-                for _rold in $(LD_LIBRARY_PATH= ndmc -c "show running-config" 2>/dev/null | awk -v h="$_rh" '/^ip host/ && $3==h {print $4}'); do
-                    LD_LIBRARY_PATH= ndmc -c "no ip host $_rh $_rold" >/dev/null 2>&1
-                done
-                LD_LIBRARY_PATH= ndmc -c "ip host $_rh $relay_vps" >/dev/null 2>&1
             done
             LD_LIBRARY_PATH= ndmc -c "system configuration save" >/dev/null 2>&1
             print_success "Релей WhatsApp/Ticketmaster настроен"
@@ -5366,7 +5325,7 @@ _z2k_our_ip_hosts() {
     printf '%s\n' "$1" | awk '
         $1 == "ip" && $2 == "host" {
             n = tolower($3); a = $4
-            if (a == "85.192.60.175" || a == "213.176.74.63" || a == "79.137.196.7") print
+            if (a == "109.120.146.246" || a == "85.192.60.175" || a == "213.176.74.63" || a == "79.137.196.7") print
             else if (n == "raw.githubusercontent.com" && a == "185.199.108.133") print
         }' | _z2k_not_d2k_pins
 }

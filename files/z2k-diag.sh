@@ -40,7 +40,7 @@ set -u
 
 ZAPRET2_DIR="${ZAPRET2_DIR:-/opt/zapret2}"
 INIT_SCRIPT="${INIT_SCRIPT:-/opt/etc/init.d/S99zapret2}"
-VPS_IP="${VPS_IP:-85.192.60.175}"
+VPS_IP="${VPS_IP:-109.120.146.246}"
 
 MODE="full"
 case "${1:-}" in
@@ -1192,12 +1192,11 @@ tg_redirect_counts() {
 }
 
 clock_skew_vs_relay() {
-    local srv_date srv_epoch now_epoch
-    # --resolve: адрес уже записан в имени (nip.io), незачем зависеть от
-    # резолвера — на роутере с мёртвым DNS диагностика обязана работать именно
-    # тогда, когда она нужнее всего. TLS-имя не меняется.
-    srv_date=$(curl -s -m 8 --resolve "${VPS_IP}.nip.io:443:${VPS_IP}" \
-               -D - -o /dev/null "https://${VPS_IP}.nip.io/" 2>/dev/null \
+    local srv_date srv_epoch now_epoch host
+    host="${VPS_IP}.nip.io"
+    [ "$VPS_IP" != "109.120.146.246" ] || host="85.192.60.175.nip.io"
+    srv_date=$(curl -s -m 8 --resolve "${host}:443:${VPS_IP}" \
+               -D - -o /dev/null "https://${host}/" 2>/dev/null \
                | awk 'tolower($1)=="date:"{sub(/^[Dd]ate: */,""); sub(/\r$/,""); print; exit}')
     [ -n "$srv_date" ] || return 1
     srv_epoch=$(printf '%s\n' "$srv_date" | awk '

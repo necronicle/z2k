@@ -106,7 +106,7 @@ _z2k_our_ip_hosts() {
     printf '%s\n' "$1" | awk '
         $1 == "ip" && $2 == "host" {
             n = tolower($3); a = $4
-            if (a == "85.192.60.175" || a == "213.176.74.63" || a == "79.137.196.7") print
+            if (a == "109.120.146.246" || a == "85.192.60.175" || a == "213.176.74.63" || a == "79.137.196.7") print
             else if (n == "raw.githubusercontent.com" && a == "185.199.108.133") print
         }' | _z2k_not_d2k_pins
 }
@@ -558,7 +558,7 @@ for cidr in $TG_CIDRS; do
     done
 done
 # Метка соединений роутера со своими релеями (mangle OUTPUT, с p-88.3).
-for _relay in 85.192.60.175 45.146.90.136; do
+for _relay in 85.192.60.175 109.120.146.246 45.146.90.136; do
     while iptables -w -t mangle -C OUTPUT -d "$_relay" -j MARK --set-xmark 0x40000000/0x40000000 2>/dev/null; do
         iptables -w -t mangle -D OUTPUT -d "$_relay" -j MARK --set-xmark 0x40000000/0x40000000 2>/dev/null || break
         tg_rules_removed=$((tg_rules_removed + 1))

@@ -1170,6 +1170,8 @@ au_step_cleanup_ip_hosts() {
     au_gen_libs_source >/dev/null 2>&1 || true
     command -v cleanup_legacy_ip_hosts >/dev/null 2>&1 || {
         au_log "cleanup-ip-hosts: функция недоступна, пропускаю"; return 0; }
+    migrate_vps_endpoints "${ZAPRET2_DIR:-/opt/zapret2}/config" || return 1
+    z2k_whatsapp_pins patch || return 1
     cleanup_legacy_ip_hosts >/dev/null 2>&1
     return 0
 }

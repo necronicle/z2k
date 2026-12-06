@@ -39,7 +39,7 @@ fail() { echo "FAIL: $*"; exit 1; }
 printf '192.0.2.1 # user entry\n\n85.192.60.175\n\n45.146.90.136\n' > "$TG_EXCLUDE_FILE"
 z2k_owned_relays_unexclude_legacy
 grep -qFx '192.0.2.1 # user entry' "$TG_EXCLUDE_FILE" || fail "user entry lost"
-for ip in 85.192.60.175 45.146.90.136; do
+for ip in 85.192.60.175 109.120.146.246 45.146.90.136; do
     ! grep -qFx "$ip" "$TG_EXCLUDE_FILE" || fail "$ip left in the exclusion file"
     grep -qFx "del nozapret $ip -exist" "$IPSET_LOG" || fail "$ip not removed from nozapret"
 done
@@ -47,7 +47,7 @@ done
 # Метка: ровно одно правило на релей, и только в mangle OUTPUT.
 z2k_owned_relays_ensure
 z2k_owned_relays_ensure
-for ip in 85.192.60.175 45.146.90.136; do
+for ip in 85.192.60.175 109.120.146.246 45.146.90.136; do
     [ "$(grep -cxF -- "-t mangle OUTPUT -d $ip -j MARK --set-xmark 0x40000000/0x40000000" "$IPT_RULES")" = 1 ] \
         || fail "mark for $ip missing or duplicated"
 done
