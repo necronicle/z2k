@@ -102,11 +102,12 @@ opkg update && opkg --force-reinstall install libcurl curl && LD_BIND_NOW=1 curl
 У части провайдеров сервер пакетов Entware (`bin.entware.net`) обрывает загрузку на первых десятках килобайт, и `opkg` висит без конца. Возьмите пакеты через зеркало на узле проекта z2k — оно отдаёт только `bin.entware.net` и больше ничего:
 
 ```bash
-sed -i 's|http://bin.entware.net|http://85.192.60.175/entware|g' /opt/etc/opkg.conf
-sed -i 's|http://213.176.74.63/entware|http://85.192.60.175/entware|g' /opt/etc/opkg.conf
+sed -i -e 's|http://bin\.entware\.net|http://109.120.146.246/entware|g' \
+       -e 's|http://85\.192\.60\.175/entware|http://109.120.146.246/entware|g' \
+       -e 's|http://213\.176\.74\.63/entware|http://109.120.146.246/entware|g' /opt/etc/opkg.conf
 opkg update &&
 opkg install libcurl curl coreutils-sort grep gzip ipset iptables kmod_ndms xtables-addons_legacy openssl-util
-sed -i 's|http://85.192.60.175/entware|http://bin.entware.net|g' /opt/etc/opkg.conf
+sed -i 's|http://109\.120\.146\.246/entware|http://bin.entware.net|g' /opt/etc/opkg.conf
 ```
 
 Последняя строка возвращает основной сервер в настройки `opkg`.
@@ -131,7 +132,7 @@ opkg update
 ### 3. Установка z2k
 
 ```bash
-{ /opt/bin/curl --resolve raw.githubusercontent.com:443:85.192.60.175 -fsSL https://raw.githubusercontent.com/necronicle/z2k/z2k-enhanced/z2k.sh || /opt/bin/curl -fsSL https://raw.githubusercontent.com/necronicle/z2k/z2k-enhanced/z2k.sh; } | sh
+{ /opt/bin/curl --resolve raw.githubusercontent.com:443:109.120.146.246 -fsSL https://raw.githubusercontent.com/necronicle/z2k/z2k-enhanced/z2k.sh || /opt/bin/curl -fsSL https://raw.githubusercontent.com/necronicle/z2k/z2k-enhanced/z2k.sh; } | sh
 ```
 
 ### 4. Windows: обязательно включить TCP timestamps
@@ -220,7 +221,7 @@ netsh interface tcp set global timestamps=disabled
 Выполните в терминале Entware на роутере:
 
 ```bash
-{ curl --resolve raw.githubusercontent.com:443:85.192.60.175 -fsSL https://raw.githubusercontent.com/necronicle/z2k/z2k-enhanced/z2k_cleanup.sh || curl -fsSL https://raw.githubusercontent.com/necronicle/z2k/z2k-enhanced/z2k_cleanup.sh; } | sh
+{ curl --resolve raw.githubusercontent.com:443:109.120.146.246 -fsSL https://raw.githubusercontent.com/necronicle/z2k/z2k-enhanced/z2k_cleanup.sh || curl -fsSL https://raw.githubusercontent.com/necronicle/z2k/z2k-enhanced/z2k_cleanup.sh; } | sh
 ```
 
 ## Документация
