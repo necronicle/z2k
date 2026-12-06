@@ -434,6 +434,23 @@ func (tc *tunnelClient) triggerReRegister() {
 }
 
 func (tc *tunnelClient) connectEndpoint(endpoint string, id *relayIdentity) (*websocket.Conn, error) {
+	if tc.dialer != nil || endpoint != "wss://"+relayName+"/ws" {
+		return tc.connectEndpointVia(endpoint, id, nil)
+	}
+	var ws *websocket.Conn
+	ctx := tc.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	err := officialRelay.try(ctx, func(path relayPath) error {
+		var err error
+		ws, err = tc.connectEndpointVia(endpoint, id, &path)
+		return err
+	})
+	return ws, err
+}
+
+func (tc *tunnelClient) connectEndpointVia(endpoint string, id *relayIdentity, path *relayPath) (*websocket.Conn, error) {
 	dialer := websocket.Dialer{
 		TLSClientConfig:   &tls.Config{InsecureSkipVerify: false},
 		HandshakeTimeout:  10 * time.Second,
@@ -450,11 +467,18 @@ func (tc *tunnelClient) connectEndpoint(endpoint string, id *relayIdentity) (*we
 			return conn, nil
 		},
 	}
+	if path != nil {
+		dialer.NetDialTLSContext = path.dialTLS
+	}
 	selected := &dialer
 	if tc.dialer != nil {
 		selected = tc.dialer
 	}
-	ws, response, err := selected.Dial(endpoint, http.Header{})
+	ctx := tc.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ws, response, err := selected.DialContext(ctx, endpoint, http.Header{})
 	if err != nil {
 		if response != nil {
 			if response.Body != nil {

@@ -149,6 +149,15 @@ func verifySig(id *relayIdentity, msg, sig []byte) bool {
 // with the shared secret (the relay also dual-accepts the previous secret).
 // Idempotent and best-effort.
 func (id *relayIdentity) register(registerURL, secret string) error {
+	if registerURL == "https://"+relayName+"/register" {
+		return officialRelay.try(context.Background(), func(path relayPath) error {
+			return id.registerVia(registerURL, secret, &path)
+		})
+	}
+	return id.registerVia(registerURL, secret, nil)
+}
+
+func (id *relayIdentity) registerVia(registerURL, secret string, path *relayPath) error {
 	body, _ := json.Marshal(map[string]string{"install_id": id.InstallID, "pubkey": id.Pub})
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write(body)
@@ -158,19 +167,24 @@ func (id *relayIdentity) register(registerURL, secret string) error {
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Z2K-Auth", hex.EncodeToString(mac.Sum(nil)))
-	cl := &http.Client{
-		Timeout: 15 * time.Second,
-		Transport: &http.Transport{
-			// Force IPv4 — IPv6 to Cloudflare is unstable on some ISPs (mirrors
-			// the WS dialer).
-			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-				// relayDialAddr: имя вида <ip>.nip.io несёт адрес внутри себя,
-				// поэтому в резолвер за ним не ходим — иначе мёртвый резолвер
-				// на роутере убивает регистрацию, а с ней и весь туннель.
-				// TLS-имя при этом не меняется: сертификат проверяется по URL.
-				return (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp4", relayDialAddr(addr))
-			},
+	transport := &http.Transport{
+		// Force IPv4 — IPv6 to Cloudflare is unstable on some ISPs (mirrors
+		// the WS dialer).
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			// relayDialAddr: имя вида <ip>.nip.io несёт адрес внутри себя,
+			// поэтому в резолвер за ним не ходим — иначе мёртвый резолвер
+			// на роутере убивает регистрацию, а с ней и весь туннель.
+			// TLS-имя при этом не меняется: сертификат проверяется по URL.
+			return (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp4", relayDialAddr(addr))
 		},
+	}
+	if path != nil {
+		transport.DialTLSContext = path.dialTLS
+	}
+	defer transport.CloseIdleConnections()
+	cl := &http.Client{Timeout: 15 * time.Second, Transport: transport}
+	if path != nil {
+		cl.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	}
 	resp, err := cl.Do(req)
 	if err != nil {

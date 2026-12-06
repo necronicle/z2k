@@ -1,0 +1,27 @@
+[Unit]
+Description=z2k QUIC ingress on %I
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=nobody
+Group=nogroup
+ExecStart=/usr/local/bin/z2k-relay-quic -listen %I:443
+Restart=on-failure
+RestartSec=5
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+TemporaryFileSystem=/var/lib/z2k-relay:ro
+BindReadOnlyPaths=/var/lib/z2k-relay/acme
+InaccessiblePaths=-/var/lib/z2k-relay/acme/acme_account+key -/etc/z2k
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
