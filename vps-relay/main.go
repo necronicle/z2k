@@ -775,7 +775,12 @@ func handleWS(parentCtx context.Context, w http.ResponseWriter, r *http.Request)
 	}
 	defer releaseSession()
 
-	ws, err := upgrader.Upgrade(w, r, nil)
+	udpMode := r.URL.Query().Get("transport") == "udp-v1"
+	upg := upgrader
+	if udpMode {
+		upg.Subprotocols = []string{"z2k-udp-v1"}
+	}
+	ws, err := upg.Upgrade(w, r, nil)
 	if err != nil {
 		log.Printf("upgrade err: %v", err)
 		return
@@ -785,7 +790,7 @@ func handleWS(parentCtx context.Context, w http.ResponseWriter, r *http.Request)
 	// проставил наш прокси. Всё левее прислал клиент и подделать может любой.
 	ip := resolveRemoteIP(r)
 	log.Printf("[%s] WS accepted from %s", sid, ip)
-	s := newSession(ws, sid, ip, parentCtx)
+	s := newSessionWithMode(ws, sid, ip, parentCtx, udpMode)
 	started := time.Now()
 	s.run()
 
@@ -859,6 +864,8 @@ func main() {
 	}
 	metrics.gauge("relay_sessions", func() int64 { return liveSessions.Load() })
 	metrics.gauge("relay_streams", func() int64 { return liveStreams.Load() })
+	metrics.gauge("relay_udp_sessions", func() int64 { return udpLiveSessions.Load() })
+	metrics.gauge("relay_udp_flows", func() int64 { return udpLiveFlows.Load() })
 	metrics.gauge("relay_event_write_errors_total", func() int64 { return eventWriteErrors.Load() })
 	metrics.add("relay_build_info", fmt.Sprintf("version=%q,instance=%q", buildVersion, *instanceName), 1)
 	budget.setLimit(memLimitBytes())

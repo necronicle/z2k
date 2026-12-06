@@ -298,6 +298,154 @@ init_mutant "MIPS async-preempt guard removed" \
 
 _drain
 
+# ---------------------------------------------------------------------------
+# Go mutants — Telegram UDP relay (vps-relay & mtproxy-client)
+# ---------------------------------------------------------------------------
+tg_go_mutant() {
+    mod="$1"; file="$2"; desc="$3"; from="$4"; to="$5"
+    _mut_start; _id="$MUT_SEQ"; _dir="$WORK/tg_go.$_id"
+    (
+        mkdir -p "$_dir"
+        cp "$ROOT/$mod/"*.go "$ROOT/$mod/go.mod" "$_dir/"
+        [ -f "$ROOT/$mod/go.sum" ] && cp "$ROOT/$mod/go.sum" "$_dir/" || true
+        if ! python3 - "$_dir/$file" "$from" "$to" <<'PY'
+import sys
+path, frm, to = sys.argv[1], sys.argv[2], sys.argv[3]
+s = open(path, encoding='utf-8').read()
+if frm not in s:
+    sys.exit(3)
+open(path, 'w', encoding='utf-8').write(s.replace(frm, to, 1))
+PY
+        then
+            printf 'stale\t%s (%s: якорь не найден — мутант протух)\n' "$desc" "$mod/$file" > "$VERD/$_id"
+            exit 0
+        fi
+        if (cd "$_dir" && CGO_ENABLED=0 "$GO" test -count=1 -run 'TestUDP' ./... >/dev/null 2>&1); then
+            printf 'fail\tgo(%s): %s\n' "$mod" "$desc" > "$VERD/$_id"
+        else
+            printf 'pass\tgo(%s): %s\n' "$mod" "$desc" > "$VERD/$_id"
+        fi
+    ) &
+}
+
+printf '\n=== Go mutants (vps-relay & mtproxy-client UDP) ===\n'
+
+# Нельзя пускать loopback/приватные/mapped IP через UDP-релей.
+tg_go_mutant "vps-relay" "udp.go" "allowedUDP bypasses private/loopback/4in6 guard" \
+    'if !a.IsGlobalUnicast() || a.IsPrivate() || a.Is4In6() {' \
+    'if false && (!a.IsGlobalUnicast() || a.IsPrivate() || a.Is4In6()) {'
+
+# Поток UDP жёстко привязан к первому endpoint; смена цели внутри flowID запрещена.
+tg_go_mutant "vps-relay" "udp.go" "UDP flow retargeting check removed" \
+    'if f != nil && f.dst != dst {' \
+    'if false && f != nil && f.dst != dst {'
+
+# Не больше одного UDP-канала на установку одновременно.
+tg_go_mutant "vps-relay" "session.go" "per-install UDP session quota removed" \
+    'if !acquireUDPInstall(s) {' \
+    'if false && !acquireUDPInstall(s) {'
+
+# При обрыве UDP WSS готовность и маршруты должны отзываться до backoff.
+tg_go_mutant "mtproxy-client" "udp.go" "UDP disconnect omits withdraw() before backoff" \
+    '			ws.Close()
+			withdraw()' \
+    '			ws.Close()'
+
+# Клиент обязан требовать согласованный субпротокол z2k-udp-v1.
+tg_go_mutant "mtproxy-client" "udp.go" "dialUDPAt accepts missing z2k-udp-v1 subprotocol" \
+    'if ws.Subprotocol() != "z2k-udp-v1" {' \
+    'if false && ws.Subprotocol() != "z2k-udp-v1" {'
+
+_drain
+
+# ---------------------------------------------------------------------------
+# Shell mutants — Telegram UDP routing & S98/S99 invariants
+# ---------------------------------------------------------------------------
+mkdir -p "$WORK/tg-sh-base/lib" "$WORK/tg-sh-base/files/init.d" \
+         "$WORK/tg-sh-base/files/ndm" "$WORK/tg-sh-base/files/lua" \
+         "$WORK/tg-sh-base/tests"
+cp "$ROOT/lib/utils.sh" "$ROOT/lib/config_official.sh" "$WORK/tg-sh-base/lib/"
+cp "$ROOT/files/z2k-tg-redirect.sh" "$ROOT/files/z2k-tg-watchdog.sh" "$ROOT/files/S99zapret2.new" "$WORK/tg-sh-base/files/"
+cp "$ROOT/files/init.d/S98tg-tunnel" "$WORK/tg-sh-base/files/init.d/"
+cp "$ROOT/files/ndm/90-z2k-tg-redirect.sh" "$WORK/tg-sh-base/files/ndm/"
+cp "$ROOT/files/lua/z2k-tcp16.lua" "$ROOT/files/lua/z2k-alert.lua" "$ROOT/files/lua/z2k-quic-silence.lua" "$WORK/tg-sh-base/files/lua/" 2>/dev/null || true
+cp "$ROOT/tests/test_tg_udp.sh" "$ROOT/tests/test_tg_nfq_exclusion.sh" "$WORK/tg-sh-base/tests/"
+
+for _ts in test_tg_udp.sh test_tg_nfq_exclusion.sh; do
+    if ! sh "$WORK/tg-sh-base/tests/$_ts" > "$WORK/tg-sh-baseline.log" 2>&1; then
+        cat "$WORK/tg-sh-baseline.log"
+        printf 'Unmodified Telegram UDP fixture failed: %s\n' "$_ts" >&2
+        exit 1
+    fi
+done
+
+tg_sh_mutant() {
+    desc="$1"; relfile="$2"; from="$3"; to="$4"; suite="${5:-test_tg_udp.sh}"
+    _mut_start; _id="$MUT_SEQ"; _dir="$WORK/tgsh.$_id"
+    (
+        cp -R "$WORK/tg-sh-base" "$_dir"
+        if ! python3 - "$_dir/$relfile" "$from" "$to" <<'PY'
+import sys
+path, frm, to = sys.argv[1], sys.argv[2], sys.argv[3]
+s = open(path, encoding='utf-8').read()
+if frm not in s:
+    sys.exit(3)
+open(path, 'w', encoding='utf-8').write(s.replace(frm, to, 1))
+PY
+        then
+            printf 'stale\t%s (%s: якорь не найден — мутант протух)\n' "$desc" "$relfile" > "$VERD/$_id"
+            exit 0
+        fi
+        if sh "$_dir/tests/$suite" >/dev/null 2>&1; then
+            printf 'fail\ttg-sh: %s\n' "$desc" > "$VERD/$_id"
+        else
+            printf 'pass\ttg-sh: %s\n' "$desc" > "$VERD/$_id"
+        fi
+    ) &
+}
+
+printf '\n=== Shell mutants (Telegram UDP routing & S98/S99) ===\n'
+
+# Регрессия PR #107 / p-85.6: однобитная маска 0x8000000/0x8000000 угоняет чужие политики Keenetic (0x0ffffaaa).
+tg_sh_mutant "policy rule regresses from full mask /0xffffffff to single-bit" \
+    "files/z2k-tg-redirect.sh" \
+    'fwmark "$Z2K_TG_UDP_MARK/0xffffffff" table "$Z2K_TG_UDP_TABLE"' \
+    'fwmark "$Z2K_TG_UDP_MARK/$Z2K_TG_UDP_MARK" table "$Z2K_TG_UDP_TABLE"' \
+    test_tg_udp.sh
+
+# Таблица 988 обязана возвращать нетелеграмный трафик через throw default.
+tg_sh_mutant "throw default route omitted from table 988" \
+    "files/z2k-tg-redirect.sh" \
+    'ip "$fam" route replace throw default table "$Z2K_TG_UDP_TABLE" || return 1' \
+    'true' \
+    test_tg_udp.sh
+
+# Цепочка Z2K_TG_UDP обязана пропускать трафик с уже выставленной политикой (mark != 0).
+tg_sh_mutant "Keenetic existing mark RETURN guard removed from Z2K_TG_UDP" \
+    "files/z2k-tg-redirect.sh" \
+    '    "$cmd" -t mangle -C Z2K_TG_UDP -m mark ! --mark 0x0/0xffffffff -j RETURN || \
+        "$cmd" -t mangle -I Z2K_TG_UDP 1 -m mark ! --mark 0x0/0xffffffff -j RETURN || return 1' \
+    '    true' \
+    test_tg_udp.sh
+
+# Повторный start S98tg-tunnel при живом супервизоре не имеет права сносить UDP-маршруты.
+tg_sh_mutant "repeat S98tg-tunnel start invokes z2k_tg_udp_down" \
+    "files/init.d/S98tg-tunnel" \
+    '            if command -v z2k_tg_udp_ensure >/dev/null 2>&1; then z2k_tg_udp_ensure || true; fi
+            echo "tg-tunnel supervisor already running (pid $_sup)"' \
+    '            if command -v z2k_tg_udp_down >/dev/null 2>&1; then z2k_tg_udp_down; fi
+            echo "tg-tunnel supervisor already running (pid $_sup)"' \
+    test_tg_udp.sh
+
+# Quoted alt_rule в S99zapret2.new ломает word-splitting при очистке правил после выключения 1->0.
+tg_sh_mutant "S99zapret2 post4 alt_rule passed as single quoted argument" \
+    "files/S99zapret2.new" \
+    '[ -z "$alt_rule" ] || ipt_add_del 0 POSTROUTING -t mangle -o $i $alt_rule' \
+    '[ -z "$alt_rule" ] || ipt_add_del 0 POSTROUTING -t mangle -o $i "$alt_rule"' \
+    test_tg_nfq_exclusion.sh
+
+_drain
+
 printf '\n=== mutation score: %d killed, %d survived, %d stale ===\n' "$KILLED" "$SURVIVED" "$STALE"
 if [ "$SURVIVED" -ne 0 ]; then
     printf 'SURVIVING MUTANTS (unguarded behaviour):%b\n' "$SURVIVORS"

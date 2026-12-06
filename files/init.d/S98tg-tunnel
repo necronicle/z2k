@@ -86,7 +86,6 @@ start() {
         z2k_owned_relays_unexclude_legacy
         z2k_owned_relays_ensure || echo "WARNING: owned relay mark not installed"
     fi
-    z2k_tg_udp_down
     [ -x "$BIN" ] || exit 0
     # Honor TG_PROXY_USER_DISABLED — if user explicitly stopped the tunnel
     # via menu/webpanel, don't autostart on boot (otherwise it'd come back
@@ -94,6 +93,7 @@ start() {
     if [ -f "/opt/zapret2/config" ]; then
         user_disabled=$(awk -F= '/^TG_PROXY_USER_DISABLED=/ {gsub(/[" ]/,"",$2); print $2; exit}' /opt/zapret2/config)
         if [ "$user_disabled" = "1" ]; then
+            if command -v z2k_tg_udp_down >/dev/null 2>&1; then z2k_tg_udp_down; fi
             echo "tg-tunnel disabled by user — skipping autostart"
             return 0
         fi
@@ -116,6 +116,7 @@ start() {
         if [ -n "$_sup" ] && kill -0 "$_sup" 2>/dev/null && \
            [ -r "/proc/$_sup/cmdline" ] && \
            tr '\0' ' ' < "/proc/$_sup/cmdline" 2>/dev/null | grep -q "S98tg-tunnel"; then
+            if command -v z2k_tg_udp_ensure >/dev/null 2>&1; then z2k_tg_udp_ensure || true; fi
             echo "tg-tunnel supervisor already running (pid $_sup)"
             return 0
         fi
@@ -125,12 +126,16 @@ start() {
     if pidof tg-mtproxy-client >/dev/null 2>&1; then
         for p in $(pidof tg-mtproxy-client); do
             if [ -r "/proc/$p/cmdline" ] && tr '\0' ' ' < "/proc/$p/cmdline" | grep -q -- "--listen=:1443"; then
+                if command -v z2k_tg_udp_ensure >/dev/null 2>&1; then z2k_tg_udp_ensure || true; fi
                 echo "tg-tunnel already running (pid $p)"
                 return 0
             fi
         done
     fi
+    # Clean any stale UDP state from an unclean previous exit before spawning a fresh daemon.
+    if command -v z2k_tg_udp_down >/dev/null 2>&1; then z2k_tg_udp_down; fi
     echo "Starting tg-tunnel supervisor..."
+    mkdir -p /tmp/z2k-log 2>/dev/null || true
     # SUPERVISOR loop (s6/runit pattern in shell — Entware has no systemd/procd).
     # The pidfile holds the SUPERVISOR (parent of the daemon); it respawns the
     # daemon on exit with capped backoff so a transient relay drop can't leave
@@ -154,6 +159,8 @@ start() {
             wss://213.176.74.63.nip.io/ws) _ru="wss://85.192.60.175.nip.io/ws" ;;
         esac
         [ -n "$_ru" ] && TUNNEL_FLAGS="$TUNNEL_FLAGS --tunnel-url=$_ru"
+        _udp=$(awk -F= '/^Z2K_TG_UDP_RELAY=/ {gsub(/[" ]/,"",$2); print $2; exit}' /opt/zapret2/config 2>/dev/null)
+        [ "${_udp:-0}" = 1 ] && TUNNEL_FLAGS="$TUNNEL_FLAGS --telegram-udp"
     fi
     _sup_gen="$(date +%s 2>/dev/null || echo 0).$$"
     echo "$_sup_gen" > "$GENFILE" 2>/dev/null

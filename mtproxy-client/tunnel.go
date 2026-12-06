@@ -153,12 +153,13 @@ type tunnelClient struct {
 	reRegBusy    atomic.Bool  // повторная регистрация уже идёт
 
 	ws         *websocket.Conn
+	udpWS      *websocket.Conn
 	writer     *wsWriter
 	streams    sync.Map // uint16 → *tunnelStream
 	nextID     atomic.Uint32
 	dropped    atomic.Uint64 // отброшено соединений, пока WS не поднят
 	dropLogged atomic.Bool   // строка «WS не поднят» уже сказана — не повторяем на каждое
-	mu         sync.Mutex    // protects ws/writer replacement during reconnect
+	mu         sync.Mutex    // protects ws/udpWS/writer replacement during reconnect
 	connectSem chan struct{} // bounds CONNECTs awaiting the relay response
 	ctx        context.Context
 	cancel     context.CancelFunc
@@ -167,11 +168,12 @@ type tunnelClient struct {
 	// не ответил на HELLO: дальше ходим по v1, как раньше. clockOffset —
 	// поправка часов из HELLO_ACK, применяется к ts в подписи. retryAfter —
 	// пауза, которую попросил релей (INFO RETRY_AFTER) перед переподключением.
-	v2          atomic.Bool
-	forceV1     atomic.Bool
-	clockOffset atomic.Int64
-	retryAfter  atomic.Int64
-	window      atomic.Int64
+	v2            atomic.Bool
+	forceV1       atomic.Bool
+	clockOffset   atomic.Int64
+	retryAfter    atomic.Int64
+	udpRetryAfter atomic.Int64
+	window        atomic.Int64
 }
 
 type tunnelStream struct {
@@ -387,10 +389,16 @@ func (tc *tunnelClient) registerOnce() bool {
 		tc.routeMu.Unlock()
 		tc.mu.Lock()
 		active := tc.ws
+		activeUDP := tc.udpWS
 		tc.mu.Unlock()
 		tc.connectMu.Unlock()
-		if mErr == nil && active != nil {
-			active.Close()
+		if mErr == nil {
+			if active != nil {
+				active.Close()
+			}
+			if activeUDP != nil {
+				activeUDP.Close()
+			}
 		}
 		if mErr != nil {
 			log.Printf("[tunnel] перевыпуск личности не удался: %v", mErr)
@@ -1097,6 +1105,20 @@ func runTunnel() error {
 	// a transient registration failure never blocks the tunnel.
 	tc.registerURL = deriveRegisterURL(*tunnelURL)
 	go tc.identityLoop()
+	// --telegram-udp: the voice path lives in its own WSS session, so a stalled
+	// call stream can never eat the TCP tunnel's window. It is opt-in; without
+	// the flag nothing below runs and no TUN is opened.
+	if *telegramUDP {
+		udpDone := make(chan struct{})
+		go func() {
+			defer close(udpDone)
+			tc.runUDP()
+		}()
+		defer func() {
+			tc.cancel()
+			<-udpDone
+		}()
+	}
 
 	go tc.run()
 	go tc.routeRefreshLoop()

@@ -280,9 +280,13 @@ func (tc *tunnelClient) refreshAssignment() {
 	}
 	tc.mu.Lock()
 	active := tc.ws
+	activeUDP := tc.udpWS
 	tc.mu.Unlock()
 	if active != nil {
 		active.Close()
+	}
+	if activeUDP != nil {
+		activeUDP.Close()
 	}
 }
 func (tc *tunnelClient) routeRefreshLoop() {

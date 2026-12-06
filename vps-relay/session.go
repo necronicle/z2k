@@ -20,6 +20,7 @@ import (
 var sessionDialFn dialAttemptFunc = (&net.Dialer{}).DialContext
 
 type session struct {
+	udpMode    bool
 	id         string
 	relayID    string
 	clientIP   string
@@ -56,11 +57,25 @@ type session struct {
 }
 
 func newSession(ws *websocket.Conn, id, ip string, parent context.Context) *session {
+	return newSessionWithMode(ws, id, ip, parent, false)
+}
+
+func newSessionWithMode(ws *websocket.Conn, id, ip string, parent context.Context, udpMode bool) *session {
 	dialCtx, dialCancel := context.WithCancel(parent)
 	s := &session{
-		id: id, clientIP: ip, ws: ws, started: time.Now(),
-		dialCtx: dialCtx, dialCancel: dialCancel, dialFn: sessionDialFn,
-		done: make(chan struct{}), streams: map[uint16]*stream{}, connectSlots: newConnectSlots(),
+		udpMode:    udpMode,
+		id:         id,
+		clientIP:   ip,
+		ws:         ws,
+		started:    time.Now(),
+		dialCtx:    dialCtx,
+		dialCancel: dialCancel,
+		dialFn:     sessionDialFn,
+		done:       make(chan struct{}),
+	}
+	if !udpMode {
+		s.streams = map[uint16]*stream{}
+		s.connectSlots = newConnectSlots()
 	}
 	s.setProto(protoV1)
 	s.writer = newWSWriter(s)
@@ -83,7 +98,23 @@ func (s *session) run() {
 	if !s.handshake() {
 		return
 	}
+	if s.udpMode {
+		if !s.proto().windows() || s.relayID == "" || s.ws.Subprotocol() != "z2k-udp-v1" {
+			s.goodbye(rProtocol, "udp-v1 требует протокол v2, auth-id и z2k-udp-v1")
+			s.killWith("udp_protocol")
+			return
+		}
+	}
 	emitEvent(Event{Ev: "session_open", SID: s.id, IP: s.clientIP, ASN: asnLookup(s.clientIP), Proto: s.proto().name(), Install: s.relayID})
+	if s.udpMode {
+		if !acquireUDPInstall(s) {
+			log.Printf("[%s] отказ UDP-каналу %s: уже открыт или превышен потолок", s.id, s.relayID)
+			s.goodbye(rOverloaded, "UDP-канал уже открыт или узел перегружен")
+			s.killWith("udp_install_limit")
+			return
+		}
+		defer releaseUDPInstall(s)
+	}
 	if s.relayID != "" {
 		if ok, why := acquireInstallSession(s.relayID, s.clientIP, s); !ok {
 			log.Printf("[%s] отказ установке %s: %s", s.id, s.relayID, why)
@@ -114,6 +145,10 @@ func (s *session) run() {
 		if f := s.proto().info(infoClockSkew, uint32(int32(adv)), ""); f != nil {
 			s.writer.control(f)
 		}
+	}
+	if s.udpMode {
+		s.readUDPLoop()
+		return
 	}
 	s.readLoop()
 }
@@ -271,10 +306,13 @@ func (s *session) kill() {
 		close(s.done)
 		s.dialCancel()
 		_ = s.ws.Close()
+		var list []*stream
 		s.mu.Lock()
-		list := make([]*stream, 0, len(s.streams))
-		for _, st := range s.streams {
-			list = append(list, st)
+		if len(s.streams) > 0 {
+			list = make([]*stream, 0, len(s.streams))
+			for _, st := range s.streams {
+				list = append(list, st)
+			}
 		}
 		s.mu.Unlock()
 		for _, st := range list {
@@ -299,6 +337,9 @@ func (s *session) emitStreamClose(st *stream, reason string) {
 func (s *session) heaviestStream() (*stream, int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if len(s.streams) == 0 {
+		return nil, 0
+	}
 	var best *stream
 	var max int64
 	for _, st := range s.streams {

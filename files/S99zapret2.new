@@ -2834,6 +2834,26 @@ z2k_policy_connmark_stop()
     done
 }
 
+# When Telegram UDP relay is enabled (Z2K_TG_UDP_RELAY=1), exclude Telegram
+# server UDP from NFQUEUE desync in both directions so generic Discord/STUN
+# profiles do not alter or drop tunneled call datagrams. Default-off (0) adds
+# nothing and keeps NFQUEUE rules identical to stock behavior.
+z2k_tg_nfq_exclude()
+{
+    [ "${1:-0}" = "force" ] || [ "$TG_PROXY_USER_DISABLED" != 1 ] || return 0
+    case " $3 " in *" -p udp "*) ;; *) return 0 ;; esac
+    local lib="${ZAPRET_BASE:-/opt/zapret2}/z2k-tg-redirect.sh" set
+    [ -r "$lib" ] || return 0
+    . "$lib"
+    [ "${1:-0}" = "force" ] || z2k_tg_udp_enabled "${ZAPRET_BASE:-/opt/zapret2}/config" || return 0
+    case "${2:-}" in
+        4) set="$Z2K_TG_SET"; z2k_tg_ensure_ipset || return 0 ;;
+        6) set="$Z2K_TG_SET6"; z2k_tg_ensure_ipset6 || return 0 ;;
+        *) return 0 ;;
+    esac
+    printf '%s' "-m set ! --match-set $set $4"
+}
+
 # Override NFQUEUE builders to respect connmark exclusion.
 _fw_nfqws_post4()
 {
@@ -2842,19 +2862,26 @@ _fw_nfqws_post4()
     # $3 - queue number
     # $4 - wan interface names space separated
     [ "$DISABLE_IPV4" = "1" ] || [ -z "$2" ] || {
-        local i rule connchk=""
+        local i rule alt_rule="" connchk="" tgx="" alt_tgx=""
 
         ipt_print_op $1 "$2" "nfqws postrouting (qnum $3)"
 
         [ "$Z2K_CONNMARK_OK4" = "1" ] && connchk="-m connmark ! --mark $Z2K_CONNMARK_EXCLUDE"
+        tgx=$(z2k_tg_nfq_exclude 0 4 "$2" dst)
+        if [ "$1" = 0 ] && [ -z "$tgx" ]; then
+            alt_tgx=$(z2k_tg_nfq_exclude force 4 "$2" dst)
+        fi
 
-        rule="$(ipt_mark_filter) $connchk -m mark ! --mark $DESYNC_MARK/$DESYNC_MARK $2 $IPSET_EXCLUDE dst -j NFQUEUE --queue-num $3 --queue-bypass"
+        rule="$(ipt_mark_filter) $connchk -m mark ! --mark $DESYNC_MARK/$DESYNC_MARK $2 $IPSET_EXCLUDE dst${tgx:+ $tgx} -j NFQUEUE --queue-num $3 --queue-bypass"
+        [ -z "$alt_tgx" ] || alt_rule="$(ipt_mark_filter) $connchk -m mark ! --mark $DESYNC_MARK/$DESYNC_MARK $2 $IPSET_EXCLUDE dst $alt_tgx -j NFQUEUE --queue-num $3 --queue-bypass"
         if [ -n "$4" ] ; then
             for i in $4; do
                 ipt_add_del $1 POSTROUTING -t mangle -o $i $rule
+                [ -z "$alt_rule" ] || ipt_add_del 0 POSTROUTING -t mangle -o $i $alt_rule
             done
         else
             ipt_add_del $1 POSTROUTING -t mangle $rule
+            [ -z "$alt_rule" ] || ipt_add_del 0 POSTROUTING -t mangle $alt_rule
         fi
     }
 }
@@ -2866,19 +2893,26 @@ _fw_nfqws_post6()
     # $3 - queue number
     # $4 - wan interface names space separated
     [ "$DISABLE_IPV6" = "1" ] || [ -z "$2" ] || {
-        local i rule connchk=""
+        local i rule alt_rule="" connchk="" tgx="" alt_tgx=""
 
         ipt_print_op $1 "$2" "nfqws postrouting (qnum $3)" 6
 
         [ "$Z2K_CONNMARK_OK6" = "1" ] && connchk="-m connmark ! --mark $Z2K_CONNMARK_EXCLUDE"
+        tgx=$(z2k_tg_nfq_exclude 0 6 "$2" dst)
+        if [ "$1" = 0 ] && [ -z "$tgx" ]; then
+            alt_tgx=$(z2k_tg_nfq_exclude force 6 "$2" dst)
+        fi
 
-        rule="$(ipt_mark_filter) $connchk -m mark ! --mark $DESYNC_MARK/$DESYNC_MARK $2 $IPSET_EXCLUDE6 dst -j NFQUEUE --queue-num $3 --queue-bypass"
+        rule="$(ipt_mark_filter) $connchk -m mark ! --mark $DESYNC_MARK/$DESYNC_MARK $2 $IPSET_EXCLUDE6 dst${tgx:+ $tgx} -j NFQUEUE --queue-num $3 --queue-bypass"
+        [ -z "$alt_tgx" ] || alt_rule="$(ipt_mark_filter) $connchk -m mark ! --mark $DESYNC_MARK/$DESYNC_MARK $2 $IPSET_EXCLUDE6 dst $alt_tgx -j NFQUEUE --queue-num $3 --queue-bypass"
         if [ -n "$4" ] ; then
             for i in $4; do
                 ipt6_add_del $1 POSTROUTING -t mangle -o $i $rule
+                [ -z "$alt_rule" ] || ipt6_add_del 0 POSTROUTING -t mangle -o $i $alt_rule
             done
         else
             ipt6_add_del $1 POSTROUTING -t mangle $rule
+            [ -z "$alt_rule" ] || ipt6_add_del 0 POSTROUTING -t mangle $alt_rule
         fi
     }
 }
@@ -2940,7 +2974,7 @@ _fw_nfqws_pre4()
     # $3 - queue number
     # $4 - wan interface names space separated
     [ "$DISABLE_IPV4" = "1" ] || [ -z "$2" ] || {
-        local i rule connchk=""
+        local i rule connchk="" tgx="" alt_tgx="" alt_rule=""
 
         ipt_print_op $1 "$2" "nfqws input+forward (qnum $3)"
 
@@ -2952,16 +2986,29 @@ _fw_nfqws_pre4()
         # rotates). Device-policy exclusion is enforced on the OUTGOING (post)
         # rule, which is sufficient. connchk stays "" here on purpose.
 
-        rule="$connchk $2 $IPSET_EXCLUDE src -j NFQUEUE --queue-num $3 --queue-bypass"
+        tgx=$(z2k_tg_nfq_exclude 0 4 "$2" src)
+        if [ "$1" = 0 ] && [ -z "$tgx" ]; then
+            alt_tgx=$(z2k_tg_nfq_exclude force 4 "$2" src)
+        fi
+        rule="$connchk $2 $IPSET_EXCLUDE src${tgx:+ $tgx} -j NFQUEUE --queue-num $3 --queue-bypass"
+        [ -z "$alt_tgx" ] || alt_rule="$connchk $2 $IPSET_EXCLUDE src $alt_tgx -j NFQUEUE --queue-num $3 --queue-bypass"
         if [ -n "$4" ] ; then
             for i in $4; do
                 # iptables PREROUTING chain is before NAT. not possible to have DNATed ip's there
                 ipt_add_del $1 INPUT -t mangle -i $i $rule
                 z2k_inbound_forward 4 "$1" "$2" "$i" -i "$i" $rule
+                if [ -n "$alt_rule" ]; then
+                    ipt_add_del 0 INPUT -t mangle -i $i $alt_rule
+                    z2k_inbound_forward 4 0 "$2" "$i" -i "$i" $alt_rule
+                fi
             done
         else
             ipt_add_del $1 INPUT -t mangle $rule
             z2k_inbound_forward 4 "$1" "$2" "" $rule
+            if [ -n "$alt_rule" ]; then
+                ipt_add_del 0 INPUT -t mangle $alt_rule
+                z2k_inbound_forward 4 0 "$2" "" $alt_rule
+            fi
         fi
     }
 }
@@ -2973,7 +3020,7 @@ _fw_nfqws_pre6()
     # $3 - queue number
     # $4 - wan interface names space separated
     [ "$DISABLE_IPV6" = "1" ] || [ -z "$2" ] || {
-        local i rule connchk=""
+        local i rule connchk="" tgx="" alt_tgx="" alt_rule=""
 
         ipt_print_op $1 "$2" "nfqws input+forward (qnum $3)" 6
 
@@ -2981,16 +3028,29 @@ _fw_nfqws_pre6()
         # bit collides with DESYNC_MARK_POSTNAT/NDM and would drop the incoming
         # RST of bypass targets). connchk stays "" here on purpose.
 
-        rule="$connchk $2 $IPSET_EXCLUDE6 src -j NFQUEUE --queue-num $3 --queue-bypass"
+        tgx=$(z2k_tg_nfq_exclude 0 6 "$2" src)
+        if [ "$1" = 0 ] && [ -z "$tgx" ]; then
+            alt_tgx=$(z2k_tg_nfq_exclude force 6 "$2" src)
+        fi
+        rule="$connchk $2 $IPSET_EXCLUDE6 src${tgx:+ $tgx} -j NFQUEUE --queue-num $3 --queue-bypass"
+        [ -z "$alt_tgx" ] || alt_rule="$connchk $2 $IPSET_EXCLUDE6 src $alt_tgx -j NFQUEUE --queue-num $3 --queue-bypass"
         if [ -n "$4" ] ; then
             for i in $4; do
                 # iptables PREROUTING chain is before NAT. not possible to have DNATed ip's there
                 ipt6_add_del $1 INPUT -t mangle -i $i $rule
                 z2k_inbound_forward 6 "$1" "$2" "$i" -i "$i" $rule
+                if [ -n "$alt_rule" ]; then
+                    ipt6_add_del 0 INPUT -t mangle -i $i $alt_rule
+                    z2k_inbound_forward 6 0 "$2" "$i" -i "$i" $alt_rule
+                fi
             done
         else
             ipt6_add_del $1 INPUT -t mangle $rule
             z2k_inbound_forward 6 "$1" "$2" "" $rule
+            if [ -n "$alt_rule" ]; then
+                ipt6_add_del 0 INPUT -t mangle $alt_rule
+                z2k_inbound_forward 6 0 "$2" "" $alt_rule
+            fi
         fi
     }
 }

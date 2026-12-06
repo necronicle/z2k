@@ -35,7 +35,7 @@ lines=[owned,owned,*keep]
 (root/'expected').write_text('*filter\n'+ '\n'.join(keep)+'\nCOMMIT\n')
 PY
 for pass in 1 2; do
- RULES_FILE="$TMP/rules" IPTABLES="$TMP/iptables" IPTABLES_RESTORE="$TMP/restore" sh "$ROOT/vps/bin/telegram-udp-firewall.sh" --apply >/dev/null
+ RULES_FILE="$TMP/rules" IPTABLES="$TMP/iptables" IPTABLES_RESTORE="$TMP/restore" sh "$ROOT/vps/bin/telegram-udp-firewall.sh" --retire >/dev/null
 done
 cmp "$TMP/rules" "$TMP/expected"
 python3 - <<'PY'
@@ -46,4 +46,4 @@ assert len(s)==2 and s[0].endswith('-j DROP') and 'udp-other' in s[1],s
 assert stat.S_IMODE((p/'rules').stat().st_mode)==0o600
 assert (p/'rules.z2k-udp-retired.bak').exists()
 PY
-printf 'PASS: VPS retirement removes only exact tagged UDP exceptions, preserves QUIC block, file mode and backup; idempotent\n'
+printf '[PASS] VPS retirement removes only exact tagged UDP exceptions, preserves QUIC block, file mode and backup; idempotent\n'

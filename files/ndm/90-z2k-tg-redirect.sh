@@ -18,8 +18,10 @@
 
 export PATH=/opt/sbin:/opt/bin:/sbin:/usr/sbin:/bin:/usr/bin
 
-[ "$type" = "ip6tables" ] && exit 0
-case "$table" in nat|mangle) ;; *) exit 0 ;; esac
+case "${type:-iptables}" in iptables|ip6tables) ;; *) exit 0 ;; esac
+if [ "${table:-}" != "filter" ]; then
+    case "$table" in nat|mangle) ;; *) exit 0 ;; esac
+fi
 
 # Respect explicit user disable (backstop for a stale process during upgrade).
 CONFIG_FILE="/opt/zapret2/config"
@@ -40,8 +42,19 @@ LIB="/opt/zapret2/z2k-tg-redirect.sh"
 
 # mangle: метка соединений самого роутера со своими релеями (мимо обхода),
 # см. z2k_owned_relays_ensure. Реген mangle сносит её вместе с прочим.
-if [ "$table" = "mangle" ]; then
+if [ "${type:-iptables}:${table:-}" = "iptables:mangle" ]; then
     if command -v z2k_owned_relays_ensure >/dev/null 2>&1; then z2k_owned_relays_ensure || true; fi
+fi
+
+# UDP call routing (mangle/filter/nat): no-op unless UDP session ready marker exists.
+if command -v z2k_tg_udp_ensure >/dev/null 2>&1; then z2k_tg_udp_ensure || true; fi
+
+[ "${table:-}" = mangle ] && exit 0
+[ "${type:-iptables}:${table:-}" = ip6tables:nat ] && exit 0
+[ "${type:-iptables}:${table:-}" = iptables:filter ] && exit 0
+
+if [ "${type:-iptables}" = ip6tables ]; then
+    z2k_tg_ensure_rules6 || true
     exit 0
 fi
 

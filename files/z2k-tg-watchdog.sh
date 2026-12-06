@@ -170,7 +170,13 @@ restart_tunnel() {
         kill_tg_1443
         sleep 1
         mark_log "$reason"
-        "$BIN" --listen=:1443 -v >> "$LOG" 2>&1 &
+        _fb_flags=""
+        if [ -f "$CONFIG_FILE" ]; then
+            _fb_udp=$(awk -F= '/^Z2K_TG_UDP_RELAY=/ {gsub(/[" ]/,"",$2); print $2; exit}' "$CONFIG_FILE")
+            [ "${_fb_udp:-0}" = 1 ] && _fb_flags="--telegram-udp"
+        fi
+        # shellcheck disable=SC2086
+        "$BIN" --listen=:1443 --listen=:1444 --timeout=15m $_fb_flags -v >> "$LOG" 2>&1 &
     fi
     echo 0 > "$STATE"
     printf '%s %s\n' "$RESTARTS" "$(now_epoch)" > "$RSTATE"
@@ -265,7 +271,8 @@ fi
 TG_REDIR_LIB="/opt/zapret2/z2k-tg-redirect.sh"
 if [ -r "$TG_REDIR_LIB" ]; then
     . "$TG_REDIR_LIB"
-    z2k_tg_udp_down
+    # Restore UDP call routes only when the active UDP session holds its ready marker.
+    if command -v z2k_tg_udp_ensure >/dev/null 2>&1; then z2k_tg_udp_ensure || true; fi
     if ! z2k_tg_rule_present PREROUTING || ! z2k_tg_rule_present OUTPUT; then
         logger -t tg-watchdog "REDIRECT rules missing — re-inserting (ipset, -w)"
         z2k_tg_remove_legacy_rules
