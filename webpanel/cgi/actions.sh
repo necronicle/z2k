@@ -2763,6 +2763,8 @@ state_read() {
     [ -f "$STATE_FILE_FALLBACK" ] && ff="$STATE_FILE_FALLBACK"
     [ -z "$pf" ] && [ -z "$ff" ] && return 0
     awk -F'\t' '!/^#/ && NF>=3 && $1 != "udp_misc" && $1 !~ /^circular_[0-9]+_[0-9]+$/ {
+        name=$2; sub(/[|][46]$/, "", name)
+        if (name ~ /[.].*[.]/ && name !~ /:/ && name !~ /^[0-9.]+$/) next
         k=$1 FS $2; t=($4=="")?0:$4+0
         if (!(k in seen) || t>=ts[k]) { ts[k]=t; seen[k]=1; row[k]=$0 }
     } END { for (k in row) print row[k] }' $pf $ff 2>/dev/null
@@ -2999,6 +3001,10 @@ state_set() {
     [ -z "$mode" ] && mode="auto"
     _chars_ok "$key"  'a-zA-Z0-9_'   || { echo "bad key" >&2; return 1; }
     _chars_ok "$host" 'a-zA-Z0-9.|-' || { echo "bad host" >&2; return 1; }
+    local name=${host%%|*}
+    case "$name" in
+        *.*.*) case "$name" in *[!0-9.]*) echo "use the second-level domain" >&2; return 1 ;; esac ;;
+    esac
     case "$strat" in ''|*[!0-9]*) echo "bad strategy" >&2; return 1 ;; esac
     [ "$strat" -ge 1 ] 2>/dev/null || { echo "strategy must be >=1" >&2; return 1; }
     case "$mode" in auto|frozen) ;; *) echo "bad mode" >&2; return 1 ;; esac

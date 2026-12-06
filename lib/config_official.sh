@@ -322,27 +322,26 @@ generate_nfqws2_opt_from_strategies() {
     [ -z "$rkn_tcp" ] && rkn_tcp=$(_z2k_pool_default rkn_tcp)
 
 
-    # Fall back to exact names when the service-specific host key is unavailable.
+    # All named pools share a two-label key, including the native fallback.
     ensure_circular_host_scope() {
         local input="$1" out="" token="" opts="" part="" rest=""
-        local old_ifs="$IFS" explicit_hostkey="" scope=""
+        local old_ifs="$IFS" explicit_hostkey=""
         set -f
         for token in $input; do
             case "$token" in
                 --lua-desync=circular:*)
                     opts="${token#--lua-desync=circular:}"
-                    rest=""; explicit_hostkey=""; scope=""
+                    rest=""; explicit_hostkey=""
                     IFS=':'
                     for part in $opts; do
                         case "$part" in
-                            nld=*) scope="$part" ;;
+                            nld=*) ;;
                             hostkey=*) explicit_hostkey=1; rest="${rest:+$rest:}$part" ;;
                             *) rest="${rest:+$rest:}$part" ;;
                         esac
                     done
                     IFS="$old_ifs"
-                    if [ -z "$explicit_hostkey" ]; then scope="nld=0"; fi
-                    token="--lua-desync=circular${rest:+:$rest}${scope:+:$scope}"
+                    token="--lua-desync=circular:${rest:+$rest:}nld=2"
                     if [ -z "$explicit_hostkey" ] && [ -f "${ZAPRET2_DIR:-/opt/zapret2}/lua/z2k-modern-core.lua" ]; then
                         token="${token}:hostkey=z2k_service_hostkey"
                     fi

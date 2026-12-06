@@ -67,13 +67,19 @@ scenario('recognized early retransmissions after ServerHello',{2,1,2},function()
     end
     return h.nstrategy
 end)
-scenario('three early RSTs interleaved with a successful sibling',{2,1,2},function()
+scenario('three early RSTs interleaved with a successful sibling',{2,1,1},function()
     local host='video.example'
     rst(hello(host)); rst(hello(host))
     local good=hello('www.video.example')
     packet(H.tcp(good,false,1,H.hello,'tls_server_hello'))
     packet(H.tcp(good,false,4200,'response','unknown'))
     return rst(hello(host)).nstrategy
+end)
+scenario('three sibling failures rotate the shared domain',{1,2,2},function()
+    for _,host in ipairs({'www.youtube.com','m.youtube.com','accounts.youtube.com'}) do
+        rst(hello(host))
+    end
+    return packet(H.tcp(H.track('youtube.com'),true,1,H.client,'tls_client_hello')).nstrategy
 end)
 scenario('six ACKed ClientHellos with no TLS reply',{1,1,1},function()
     local h

@@ -573,16 +573,6 @@ local function reconcile_external_edits(force)
   last_written = snapshot_strategies(disk)
 end
 
--- An explicit two-label pin still controls its former group. Automatic
--- records never redirect another hostname; an exact freeze takes precedence.
-local function pinned_hostkey(askey, key)
-  local hosts = state[askey]
-  if not hosts or (hosts[key] and hosts[key].mode == "frozen") then return key end
-  local parent = key:match("%.([^.]+%.[^.]+)$")
-  if parent and hosts[parent] and hosts[parent].mode == "frozen" then return parent end
-  return key
-end
-
 local function apply_pin(askey, hostn, hrec)
   if not hrec or not askey or not hostn then return end
   local srec = state[askey] and state[askey][hostn]
@@ -614,7 +604,6 @@ if type(circular) == "function" then
     end)
 
     local cold_pin = false
-    local uses_service_key = desync and desync.arg and desync.arg.hostkey == "z2k_service_hostkey"
     pcall(function()
       apply_pin(askey_before, hostn_before, hrec_before)
       -- On first use the core discovers :final while counting the plan.
@@ -636,9 +625,6 @@ if type(circular) == "function" then
         hrec_before.before_async_result = function(rec)
           -- No packet may arrive between an operator pin and a QUIC timeout.
           reconcile_external_edits(true)
-          if uses_service_key and pinned_hostkey(askey_before, hostn_before) ~= hostn_before then
-            rec.generation = nil -- a parent freeze superseded this exact attempt
-          end
           apply_pin(askey_before, hostn_before, rec)
         end
       end
@@ -787,7 +773,6 @@ end
 z2k_state_persist = {
   load_state = load_state,
   get_record = get_record_for_desync,
-  pinned_hostkey = pinned_hostkey,
   persist_if_changed = persist_if_changed,
   clear_persisted = clear_persisted,
   write_state = write_state,
