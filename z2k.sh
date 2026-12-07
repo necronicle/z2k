@@ -1181,8 +1181,6 @@ download_fake_blobs() {
 tls_clienthello_max_ru.bin
 tls_clienthello_14.bin
 tls_clienthello_www_google_com.bin
-tls_clienthello_www_google_com_2.bin
-tls_clienthello_www_google_com_3.bin
 tls_clienthello_www_sferum_ru.bin
 tls_clienthello_sochi_park.bin
 stun2.bin
