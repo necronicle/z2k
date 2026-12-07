@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "branch": "z2k-enhanced",
-  "seq": 206,
-  "current": "p-88.28",
+  "seq": 207,
+  "current": "p-88.29",
   "install_map": {
   "common/ipt.sh": ["/opt/zapret2/common/ipt.sh"],
   "files/000-zapret2.sh": ["/opt/etc/ndm/netfilter.d/000-zapret2.sh"],
@@ -153,7 +153,7 @@
   "files_sha256": {
   "common/ipt.sh": "0530b043dbb52e544715193e6cbad84e50155d5b1c451a5e26f0b2de7c3f2f62",
   "files/000-zapret2.sh": "8a09f2eae7b72844757a0bcac4c691738c75bea740baf0a5afea96288c6c99a8",
-  "files/S99zapret2.new": "57ea0eaa876434384821c1fba247dd22f7bbba4f481d1bf1dacd7a92f5072093",
+  "files/S99zapret2.new": "c1168829ca2dda7e61ae6d0cbce606e565db8c99b5aa67c9ef9ee43c9016595b",
   "files/etc/z2k-roots.pem": "73e33da886473f1cf2a347fc5be8688540861abd60ac6caa0da1b84242bcdd76",
   "files/etc/z2k-update-pub.pem": "1041720fa0dff53e2babbf547a705c2f43c30bca2c6ca2ddf7144cfe3b470a01",
   "files/fake/quic_1.bin": "f4589c57749f956bb30538197a521d7005f8b0a8723b4707e72405e51ddac50a",
@@ -243,12 +243,12 @@
   "lib/auto_update.sh": "0f12959587996527c0406c185f544f2d614f2a631cab186328e707acd1d11ea7",
   "lib/config.sh": "48ce8a12848dc893ff8b102dc607f9079369b17132a440971dd29870ae852614",
   "lib/config_official.sh": "eaf888b09f23df19edf06f927933c5c25e7d528d7596a780a739c37b286b3465",
-  "lib/install.sh": "3fcac0fe1db20ca222da3ba0174924bd98e6310799c0494ba965a68281a07682",
+  "lib/install.sh": "f374491aeb4cf3c9fba9350a802b2c69707db1c1ebb19c65bcea2abbeed148d3",
   "lib/menu.sh": "9b3a6122da6526c0155b438fd74983a95adc3424e64305598567657ec93404c4",
   "lib/strategies.sh": "87f1ced9815120a019ef1f7f9256e212ca8e32374ea213fd1fc839e3e51fa705",
   "lib/utils.sh": "952f9754f460e4eeb7deae62c0c725ea851c4febfe0c282fbafc93eca2e6bbd5",
   "lib/wan.sh": "7f66e83516031bf66ea5f185804e0c90442507d7a75c95a7bc27f6b86d639129",
-  "lib/webpanel.sh": "40abf5316c8e6e5ea85f204e504a78925a651f71755965ecb8ea1d9d8ec41ece",
+  "lib/webpanel.sh": "9c14678306e0ecdc81e3f73930c5b5a758e6836d30ea37012d4e177cab29b71a",
   "mtproxy-client/builds/tg-mtproxy-client-linux-386": "cfb3c7689b00ce8b0d7df98448ad87d53ee45c09589f85511e7d77c88008f6a6",
   "mtproxy-client/builds/tg-mtproxy-client-linux-amd64": "d5953d070d9aa261d664b5f9539f3b7d02695e90a7fdab95ac8f4b1b6d86cfa2",
   "mtproxy-client/builds/tg-mtproxy-client-linux-arm": "f7b77563fa1b453f098963dc9a0ccae9380e1e3cdeda0f369c284c56924393c2",
@@ -288,7 +288,7 @@
   "webpanel/www/fonts/FiraSans-600-latin.woff2": "f3cc7b2756c566cf8172bfd269d805c4a1eb953f6b6ce8bf2b2ddf49c5422189",
   "webpanel/www/fonts/FiraSans-700-cyrillic.woff2": "42a8013e902099b563e434d3ccb3bed87ff6d6af8d80fe51ff203f2ac487673b",
   "webpanel/www/fonts/FiraSans-700-latin.woff2": "811e73619cc2909792e8fa134c8d1ed714b898310dd4cc218fc29e40a5dc2890",
-  "webpanel/www/index.html": "99bf98cf518ac705ed78e0857dc905873b13bee2ee8455f4be57a69260afb98b",
+  "webpanel/www/index.html": "06d2453cff843f3f3bd00b4ba52ed87b588dc459995f4624cc0927eaf85f0cec",
   "webpanel/www/js/chrome.js": "3e2217758cde6d87f4809aaf65c4aafca582b936d9c53b19abb4adac1479fdef",
   "webpanel/www/js/core/api.js": "eaa798b49c02373a1cffcdee447587f9969194323dd5471ac74a07d4af7b235f",
   "webpanel/www/js/core/auth.js": "7afe5b139737783402f45fb654b9383b24d68779aae93a0f5f1847608252ad8c",
@@ -332,7 +332,7 @@
   "z2k-warpd/builds/z2k-warpd-linux-ppc64": "f3a41d2d5c1973b2e6f0d8349dafcd2e88a6dfbb2c4309cf76d043f00f4d095c",
   "z2k-warpd/builds/z2k-warpd-linux-riscv64": "cf6d4fbda9ab0aefe47832969b7cb7b2b715665c24e40846b6349b2b320fe896",
   "z2k-warpd/builds/z2k-warpd-linux-x86": "ef7f592a8fa87fd7efde4ec9e95f7c964c21bfd6267955f2acb3af0aba922f86",
-  "z2k.sh": "38754ba494857256b10cc8783f4ec748ec99eda128de1b7dc692f72e81b8cacb"
+  "z2k.sh": "1ce7b4c5557cd4e111cccd58f5ec785dbbe9fb2683fd8e06710fcba6e8326690"
   },
   "history": [
 {"v": "r-1", "type": "reinstall", "ts": "2026-05-04T00:00:00Z", "ref": "vk-whitelist-ext", "desc": "Extend whitelist with VK service/CDN domains (vkuseraudio/vkuservideo/vk-cdn/mvk/vkpay/vkforms/etc) — fixes broken photo comments and other XHR over non-vk.com VK domains", "changed_files": ["lib/config.sh"]},
@@ -691,6 +691,7 @@
 {"v": "p-88.25", "type": "patch", "ts": "2026-12-06T06:55:44Z", "ref": "p-88.25", "desc": "Вернули общую стратегию для домена второго уровня и всех его поддоменов. Автоподбор и ручное закрепление действуют на весь домен в пределах профиля и семейства IP.", "changed_files": ["webpanel/www/index.html", "files/S99zapret2.new", "files/lua/z2k-modern-core.lua", "files/lua/z2k-state-persist.lua", "lib/config_official.sh", "webpanel/cgi/actions.sh", "webpanel/www/js/pages/strategies.js", "webpanel/www/js/state-model.js", "UPDATES.json"], "steps": ["regen-config", "validate-config", "restart-service"], "full_install": false},
 {"v": "p-88.26", "type": "patch", "ts": "2026-12-06T11:33:16Z", "ref": "p-88.26", "desc": "Добавили постоянный резервный адрес для Telegram. Если основное соединение зависает, роутер сам пробует другие способы подключения и при необходимости переходит на резерв.", "changed_files": ["webpanel/www/index.html", "mtproxy-client/builds/tg-mtproxy-client-linux-386", "mtproxy-client/builds/tg-mtproxy-client-linux-amd64", "mtproxy-client/builds/tg-mtproxy-client-linux-arm", "mtproxy-client/builds/tg-mtproxy-client-linux-arm64", "mtproxy-client/builds/tg-mtproxy-client-linux-mips", "mtproxy-client/builds/tg-mtproxy-client-linux-mips64el", "mtproxy-client/builds/tg-mtproxy-client-linux-mips64le", "mtproxy-client/builds/tg-mtproxy-client-linux-mipsel", "mtproxy-client/builds/tg-mtproxy-client-linux-mipsle", "mtproxy-client/builds/tg-mtproxy-client-linux-ppc64", "mtproxy-client/builds/tg-mtproxy-client-linux-riscv64", "mtproxy-client/builds/tg-mtproxy-client-linux-x86", "UPDATES.json"], "steps": ["refresh-binaries"], "full_install": false},
 {"v": "p-88.27", "type": "patch", "ts": "2026-12-06T13:12:11Z", "ref": "p-88.27", "desc": "минорные правки", "changed_files": ["webpanel/www/index.html", "files/init.d/S51z2k-warp", "files/z2k-diag.sh", "files/z2k-geosite.sh", "files/z2k-insta-ip-refresh.sh", "files/z2k-tg-redirect.sh", "files/z2k-update-lists.sh", "files/z2k-warp.sh", "lib/auto_update.sh", "lib/install.sh", "lib/utils.sh", "z2k.sh", "UPDATES.json"], "steps": ["cleanup-ip-hosts"], "full_install": false},
-{"v": "p-88.28", "type": "patch", "ts": "2026-12-07T13:37:25Z", "ref": "p-88.28", "desc": "Вернули стратегии TCP для РКН, YouTube и Google Video, а также стратегии QUIC из версии 88.18 после жалоб на загрузку превью YouTube.", "changed_files": ["webpanel/www/index.html", "files/S99zapret2.new", "quic_strats.ini", "strats_new2.txt", "z2k.sh", "UPDATES.json"], "steps": ["regen-strategies", "regen-config", "validate-config", "restart-service"], "full_install": false}
+{"v": "p-88.28", "type": "patch", "ts": "2026-12-07T13:37:25Z", "ref": "p-88.28", "desc": "Вернули стратегии TCP для РКН, YouTube и Google Video, а также стратегии QUIC из версии 88.18 после жалоб на загрузку превью YouTube.", "changed_files": ["webpanel/www/index.html", "files/S99zapret2.new", "quic_strats.ini", "strats_new2.txt", "z2k.sh", "UPDATES.json"], "steps": ["regen-strategies", "regen-config", "validate-config", "restart-service"], "full_install": false},
+{"v": "p-88.29", "type": "patch", "ts": "2026-12-07T15:24:45Z", "ref": "p-88.29", "desc": "Исправили смешивание файлов разных версий при установке. Обновление восстановит штатные стратегии и объединит записи поддоменов внутри каждого профиля и семейства IP.", "changed_files": ["webpanel/www/index.html", "files/S99zapret2.new", "lib/install.sh", "lib/webpanel.sh", "z2k.sh", "UPDATES.json"], "steps": ["regen-strategies", "regen-config", "validate-config", "restart-service"], "full_install": false}
   ]
 }
