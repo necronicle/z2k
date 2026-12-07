@@ -16,7 +16,10 @@ printf 'rkn_tcp\tapi.discord.com|4\t6\t150\tfrozen\tnew.example\n' > "$Z2K_STATE
 printf 'gv_tcp\trr1.googlevideo.com|4\t2\t110\tauto\ngv_tcp\trr2.googlevideo.com|4\t4\t170\tfrozen\nyt_tcp\tshop.alpha.co.uk|4\t2\t190\tauto\nyt_tcp\tshop.beta.co.uk|4\t3\t200\tauto\n' >> "$STATE"
 # Already upgraded through 86.2, then accumulated exact-host records on 88.22.
 mkdir -p "$ZAPRET_BASE/state"
-: > "$ZAPRET_BASE/state/domain-sld-v1.done"
+# Reproduce an 88.28 marker alongside state written by the 88.24 core.
+: > "$ZAPRET_BASE/state/domain-sld-v2.done"
+printf 'yt_tcp\ti.ytimg.com|4\t3\t1796655797\tauto\nquic\tyt3.ggpht.com|4\t1\t1796655025\tauto\n' >> "$STATE"
+printf 'yt_tcp\ti.ytimg.com|4\t1\t1796655148\tauto\nyt_tcp\tyt3.ggpht.com|4\t1\t1796655028\tauto\n' >> "$Z2K_STATE_FALLBACK"
 printf 'rkn_tcp\tdiscord.com|4\t3\t80\tfrozen\tkeep.example\nquic\tdiscord.com|4\t2\t90\tauto\nquic\tapi.discord.com|4\t7\t210\tfrozen\n' >> "$STATE"
 # A newer unfreeze of the domain in the fallback must survive an older lock.
 printf 'yt_tcp\tkeep.net|4\t1\t100\tfrozen\n' >> "$STATE"
@@ -25,22 +28,24 @@ cp "$STATE" "$TMP/original"
 _z2k_migrate_rotator_sld
 awk -F '\t' '$1=="rkn_tcp" && $2=="discord.com|4" && $3==3 && $5=="frozen" && $6=="keep.example" {ok=1} END{exit !ok}' "$STATE"
 awk -F '\t' '$1=="quic" && $2=="discord.com|4" && $3==2 && $5=="auto" {ok=1} END{exit !ok}' "$STATE"
-[ "$(awk '!/^#/ && NF{n++} END{print n}' "$STATE")" = 8 ]
+[ "$(awk '!/^#/ && NF{n++} END{print n}' "$STATE")" = 11 ]
 awk -F '\t' '$1=="gv_tcp" && $2=="googlevideo.com|4" && $3==4 && $5=="auto"{ok=1} END{exit !ok}' "$STATE"
 awk -F '\t' '$1=="yt_tcp" && $2=="keep.net|4" && $3==2 && $5=="auto"{ok=1} END{exit !ok}' "$STATE"
 grep -Fq 'co.uk|4' "$STATE"
 if grep -Eq '(api[.]discord|shop[.]|rr[12][.]googlevideo)' "$STATE"; then exit 1; fi
+awk -F '\t' '$1=="yt_tcp" && $2=="ytimg.com|4" && $3==3 {yt=1}
+    $2=="ggpht.com|4" {pool[$1]=1} END {exit !(yt && pool["quic"] && pool["yt_tcp"])}' "$STATE"
 cmp "$STATE" "$Z2K_STATE_FALLBACK"
-cmp "$TMP/original" "$STATE.pre-sld-v2"
+cmp "$TMP/original" "$STATE.pre-sld-v3"
 grep -q '1.2.3.4|4' "$STATE"
 cp "$STATE" "$TMP/once"
 _z2k_migrate_rotator_sld
 cmp "$TMP/once" "$STATE"
 # A lock held by the panel must prevent both migration and completion marker.
-rm "$ZAPRET_BASE/state/domain-sld-v2.done"
+rm "$ZAPRET_BASE/state/domain-sld-v3.done"
 printf '%s' "$(date +%s)" > "$STATE.lock"
 if _z2k_migrate_rotator_sld; then echo '[FAIL] ignored state lock'; exit 1; fi
-[ ! -e "$ZAPRET_BASE/state/domain-sld-v2.done" ]
+[ ! -e "$ZAPRET_BASE/state/domain-sld-v3.done" ]
 cmp "$TMP/once" "$STATE"
 # Exercise the real startup order: preparation must not erase the panel lock,
 # A failed SLD migration must not launch either daemon.
@@ -67,10 +72,10 @@ printf '%s' "$$" > "$PIDDIR/nfqws2_test.pid"
 if _z2k_migrate_rotator_sld; then echo '[FAIL] migrated a running daemon'; exit 1; fi
 rm "$PIDDIR/nfqws2_test.pid"
 _z2k_migrate_rotator_sld
-[ -f "$ZAPRET_BASE/state/domain-sld-v2.done" ]
-rm "$ZAPRET_BASE/state/domain-sld-v2.done"
+[ -f "$ZAPRET_BASE/state/domain-sld-v3.done" ]
+rm "$ZAPRET_BASE/state/domain-sld-v3.done"
 : > "$STATE.lock"
 _z2k_migrate_rotator_sld
 [ ! -e "$STATE.lock" ]
-[ -f "$ZAPRET_BASE/state/domain-sld-v2.done" ]
+[ -f "$ZAPRET_BASE/state/domain-sld-v3.done" ]
 printf '[PASS] merge keeps frozen strategy, family, pool, IP, SNI, backup and lock; idempotent\nPASSED: 1\nFAILED: 0\n'

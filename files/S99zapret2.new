@@ -903,7 +903,7 @@ _z2k_migrate_rotator_sld()
     local base="${EXTRA_STRATS_DIR:-$ZAPRET_BASE/extra_strats}/cache/autocircular"
     local primary="$base/state.tsv"
     local fallback="${Z2K_STATE_FALLBACK:-${Z2K_AUTOCIRCULAR_FALLBACK_OVERRIDE:-/tmp}/z2k-autocircular-state.tsv}"
-    local marker="$ZAPRET_BASE/state/domain-sld-v2.done"
+    local marker="$ZAPRET_BASE/state/domain-sld-v3.done"
     [ -f "$marker" ] && return 0
     # An already running old daemon would recreate full-host records. Require
     # a real restart for the first migration, rather than editing under it.
@@ -946,9 +946,9 @@ _z2k_migrate_rotator_sld()
     [ ! -f "$fallback" ] || set -- "$@" "$fallback"
     # Never erase the first pre-migration snapshot on a retry.
     for f in "$@"; do
-        if [ ! -f "$f.pre-sld-v2" ]; then
-            tmp="$f.pre-sld-v2.$$"
-            if cp -p "$f" "$tmp" && mv -f "$tmp" "$f.pre-sld-v2"; then :
+        if [ ! -f "$f.pre-sld-v3" ]; then
+            tmp="$f.pre-sld-v3.$$"
+            if cp -p "$f" "$tmp" && mv -f "$tmp" "$f.pre-sld-v3"; then :
             else failed=1; rm -f "$tmp"; fi
         fi
     done

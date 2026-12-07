@@ -500,6 +500,33 @@ EOF
     pause
 }
 
+# The updater repairs the live panel. The menu also has an offline source
+# directory which can still contain the panel from before that update.
+webpanel_refresh_source() (
+    local src="$1" tag manifest path want dest
+    tag=$(cat "$ZAPRET2_DIR/.z2k-installed-tag") || return 1
+    case "$tag" in *[!a-zA-Z0-9._-]*|'') return 1 ;; esac
+    GITHUB_RAW="https://raw.githubusercontent.com/necronicle/z2k/$tag"
+    manifest="$WORK_DIR/manifest-$tag.json"
+    if [ ! -s "$manifest" ] || [ "$(au_manifest_current "$manifest")" != "$tag" ]; then
+        manifest=$(mktemp "$WORK_DIR/panel-manifest.XXXXXX") || return 1
+        trap 'rm -f "$manifest" "${manifest}.etag"' EXIT
+        z2k_fetch "$GITHUB_RAW/UPDATES.json" "$manifest" || return 1
+    fi
+    [ "$(au_manifest_current "$manifest")" = "$tag" ] || return 1
+    Z2K_HASH_MANIFEST="$manifest"
+    [ -n "$(_z2k_manifest_sha webpanel/cgi/actions.sh)" ] || return 1
+    au_manifest_pairs "$manifest" | while IFS="$(printf '\t')" read -r path want dest; do
+        case "$path" in webpanel/*) ;; *) continue ;; esac
+        case "/$path/" in */../*|*/./*|*//*) exit 1 ;; esac
+        dest="$src/${path#webpanel/}"
+        [ "$(z2k_sha256_file "$dest" 2>/dev/null)" = "$want" ] && continue
+        mkdir -p "$(dirname "$dest")" || exit 1
+        Z2K_FETCH_SHA256="$want" z2k_fetch "$GITHUB_RAW/$path" "$dest" || exit 1
+        [ "$(z2k_sha256_file "$dest")" = "$want" ] || exit 1
+    done
+)
+
 webpanel_do_install() {
     local src
     if ! src=$(webpanel_source_dir); then
@@ -508,6 +535,10 @@ webpanel_do_install() {
         pause
         return 1
     fi
+    webpanel_refresh_source "$src" || {
+        print_error "Не удалось подготовить панель для установленного выпуска"
+        return 1
+    }
     print_info "Запуск установщика из $src ..."
     sh "$src/install.sh" || {
         print_error "Установка не удалась"

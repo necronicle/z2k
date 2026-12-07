@@ -639,37 +639,41 @@ _z2k_check_verifier() {
 # scripts/gen_file_hashes.sh). Empty answer = nothing to check against, which is
 # also what every manifest published before this existed will give.
 _z2k_manifest_sha() {
-    local _ms_path="$1" _ms_esc
-    [ -n "${Z2K_HASH_MANIFEST:-}" ] && [ -f "$Z2K_HASH_MANIFEST" ] || return 0
-    _ms_esc=$(printf '%s' "$_ms_path" | sed 's/[][\.*^$/]/\\&/g')
-    tr -d '\n' < "$Z2K_HASH_MANIFEST" 2>/dev/null \
-        | sed -n 's/.*"files_sha256"[[:space:]]*:[[:space:]]*{\([^}]*\)}.*/\1/p' \
-        | tr ',' '\n' \
-        | sed -n "s/^[[:space:]]*\"${_ms_esc}\"[[:space:]]*:[[:space:]]*\"\([0-9a-fA-F]\{64\}\)\".*/\1/p" \
-        | head -1
+    [ -s "${Z2K_HASH_MANIFEST:-}" ] || return 0
+    awk -F '"' -v path="$1" '
+        /"files_sha256"[[:space:]]*:[[:space:]]*\{/ { hashes=1; next }
+        hashes && /^[[:space:]]*}/ { exit }
+        hashes && $2==path && length($4)==64 && $4 ~ /^[0-9a-f]+$/ { print $4; exit }
+    ' "$Z2K_HASH_MANIFEST"
 }
 
-# Pull the manifest that every later download is checked against. It is the one
-# thing we cannot verify against anything else, so it is always fetched fresh:
-# its etag sidecar is dropped first, because a stale manifest would happily
-# vouch for stale files and put us right back where issue #26 started.
-#
-# Failure is not fatal — we simply install without content verification, exactly
-# as every release before this one did.
+# Keep the selected channel for subsequent menu actions, but download the
+# installation itself from the immutable tag selected by this manifest.
 z2k_fetch_manifest_hashes() {
-    local _hm_dest="${WORK_DIR}/UPDATES.json"
+    local manifest="${WORK_DIR}/UPDATES.json" tag
     Z2K_HASH_MANIFEST=""
-    export Z2K_HASH_MANIFEST
-    mkdir -p "$WORK_DIR" 2>/dev/null || return 0
-    rm -f "$_hm_dest" "${_hm_dest}.etag" 2>/dev/null
-    if z2k_fetch "${GITHUB_RAW}/UPDATES.json" "$_hm_dest" 2>/dev/null && [ -s "$_hm_dest" ]; then
-        Z2K_HASH_MANIFEST="$_hm_dest"
-        export Z2K_HASH_MANIFEST
-        print_info "Манифест хешей загружен — содержимое файлов будет проверено" 2>/dev/null || true
-    else
-        print_warning "Манифест хешей недоступен — установка пойдёт без проверки содержимого" 2>/dev/null || true
-    fi
-    return 0
+    Z2K_INSTALL_CHANNEL="${Z2K_INSTALL_CHANNEL:-$GITHUB_RAW}"
+    GITHUB_RAW="$Z2K_INSTALL_CHANNEL"
+    mkdir -p "$WORK_DIR" || return 1
+    rm -f "$manifest" "${manifest}.etag"
+    z2k_fetch "${GITHUB_RAW}/UPDATES.json" "$manifest" || return 1
+    tag=$(sed -n 's/^[[:space:]]*"current"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$manifest")
+    case "$tag" in
+        *[!a-zA-Z0-9._-]*|'') return 1 ;;
+        p-[0-9]*|r-[0-9]*) ;;
+        *) return 1 ;;
+    esac
+    [ "${Z2K_AU_TARGET_TAG:-$tag}" = "$tag" ] || return 1
+    case "$GITHUB_RAW" in
+        https://raw.githubusercontent.com/necronicle/z2k/z2k-enhanced)
+            GITHUB_RAW="${GITHUB_RAW%/*}/$tag" ;;
+    esac
+    # Other menu sessions can refresh UPDATES.json while an install is running.
+    # Keep this installation's digest table and version in one immutable snapshot.
+    mv -f "$manifest" "$WORK_DIR/manifest-$tag.json" || return 1
+    Z2K_HASH_MANIFEST="$WORK_DIR/manifest-$tag.json"
+    [ -n "$(_z2k_manifest_sha lib/install.sh)" ] || return 1
+    print_info "Устанавливаем файлы выпуска $tag"
 }
 
 z2k_fetch() {
@@ -1606,7 +1610,7 @@ prompt_install_or_menu() {
     else
         print_info "zapret2 не установлен - запускаю установку..."
         check_root || die "Требуются права root для установки"
-        run_full_install
+        run_full_install || return 1
         print_info "Открываю меню управления..."
         sleep 1
         show_main_menu
@@ -1624,7 +1628,7 @@ handle_arguments() {
     case "$command" in
         install|i)
             print_info "Запуск установки zapret2..."
-            run_full_install
+            run_full_install || return 1
             # В auto-update контексте (Z2K_AUTO_UPDATE=1, выставляется в
             # lib/auto_update.sh:au_apply_reinstall) или non-TTY запуске —
             # НЕ открываем интерактивное меню после install: некому будет
@@ -1905,7 +1909,8 @@ main() {
                     break
                 fi
             done
-            if [ "$_all_modules_cached" = "1" ] && [ -s "$WORK_DIR/strats_new2.txt" ]; then
+            if [ "$_all_modules_cached" = "1" ] && [ -s "$WORK_DIR/strats_new2.txt" ] &&
+               { [ -n "${1:-}" ] || [ -x "${ZAPRET2_DIR:-/opt/zapret2}/nfq2/nfqws2" ]; }; then
                 _need_fetch=0
             fi
             ;;
@@ -1955,7 +1960,7 @@ main() {
     if [ "$_need_fetch" = "1" ]; then
         # Manifest first: it is the trust root every download below is checked
         # against, so it has to be on disk before the first of them.
-        z2k_fetch_manifest_hashes
+        z2k_fetch_manifest_hashes || die "Не удалось выбрать выпуск по манифесту"
         download_modules
     fi
 

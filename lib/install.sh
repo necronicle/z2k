@@ -4754,6 +4754,34 @@ step_finalize() {
 # ПОЛНАЯ УСТАНОВКА (9 ШАГОВ)
 # ==============================================================================
 
+# Compare the installed release-owned code before removing the rollback tree.
+# The panel is optional. When installed, check its live files as well.
+z2k_verify_install_release() {
+    local manifest="${Z2K_HASH_MANIFEST:-}" rel dest want got
+    [ -s "$manifest" ] || return 1
+    set -- z2k.sh strats_new2.txt quic_strats.ini files/S99zapret2.new \
+        files/lua/z2k-modern-core.lua files/lua/z2k-state-persist.lua
+    for rel in $MODULES; do set -- "$@" "lib/$rel.sh"; done
+    if [ -f "$ZAPRET2_DIR/www/cgi-bin/api" ] || [ -f "$ZAPRET2_DIR/webpanel/cgi/actions.sh" ]; then
+        set -- "$@" webpanel/cgi/actions.sh webpanel/cgi/api.sh \
+            webpanel/www/js/pages/strategies.js webpanel/www/js/state-model.js
+    fi
+    for rel do
+        case "$rel" in
+            files/S99zapret2.new) dest="$INIT_SCRIPT" ;;
+            files/lua/*) dest="$ZAPRET2_DIR/${rel#files/}" ;;
+            webpanel/www/*) dest="$ZAPRET2_DIR/${rel#webpanel/}" ;;
+            *) dest="$ZAPRET2_DIR/$rel" ;;
+        esac
+        want=$(_z2k_manifest_sha "$rel")
+        got=$(z2k_sha256_file "$dest") || got=""
+        if [ -z "$want" ] || [ "$want" != "$got" ]; then
+            print_error "Файл не совпадает с выпуском: $dest"
+            return 1
+        fi
+    done
+}
+
 run_full_install() {
     print_header "Установка zapret2 для Keenetic"
     print_info "Процесс установки: 12 шагов (расширенная проверка)"
@@ -4846,7 +4874,9 @@ run_full_install() {
            step_create_config_and_init && \
            step_install_netfilter_hook && \
            step_finalize && \
-           apply_autocircular_strategies --auto; }; then
+           apply_autocircular_strategies --auto && \
+           z2k_verify_install_release && \
+           au_write_installed_tag "$(au_manifest_current "$Z2K_HASH_MANIFEST")"; }; then
         print_error "Установка прервана на одном из шагов 5-12 или применении стратегий."
         z2k_restore_old_tree || true
         return 1
@@ -4870,24 +4900,8 @@ run_full_install() {
     print_info "Установка завершена успешно!"
     print_separator
 
-    # Auto-update system markers: branch + currently installed tag.
-    # Tag comes from Z2K_AU_TARGET_TAG (when triggered by auto-update path),
-    # otherwise we fetch UPDATES.json and use the manifest's current field;
-    # final fallback is "p-0" baseline.
-    local _au_tag="$Z2K_AU_TARGET_TAG"
-    if [ -z "$_au_tag" ]; then
-        local _au_manifest="/tmp/z2k_install_manifest.json"
-        rm -f "$_au_manifest"
-        if z2k_fetch "${GITHUB_RAW}/UPDATES.json" "$_au_manifest" 2>/dev/null \
-            && [ -s "$_au_manifest" ]; then
-            _au_tag=$(sed -n 's/.*"current":[[:space:]]*"\([^"]*\)".*/\1/p' "$_au_manifest" | head -1)
-        fi
-        rm -f "$_au_manifest"
-        [ -z "$_au_tag" ] && _au_tag="p-0"
-    fi
-    echo "$_au_tag" > "${ZAPRET2_DIR}/.z2k-installed-tag"
     echo "z2k-enhanced" > "${ZAPRET2_DIR}/.z2k-branch"
-    print_info "Установленная версия: $_au_tag (ветка z2k-enhanced)"
+    print_info "Установленная версия: $(au_manifest_current "$Z2K_HASH_MANIFEST")"
 
     return 0
 }
