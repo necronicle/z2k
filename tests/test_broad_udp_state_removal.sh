@@ -11,9 +11,29 @@ printf '# header\nrkn_tcp\tx|4\t3\t10\tfrozen\tx\nmy_pool\tx|4\t1\t10\tauto\tx\n
 cat "$T/expected" > "$state"
 for key in udp_misc circular_2_1 circular_7_1 circular_8_1 circular_99_12; do printf '%s\tx|4\t2\t10\tfrozen\tx\n' "$key" >> "$state"; done
 cp "$state" "$Z2K_STATE_FALLBACK"; cp "$state" "$state.pre-renumber-v1"; cp "$state" "$Z2K_STATE_FALLBACK.pre-client-role-v1"
+# A failed first attempt must still reset the active snapshots on retry.
+printf 'yt_tcp\tnotytimg.com|4\t6\t10\tfrozen\ti.ytimg.com\nquic\tytimg.com.example|6\t2\t10\tauto\n' > "$T/neighbours"
+for f in "$state" "$Z2K_STATE_FALLBACK" "$state".pre-* "$Z2K_STATE_FALLBACK".pre-* "$T/expected"; do
+    cat "$T/neighbours" >> "$f"
+done
+for f in "$state" "$Z2K_STATE_FALLBACK"; do
+    printf 'yt_tcp\tytimg.com|4\t7\t10\tfrozen\nquic\tI.YTIMG.COM.|6\t3\t11\tauto\nrkn_tcp\tytimg.com\t4\t15\n' >> "$f"
+done
+date +%s > "$Z2K_STATE_FALLBACK.lock"
+if _z2k_migrate_broad_udp_removal_v1; then exit 1; fi
+[ ! -f "$ZAPRET_BASE/state/ytimg-strategy-reset-v1.done" ]
+rm "$Z2K_STATE_FALLBACK.lock"
 _z2k_migrate_broad_udp_removal_v1
 for f in "$state" "$Z2K_STATE_FALLBACK" "$state".pre-* "$Z2K_STATE_FALLBACK".pre-*; do cmp "$f" "$T/expected"; done
 [ -f "$ZAPRET_BASE/state/broad-udp-removal-v1.done" ]
+[ -f "$ZAPRET_BASE/state/ytimg-strategy-reset-v1.done" ]
+# A choice learned after the update survives every later service start.
+for f in "$state" "$Z2K_STATE_FALLBACK"; do
+    printf 'yt_tcp\tytimg.com|4\t8\t20\tfrozen\n' >> "$f"
+done
+cp "$state" "$T/relearned"
+_z2k_migrate_broad_udp_removal_v1
+for f in "$state" "$Z2K_STATE_FALLBACK"; do cmp "$f" "$T/relearned"; done
 _z2k_migrate_broad_udp_removal_v1
 # Restored snapshots must not resurrect retired rows even with .done.
 printf 'circular_3_1\tx|4\t2\t10\tauto\tx\n' >> "$state.pre-renumber-v1"
