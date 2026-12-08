@@ -11,10 +11,14 @@ case "$mode" in check|remove) ;; *) exit 2 ;; esac
 [ "$mode" != remove ] || [ -d "$state" ] || exit 0
 mkdir -p "$state"
 exec 9>> "$state/lock"
+command -v flock >/dev/null 2>&1 || { echo "ytimg: нужен пакет Entware flock" >&2; exit 1; }
 flock -w 120 9 || exit 1
 work=$(mktemp -d "${TMPDIR:-/tmp}/z2k-ytimg.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
+
+printf '\377\330\377' > "$work/jpeg-start"
+printf '\377\331' > "$work/jpeg-end"
 
 ndm() { LD_LIBRARY_PATH='' ndmc -c "$1"; }
 records() {
@@ -26,13 +30,14 @@ fetch_thumbnail() {
     if [ -n "${1:-}" ]; then set -- --resolve "$host:443:$1"; else set --; fi
     status=$(curl -q -4 --noproxy '*' -s --connect-timeout 3 --max-time 7 \
         --max-filesize 262144 "$@" -o "$work/image" -w '%{http_code}' "$url") || return 1
-    [ "$status" = 200 ] && [ "$(od -An -tx1 -N3 "$work/image" | tr -d ' \n')" = ffd8ff ] &&
-        [ "$(tail -c 2 "$work/image" | od -An -tx1 | tr -d ' \n')" = ffd9 ]
+    [ "$status" = 200 ] &&
+        head -c 3 "$work/image" | cmp -s - "$work/jpeg-start" &&
+        tail -c 2 "$work/image" | cmp -s - "$work/jpeg-end"
 }
 # Parse only the answer section, never the resolver address printed above Name.
 dns_candidates() {
     for resolver in 1.1.1.1 8.8.8.8; do
-        timeout 4 nslookup "$host" "$resolver" 2>/dev/null | awk '
+        nslookup -type=A -timeout=2 -retry=1 "$host" "$resolver" 2>/dev/null | awk '
             /^Name:/ {answer=1}
             answer && /^Address([[:space:]]+[0-9]+)?:/ {
                 ip=($1=="Address:" ? $2 : $3)

@@ -42,7 +42,6 @@ cat > "$box/bin/nslookup" <<'MOCK'
 printf 'Server: test\nAddress: 1.1.1.1\nName: i.ytimg.com\nAddress: 192.168.1.1\nAddress: 142.251.147.6\n'
 MOCK
 printf '#!/bin/sh\nexit 0\n' > "$box/bin/flock"
-printf '#!/bin/sh\nshift\nexec "$@"\n' > "$box/bin/timeout"
 chmod +x "$box/bin/"*
 run() { sh "$root/files/z2k-ytimg-refresh.sh" "$@"; }
 owner="$box/state/owner"

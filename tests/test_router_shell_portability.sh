@@ -132,7 +132,7 @@ for f in $(find "$ROOT/lib" "$ROOT/files" "$ROOT/webpanel" "$ROOT/tests" "$ROOT/
     for c in $ABSENT; do
         # The redirector refresher provisions the Entware flock package and
         # checks command availability before use; it is not a BusyBox applet.
-        case "$f:$c" in */files/z2k-redirector-ip-refresh.sh:flock) continue ;; esac
+        case "$f:$c" in */files/z2k-redirector-ip-refresh.sh:flock|*/files/z2k-ytimg-refresh.sh:flock) continue ;; esac
         # common/ipt.sh runs flock only after `command -v flock` and otherwise
         # applies rules unserialised; its suite brings its own flock double.
         case "$f:$c" in */common/ipt.sh:flock|*/tests/test_ipt_transactions.sh:flock) continue ;; esac
