@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "branch": "z2k-enhanced",
-  "seq": 209,
-  "current": "p-88.31",
+  "seq": 210,
+  "current": "p-88.32",
   "install_map": {
   "common/ipt.sh": ["/opt/zapret2/common/ipt.sh"],
   "files/000-zapret2.sh": ["/opt/etc/ndm/netfilter.d/000-zapret2.sh"],
@@ -154,7 +154,7 @@
   "files_sha256": {
   "common/ipt.sh": "0530b043dbb52e544715193e6cbad84e50155d5b1c451a5e26f0b2de7c3f2f62",
   "files/000-zapret2.sh": "8a09f2eae7b72844757a0bcac4c691738c75bea740baf0a5afea96288c6c99a8",
-  "files/S99zapret2.new": "c1168829ca2dda7e61ae6d0cbce606e565db8c99b5aa67c9ef9ee43c9016595b",
+  "files/S99zapret2.new": "d37d3726e2b65b6d00edf34abda4322512543382b7cd658fe87060cfbdec2ff6",
   "files/etc/z2k-roots.pem": "73e33da886473f1cf2a347fc5be8688540861abd60ac6caa0da1b84242bcdd76",
   "files/etc/z2k-update-pub.pem": "1041720fa0dff53e2babbf547a705c2f43c30bca2c6ca2ddf7144cfe3b470a01",
   "files/fake/quic_1.bin": "f4589c57749f956bb30538197a521d7005f8b0a8723b4707e72405e51ddac50a",
@@ -290,7 +290,7 @@
   "webpanel/www/fonts/FiraSans-600-latin.woff2": "f3cc7b2756c566cf8172bfd269d805c4a1eb953f6b6ce8bf2b2ddf49c5422189",
   "webpanel/www/fonts/FiraSans-700-cyrillic.woff2": "42a8013e902099b563e434d3ccb3bed87ff6d6af8d80fe51ff203f2ac487673b",
   "webpanel/www/fonts/FiraSans-700-latin.woff2": "811e73619cc2909792e8fa134c8d1ed714b898310dd4cc218fc29e40a5dc2890",
-  "webpanel/www/index.html": "8d45c7cebc9a77d2bbc55a3c08d876c61177a3005ed500cdef10a4d053f290c1",
+  "webpanel/www/index.html": "9e3e4f6f55ab97cf2698a7fcbe45307e28dab7394fbe503227468e356bb65264",
   "webpanel/www/js/chrome.js": "3e2217758cde6d87f4809aaf65c4aafca582b936d9c53b19abb4adac1479fdef",
   "webpanel/www/js/core/api.js": "eaa798b49c02373a1cffcdee447587f9969194323dd5471ac74a07d4af7b235f",
   "webpanel/www/js/core/auth.js": "7afe5b139737783402f45fb654b9383b24d68779aae93a0f5f1847608252ad8c",
@@ -696,6 +696,7 @@
 {"v": "p-88.28", "type": "patch", "ts": "2026-12-07T13:37:25Z", "ref": "p-88.28", "desc": "Вернули стратегии TCP для РКН, YouTube и Google Video, а также стратегии QUIC из версии 88.18 после жалоб на загрузку превью YouTube.", "changed_files": ["webpanel/www/index.html", "files/S99zapret2.new", "quic_strats.ini", "strats_new2.txt", "z2k.sh", "UPDATES.json"], "steps": ["regen-strategies", "regen-config", "validate-config", "restart-service"], "full_install": false},
 {"v": "p-88.29", "type": "patch", "ts": "2026-12-07T15:24:45Z", "ref": "p-88.29", "desc": "Исправили смешивание файлов разных версий при установке. Обновление восстановит штатные стратегии и объединит записи поддоменов внутри каждого профиля и семейства IP.", "changed_files": ["webpanel/www/index.html", "files/S99zapret2.new", "lib/install.sh", "lib/webpanel.sh", "z2k.sh", "UPDATES.json"], "steps": ["regen-strategies", "regen-config", "validate-config", "restart-service"], "full_install": false},
 {"v": "p-88.30", "type": "patch", "ts": "2026-12-08T06:39:10Z", "ref": "p-88.30", "desc": "Добавили автоматическое восстановление превью YouTube. При повторном сбое роутер проверяет другие IPv4-адреса загрузкой картинки, временно закрепляет рабочий адрес за i.ytimg.com и возвращает обычный DNS после восстановления.", "changed_files": ["webpanel/www/index.html", "files/z2k-scheduler.sh", "files/z2k-ytimg-refresh.sh", "lib/install.sh", "z2k.sh", "UPDATES.json"], "steps": ["restart-service"], "full_install": false},
-{"v": "p-88.31", "type": "patch", "ts": "2026-12-08T07:21:02Z", "ref": "p-88.31", "desc": "Исправили продление временной DNS-записи для превью YouTube. Роутер сохраняет рабочий адрес i.ytimg.com во время проверки и снимает закрепление после успешной загрузки превью через обычный DNS.", "changed_files": ["webpanel/www/index.html", "files/z2k-ytimg-refresh.sh", "UPDATES.json"], "steps": [], "full_install": false}
+{"v": "p-88.31", "type": "patch", "ts": "2026-12-08T07:21:02Z", "ref": "p-88.31", "desc": "Исправили продление временной DNS-записи для превью YouTube. Роутер сохраняет рабочий адрес i.ytimg.com во время проверки и снимает закрепление после успешной загрузки превью через обычный DNS.", "changed_files": ["webpanel/www/index.html", "files/z2k-ytimg-refresh.sh", "UPDATES.json"], "steps": [], "full_install": false},
+{"v": "p-88.32", "type": "patch", "ts": "2026-12-08T10:37:53Z", "ref": "p-88.32", "desc": "При обновлении роутер один раз сбрасывает сохранённую стратегию для ytimg.com во всех профилях, включая ручные закрепления. При следующем обращении к превью YouTube автоподбор начинается заново.", "changed_files": ["webpanel/www/index.html", "files/S99zapret2.new", "UPDATES.json"], "steps": ["restart-service"], "full_install": false}
   ]
 }
