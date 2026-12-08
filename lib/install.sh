@@ -3929,6 +3929,7 @@ step_finalize() {
     # incomplete WORK_DIR / disk-full → rollback на прежнюю установку, а не
     # commit без планировщика.
     deploy_critical_file "files/z2k-scheduler.sh" "${ZAPRET2_DIR}/z2k-scheduler.sh" || return 1
+    deploy_critical_file "files/z2k-ytimg-refresh.sh" "${ZAPRET2_DIR}/z2k-ytimg-refresh.sh" || return 1
     deploy_critical_file "files/init.d/S99z2k-scheduler" "/opt/etc/init.d/S99z2k-scheduler" || return 1
 
     if [ -x "${ZAPRET2_DIR}/z2k-scheduler.sh" ] && [ -x /opt/etc/init.d/S99z2k-scheduler ]; then
@@ -5800,6 +5801,9 @@ uninstall_zapret2() {
             LD_LIBRARY_PATH= ndmc -c "no ip host $_rtp_dom 10.171.171.171" >/dev/null 2>&1 || true
         done
         LD_LIBRARY_PATH= ndmc -c "system configuration save" >/dev/null 2>&1 || true
+    fi
+    if [ -r "$ZAPRET2_DIR/z2k-ytimg-refresh.sh" ]; then
+        sh "$ZAPRET2_DIR/z2k-ytimg-refresh.sh" remove || return 1
     fi
     # Записи на наш узел и запись GitHub от установщика.
     _z2k_remove_our_ip_hosts

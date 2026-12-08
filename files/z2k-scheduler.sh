@@ -452,6 +452,15 @@ while true; do
         # файла — засев при старте файрвола и панель (tests/test_no_upstream_ipset_job.sh).
     esac
 
+    if [ -r "$ZAPRET2_DIR/z2k-ytimg-refresh.sh" ]; then
+        last_ytimg=$(last_fired_in "$TMP_STATE" ytimg-epoch)
+        case "$last_ytimg" in ''|*[!0-9]*) last_ytimg=0 ;; esac
+        if [ "$((now_epoch - last_ytimg))" -ge 900 ] || [ "$now_epoch" -lt "$last_ytimg" ]; then
+            mark_fired_in "$TMP_STATE" ytimg-epoch "$now_epoch"
+            run_task ytimg sh "$ZAPRET2_DIR/z2k-ytimg-refresh.sh"
+        fi
+    fi
+
     # Minute-cadence task: tg-tunnel-watchdog. Mirrors the old
     # `* * * * *` cron entry. Tracked by unix timestamp so we fire it
     # ~1×/min even though our tick runs ~2×/min.

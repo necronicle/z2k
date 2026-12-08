@@ -789,6 +789,9 @@ fi
 
 # Записи релея (→ наш узел), голоса Discord и GitHub. Этого блока здесь не было:
 # после «полной» зачистки WhatsApp оставался прибит к нашему узлу навсегда.
+if [ -r /opt/zapret2/z2k-ytimg-refresh.sh ]; then
+    sh /opt/zapret2/z2k-ytimg-refresh.sh remove || exit 1
+fi
 _z2k_remove_our_ip_hosts
 
 # Бинарь и его init-скрипт (директории /opt/zapret2 сносятся ниже, но /opt/sbin — нет).
