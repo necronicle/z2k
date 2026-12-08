@@ -22,7 +22,7 @@ records() {
     [ -s "$work/config" ] || return 1
     awk -v h="$host" '$1=="ip" && $2=="host" && tolower($3)==h {print $4}' "$work/config"
 }
-probe() {
+fetch_thumbnail() {
     if [ -n "${1:-}" ]; then set -- --resolve "$host:443:$1"; else set --; fi
     status=$(curl -q -4 --noproxy '*' -s --connect-timeout 3 --max-time 7 \
         --max-filesize 262144 "$@" -o "$work/image" -w '%{http_code}' "$url") || return 1
@@ -70,7 +70,7 @@ fi
 if [ -z "$owned" ]; then
     [ "$mode" != remove ] || exit 0
     # On a healthy line this is the only network operation.
-    if probe || probe; then exit 0; fi
+    if fetch_thumbnail || fetch_thumbnail; then exit 0; fi
 fi
 current=$(records) || exit 1
 if [ -n "$owned" ] && ! printf '%s\n' "$current" | grep -Fxq "$owned"; then
@@ -88,7 +88,7 @@ if [ -n "$owned" ]; then
     fi
     now=$(date +%s)
     if [ "$current" = "$owned" ] && [ "$mode" = check ] && [ "$now" -lt "$expires" ]; then
-        if probe "$owned" || probe "$owned"; then exit 0; fi
+        if fetch_thumbnail "$owned" || fetch_thumbnail "$owned"; then exit 0; fi
     fi
     # Test the actual router resolver without its own override. Do not save
     # this transient removal until we've selected the resulting configuration.
@@ -101,16 +101,16 @@ if [ -n "$current" ] || [ "$mode" = remove ]; then
     exit 0
 fi
 chosen=''
-if [ -n "$owned" ] && probe && probe; then
+if [ -n "$owned" ] && fetch_thumbnail && fetch_thumbnail; then
     echo "$host: обычный DNS снова работает"
-elif [ -n "$owned" ] && probe "$owned" && probe "$owned"; then
+elif [ -n "$owned" ] && fetch_thumbnail "$owned" && fetch_thumbnail "$owned"; then
     chosen=$owned
 else
     # Try independent DNS answers
     # and the two addresses reported on affected lines. All require HTTPS.
     dns_candidates | public_v4 > "$work/candidates"
     while read -r ip; do
-        if probe "$ip" && probe "$ip"; then chosen=$ip; break; fi
+        if fetch_thumbnail "$ip" && fetch_thumbnail "$ip"; then chosen=$ip; break; fi
     done < "$work/candidates"
 fi
 
