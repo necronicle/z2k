@@ -63,6 +63,10 @@ run
 grep -Fxq 'ip host i.ytimg.com 142.251.154.13' "$box/saved"
 [ "$(grep -c '^ip host' "$box/saved")" = 1 ]
 echo '[PASS] failed pin replaced with verified alternative'
+echo '142.251.154.13 1' > "$owner"; run
+grep -Fxq 'ip host i.ytimg.com 142.251.154.13' "$box/saved"
+[ "$(awk '{print $2}' "$owner")" -gt 1 ]
+echo '[PASS] expired pin renewed when the ordinary path still fails'
 echo '142.251.154.13 1' > "$owner"; echo jpeg > "$box/dns"
 run
 [ ! -e "$owner" ] && ! grep -q '^ip host' "$box/saved" || exit 1
@@ -79,3 +83,12 @@ grep -Fxq 'ip host i.ytimg.com 8.8.8.8' "$box/saved"
 run
 [ ! -e "$owner" ]
 echo '[PASS] uninstall and subsequent runs preserve a manual entry'
+
+printf 'hostname fixture\n' > "$box/running"
+run
+[ -s "$owner" ]
+echo Z2K_CATEGORY_YOUTUBE=0 >> "$ZAPRET2_DIR/config"
+: > "$box/probes"
+run
+[ ! -e "$owner" ] && [ ! -s "$box/probes" ] && ! grep -q '^ip host' "$box/saved" || exit 1
+echo '[PASS] disabling the YouTube category clears only the owned override without probing'
