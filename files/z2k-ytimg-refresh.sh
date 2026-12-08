@@ -35,16 +35,59 @@ fetch_thumbnail() {
         tail -c 2 "$work/image" | cmp -s - "$work/jpeg-end"
 }
 # Parse only the answer section, never the resolver address printed above Name.
+lookup_v4() {
+    nslookup -type=A -timeout=2 -retry=1 "$@" > "$work/lookup" 2>/dev/null || return 1
+    awk '
+        /^Name:/ {answer=1}
+        answer && /^Address([[:space:]]+[0-9]+)?:/ {
+            ip=($1=="Address:" ? $2 : $3)
+            if (ip ~ /^[0-9.]+$/ && !seen[ip]++) print ip
+        }' "$work/lookup"
+}
 dns_candidates() {
     for resolver in 1.1.1.1 8.8.8.8; do
-        nslookup -type=A -timeout=2 -retry=1 "$host" "$resolver" 2>/dev/null | awk '
-            /^Name:/ {answer=1}
-            answer && /^Address([[:space:]]+[0-9]+)?:/ {
-                ip=($1=="Address:" ? $2 : $3)
-                if (ip ~ /^[0-9.]+$/) {print ip; if (++n==2) exit}
-            }'
+        lookup_v4 "$host" "$resolver" | head -n 2
     done
     printf '%s\n' 142.251.154.13 142.251.147.6
+}
+
+# Read Keenetic's forwarding configuration, including per-domain upstreams.
+# Query the most specific matching zone directly. Every returned address must
+# serve the JPEG before we let clients use the ordinary resolver again.
+ordinary_dns_works() {
+    ndm 'more temp:ndnproxymain.conf' > "$work/dns-config" || return 1
+    awk -v host="$host" '
+        $1=="dns_server" && $2=="=" {
+            zone=tolower($4); sub(/[.]$/, "", zone)
+            if ($4=="" || (zone!="" && host!=zone &&
+                substr(host,length(host)-length(zone))!="." zone)) next
+            if (length(zone)>best) {best=length(zone); count=0}
+            if (length(zone)==best) server[++count]=$3
+        }
+        END {for (i=1;i<=count;i++) print server[i]}
+    ' "$work/dns-config" > "$work/upstreams"
+    [ -s "$work/upstreams" ] || return 1
+    : > "$work/ordinary"
+    while IFS= read -r endpoint; do
+        case "$endpoint" in
+            *.*:*) resolver=${endpoint%:*}; port=${endpoint##*:} ;;
+            *) resolver=$endpoint; port=53 ;;
+        esac
+        case "$port" in ''|*[!0-9]*) return 1 ;; esac
+        case "$resolver" in *[!0-9a-fA-F:.]*|'') return 1 ;; esac
+        case "$resolver:$port" in 127.*:53|::1:53) return 1 ;; esac
+        if [ "$port" = 53 ]; then set -- "$host" "$resolver"
+        else set -- "-port=$port" "$host" "$resolver"; fi
+        lookup_v4 "$@" > "$work/addresses" || return 1
+        [ -s "$work/addresses" ] || return 1
+        cat "$work/addresses" >> "$work/ordinary"
+    done < "$work/upstreams"
+    sort -u "$work/ordinary" > "$work/unique"
+    public_v4 < "$work/unique" > "$work/public"
+    cmp -s "$work/unique" "$work/public" || return 1
+    while IFS= read -r ip; do
+        fetch_thumbnail "$ip" && fetch_thumbnail "$ip" || return 1
+    done < "$work/public"
 }
 public_v4() {
     awk -F. 'NF==4 && !seen[$0]++ {
@@ -84,46 +127,67 @@ if [ -n "$owned" ] && ! printf '%s\n' "$current" | grep -Fxq "$owned"; then
     rm -f "$state/owner"
     exit 0
 fi
+if [ -n "$owned" ] && [ "$expires" = 0 ] && [ "$current" = "$owned" ] && [ "$mode" = check ]; then
+    # Retry an interrupted add/save before treating the entry as committed.
+    save
+    expires=$(( $(date +%s) + 21600 ))
+    remember "$owned" "$expires"
+fi
+
+release_owned() {
+    ndm "no ip host $host $owned" >/dev/null || return 1
+    current=$(records) || return 1
+    if printf '%s\n' "$current" | grep -Fxq "$owned"; then return 1; fi
+    save || return 1
+    rm -f "$state/owner"
+}
+
 if [ -n "$owned" ]; then
-    if [ "$expires" = 0 ] && [ "$current" = "$owned" ] && [ "$mode" = check ]; then
-        # Retry an interrupted add/save before treating the entry as committed.
-        save
-        expires=$(( $(date +%s) + 21600 ))
-        remember "$owned" "$expires"
+    if [ "$current" != "$owned" ] || [ "$mode" = remove ]; then
+        release_owned
+        exit 0
     fi
     now=$(date +%s)
-    if [ "$current" = "$owned" ] && [ "$mode" = check ] && [ "$now" -lt "$expires" ]; then
-        if fetch_thumbnail "$owned" || fetch_thumbnail "$owned"; then exit 0; fi
+    healthy=0
+    if fetch_thumbnail "$owned" || fetch_thumbnail "$owned"; then
+        [ "$now" -ge "$expires" ] || exit 0
+        healthy=1
     fi
-    # Test the actual router resolver without its own override. Do not save
-    # this transient removal until we've selected the resulting configuration.
-    ndm "no ip host $host $owned" >/dev/null || exit 1
-    current=$(records) || exit 1
-    if printf '%s\n' "$current" | grep -Fxq "$owned"; then exit 1; fi
-fi
-if [ -n "$current" ] || [ "$mode" = remove ]; then
-    if [ -n "$owned" ]; then save || exit 1; rm -f "$state/owner"; fi
+    if ordinary_dns_works; then
+        current=$(records) || exit 1
+        [ "$current" = "$owned" ] || exit 0
+        release_owned
+        echo "$host: обычный DNS снова работает"
+        exit 0
+    fi
+    if [ "$healthy" = 1 ]; then
+        current=$(records) || exit 1
+        [ "$current" = "$owned" ] || exit 0
+        remember "$owned" "$((now + 21600))"
+        exit 0
+    fi
+elif [ -n "$current" ] || [ "$mode" = remove ]; then
     exit 0
 fi
 chosen=''
-if [ -n "$owned" ] && fetch_thumbnail && fetch_thumbnail; then
-    echo "$host: обычный DNS снова работает"
-elif [ -n "$owned" ] && fetch_thumbnail "$owned" && fetch_thumbnail "$owned"; then
-    chosen=$owned
-else
-    # Try independent DNS answers
-    # and the two addresses reported on affected lines. All require HTTPS.
-    dns_candidates | public_v4 > "$work/candidates"
-    while read -r ip; do
-        if fetch_thumbnail "$ip" && fetch_thumbnail "$ip"; then chosen=$ip; break; fi
-    done < "$work/candidates"
-fi
+dns_candidates | public_v4 > "$work/candidates"
+while read -r ip; do
+    if fetch_thumbnail "$ip" && fetch_thumbnail "$ip"; then chosen=$ip; break; fi
+done < "$work/candidates"
 
-# A manual entry may have appeared while the network probes were running.
+# Keep the existing entry throughout the probes and recheck ownership before
+# applying a verified replacement. If none worked, leave state intact.
+[ -n "$chosen" ] || exit 0
 current=$(records) || exit 1
-if [ -n "$current" ] || [ -z "$chosen" ]; then
-    if [ -n "$owned" ]; then save || exit 1; rm -f "$state/owner"; fi
+[ "$current" = "$owned" ] || exit 0
+if [ "$chosen" = "$owned" ]; then
+    remember "$owned" "$(( $(date +%s) + 21600 ))"
     exit 0
+fi
+if [ -n "$owned" ]; then
+    ndm "no ip host $host $owned" >/dev/null || exit 1
+    current=$(records) || exit 1
+    [ -z "$current" ] || exit 0
 fi
 remember "$chosen" 0
 ndm "ip host $host $chosen" >/dev/null || exit 1
