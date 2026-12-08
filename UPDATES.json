@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "branch": "z2k-enhanced",
-  "seq": 208,
-  "current": "p-88.30",
+  "seq": 209,
+  "current": "p-88.31",
   "install_map": {
   "common/ipt.sh": ["/opt/zapret2/common/ipt.sh"],
   "files/000-zapret2.sh": ["/opt/etc/ndm/netfilter.d/000-zapret2.sh"],
@@ -241,7 +241,7 @@
   "files/z2k-update-lists.sh": "bcc00426247a3d37f17a1125717fc8fd79e996623b3e9f9afca3ec1cf5498de8",
   "files/z2k-warp-list-filter.awk": "f9af0f77db14538533810089fc8607705335e23d8c22cb125f1d84987b3344f8",
   "files/z2k-warp.sh": "c54272d397e8b840f24729d577a09d88d13118104bfdff43d08785a3e5020f85",
-  "files/z2k-ytimg-refresh.sh": "7dda6f622fe642c674b3f45ce223d24ed60a01442b57c2350986649261b5ae90",
+  "files/z2k-ytimg-refresh.sh": "1419a156b8a198dad75e4b5d6cb9a4f95b0520dfc9f45132c941b659f67d482a",
   "lib/auto_update.sh": "0f12959587996527c0406c185f544f2d614f2a631cab186328e707acd1d11ea7",
   "lib/config.sh": "48ce8a12848dc893ff8b102dc607f9079369b17132a440971dd29870ae852614",
   "lib/config_official.sh": "eaf888b09f23df19edf06f927933c5c25e7d528d7596a780a739c37b286b3465",
@@ -290,7 +290,7 @@
   "webpanel/www/fonts/FiraSans-600-latin.woff2": "f3cc7b2756c566cf8172bfd269d805c4a1eb953f6b6ce8bf2b2ddf49c5422189",
   "webpanel/www/fonts/FiraSans-700-cyrillic.woff2": "42a8013e902099b563e434d3ccb3bed87ff6d6af8d80fe51ff203f2ac487673b",
   "webpanel/www/fonts/FiraSans-700-latin.woff2": "811e73619cc2909792e8fa134c8d1ed714b898310dd4cc218fc29e40a5dc2890",
-  "webpanel/www/index.html": "2fa451e5591f2a48101b298c5a0272c8a5c84fee676be37bec8031af8b82323f",
+  "webpanel/www/index.html": "8d45c7cebc9a77d2bbc55a3c08d876c61177a3005ed500cdef10a4d053f290c1",
   "webpanel/www/js/chrome.js": "3e2217758cde6d87f4809aaf65c4aafca582b936d9c53b19abb4adac1479fdef",
   "webpanel/www/js/core/api.js": "eaa798b49c02373a1cffcdee447587f9969194323dd5471ac74a07d4af7b235f",
   "webpanel/www/js/core/auth.js": "7afe5b139737783402f45fb654b9383b24d68779aae93a0f5f1847608252ad8c",
@@ -695,6 +695,7 @@
 {"v": "p-88.27", "type": "patch", "ts": "2026-12-06T13:12:11Z", "ref": "p-88.27", "desc": "минорные правки", "changed_files": ["webpanel/www/index.html", "files/init.d/S51z2k-warp", "files/z2k-diag.sh", "files/z2k-geosite.sh", "files/z2k-insta-ip-refresh.sh", "files/z2k-tg-redirect.sh", "files/z2k-update-lists.sh", "files/z2k-warp.sh", "lib/auto_update.sh", "lib/install.sh", "lib/utils.sh", "z2k.sh", "UPDATES.json"], "steps": ["cleanup-ip-hosts"], "full_install": false},
 {"v": "p-88.28", "type": "patch", "ts": "2026-12-07T13:37:25Z", "ref": "p-88.28", "desc": "Вернули стратегии TCP для РКН, YouTube и Google Video, а также стратегии QUIC из версии 88.18 после жалоб на загрузку превью YouTube.", "changed_files": ["webpanel/www/index.html", "files/S99zapret2.new", "quic_strats.ini", "strats_new2.txt", "z2k.sh", "UPDATES.json"], "steps": ["regen-strategies", "regen-config", "validate-config", "restart-service"], "full_install": false},
 {"v": "p-88.29", "type": "patch", "ts": "2026-12-07T15:24:45Z", "ref": "p-88.29", "desc": "Исправили смешивание файлов разных версий при установке. Обновление восстановит штатные стратегии и объединит записи поддоменов внутри каждого профиля и семейства IP.", "changed_files": ["webpanel/www/index.html", "files/S99zapret2.new", "lib/install.sh", "lib/webpanel.sh", "z2k.sh", "UPDATES.json"], "steps": ["regen-strategies", "regen-config", "validate-config", "restart-service"], "full_install": false},
-{"v": "p-88.30", "type": "patch", "ts": "2026-12-08T06:39:10Z", "ref": "p-88.30", "desc": "Добавили автоматическое восстановление превью YouTube. При повторном сбое роутер проверяет другие IPv4-адреса загрузкой картинки, временно закрепляет рабочий адрес за i.ytimg.com и возвращает обычный DNS после восстановления.", "changed_files": ["webpanel/www/index.html", "files/z2k-scheduler.sh", "files/z2k-ytimg-refresh.sh", "lib/install.sh", "z2k.sh", "UPDATES.json"], "steps": ["restart-service"], "full_install": false}
+{"v": "p-88.30", "type": "patch", "ts": "2026-12-08T06:39:10Z", "ref": "p-88.30", "desc": "Добавили автоматическое восстановление превью YouTube. При повторном сбое роутер проверяет другие IPv4-адреса загрузкой картинки, временно закрепляет рабочий адрес за i.ytimg.com и возвращает обычный DNS после восстановления.", "changed_files": ["webpanel/www/index.html", "files/z2k-scheduler.sh", "files/z2k-ytimg-refresh.sh", "lib/install.sh", "z2k.sh", "UPDATES.json"], "steps": ["restart-service"], "full_install": false},
+{"v": "p-88.31", "type": "patch", "ts": "2026-12-08T07:21:02Z", "ref": "p-88.31", "desc": "Исправили продление временной DNS-записи для превью YouTube. Роутер сохраняет рабочий адрес i.ytimg.com во время проверки и снимает закрепление после успешной загрузки превью через обычный DNS.", "changed_files": ["webpanel/www/index.html", "files/z2k-ytimg-refresh.sh", "UPDATES.json"], "steps": [], "full_install": false}
   ]
 }
