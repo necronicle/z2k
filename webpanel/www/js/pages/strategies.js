@@ -214,6 +214,9 @@ function renderDiscordVoicePanel(entries) {
 // explicit «Обновить» button, and after an edit or delete.
 let stateCache = null;
 let stateBulkBusy = false;
+const stateRowWrites = new Map();
+
+function stateRowKey(key, host) { return key + "\t" + host; }
 
 // Positional rotators and the broad UDP pool are internal, including cached rows.
 function hiddenStrategyPool(key) {
@@ -447,13 +450,15 @@ async function loadState(useCache) {
     const rowHtml = (e, inGroup) => {
       const m = meta.get(e);
       const ageStr = fmtAge(m.age);
-      const frozen = e.mode === "frozen";
+      const draft = stateRowWrites.get(stateRowKey(e.key, e.host))?.draft;
+      const strategy = draft?.strategy ?? e.strategy;
+      const frozen = (draft?.mode ?? e.mode) === "frozen";
       // Pool size from the live nfqws2 cmdline; fall back to the row's own
       // strategy so a stale/larger pinned value still appears in the dropdown.
-      const N = Math.max(Number(statePools[e.key] || 0), Number(e.strategy) || 1);
+      const N = Math.max(Number(statePools[e.key] || 0), Number(strategy) || 1);
       let opts = "";
       for (let i = 1; i <= N; i++) {
-        opts += `<option value="${i}"${i === Number(e.strategy) ? " selected" : ""}>${i}</option>`;
+        opts += `<option value="${i}"${i === Number(strategy) ? " selected" : ""}>${i}</option>`;
       }
       // Внутри группы родитель уже написан в заголовке, поэтому в строке он
       // приглушён, и глаз цепляется за то, чем строки различаются. Имя,
@@ -490,7 +495,7 @@ async function loadState(useCache) {
             <button class="btn btn-icon state-freeze"
                     data-key="${escapeHtml(e.key)}"
                     data-host="${escapeHtml(e.host)}"
-                    data-strategy="${escapeHtml(e.strategy)}"
+                    data-strategy="${escapeHtml(strategy)}"
                     data-frozen="${frozen ? "1" : "0"}"
                     style="color:${frozen ? "var(--accent)" : "var(--text-muted)"}"
                     title="${frozen ? "Заморожено — нажмите, чтобы разморозить (вернуть авторотацию)" : "Авторотация — нажмите, чтобы заморозить на текущей стратегии"}">${frozen ? _icons.lockClosed : _icons.lockOpen}</button>
@@ -621,13 +626,10 @@ async function loadState(useCache) {
       // Changing the strategy applies immediately; data-mode preserves the
       // freeze state (frozen → re-pin at the new strategy; auto → rotation
       // continues from it, e.g. to skip a broken strategy).
-      sel.addEventListener("change", () => stateSet(sel.dataset.key, sel.dataset.host, sel.value, sel.dataset.mode));
+      sel.addEventListener("change", () => stateChooseStrategy(sel));
     });
     body.querySelectorAll(".state-freeze").forEach(btn => {
-      btn.addEventListener("click", () => {
-        const newMode = btn.dataset.frozen === "1" ? "auto" : "frozen";
-        stateSet(btn.dataset.key, btn.dataset.host, btn.dataset.strategy, newMode);
-      });
+      btn.addEventListener("click", () => stateToggleFreeze(btn));
     });
     // Пакетные действия. stopPropagation обязателен: клик ловится на ВСЕЙ
     // строке заголовка (цель шире, чем имя), и без него нажатие на кнопку
@@ -756,13 +758,7 @@ async function stateBulk(action, tb) {
 async function stateDelete(key, host) {
   const _h = String(host).replace(/\|4$/, " (IPv4)").replace(/\|6$/, " (IPv6)");
   if (!confirm(`Удалить запись для ${_h} (${key})?\n\nПодбор начнётся с первой стратегии при следующей попытке.`)) return;
-  try {
-    await apiPost("/state/delete", { key, host });
-    toast("Удалено");
-    loadState();
-  } catch (e) {
-    toastErr("Ошибка: ", e);
-  }
+  return queueStateRowWrite(key, host, null, "Удалено");
 }
 
 async function stateClearAll() {
@@ -776,16 +772,51 @@ async function stateClearAll() {
   }
 }
 
-// Pin / manually select a rotator row's strategy. mode=auto → adopt live and
-// keep rotating; mode=frozen → adopt AND stop the rotator changing it. The
-// engine adopts the edit within ~2s (reconcile) and persists it across
-// reboot/auto-update.
-async function stateSet(key, host, strategy, mode) {
-  try {
-    await apiPost("/state/set", { key, host, strategy: String(strategy), mode });
-    toast(mode === "frozen" ? `Заморожено на стратегии ${strategy}` : `Стратегия ${strategy} выбрана`);
-    loadState();
-  } catch (e) {
-    toastErr("Ошибка: ", e);
-  }
+function stateChooseStrategy(select) {
+  const { key, host, mode } = select.dataset;
+  const draft = stateRowWrites.get(stateRowKey(key, host))?.draft;
+  return stateSet(key, host, select.value, draft?.mode ?? mode);
+}
+
+function stateToggleFreeze(button) {
+  const { key, host, strategy, frozen } = button.dataset;
+  const draft = stateRowWrites.get(stateRowKey(key, host))?.draft;
+  const mode = draft?.mode ?? (frozen === "1" ? "frozen" : "auto");
+  return stateSet(key, host, draft?.strategy ?? strategy, mode === "frozen" ? "auto" : "frozen");
+}
+
+function stateSet(key, host, strategy, mode) {
+  const draft = { strategy: String(strategy), mode };
+  const message = mode === "frozen" ? "Заморожено на стратегии " + strategy : "Стратегия " + strategy + " выбрана";
+  return queueStateRowWrite(key, host, draft, message);
+}
+
+// Strategy and freeze mode are written as one pair. Keep the latest intent
+// per row and wait for an earlier request for that row to finish.
+function queueStateRowWrite(key, host, draft, message) {
+  const id = stateRowKey(key, host);
+  const previous = stateRowWrites.get(id);
+  if (previous?.draft === null) return previous.done;
+  const item = { draft };
+  item.done = (previous?.done ?? Promise.resolve()).then(async () => {
+    if (stateRowWrites.get(id) !== item) return;
+    if (draft) await apiPost("/state/set", { key, host, ...draft });
+    else await apiPost("/state/delete", { key, host });
+  }).then(
+    () => ({ ok: true }),
+    error => ({ ok: false, error }),
+  );
+  stateRowWrites.set(id, item);
+  return item.done.then(async result => {
+    if (stateRowWrites.get(id) !== item) return;
+    if (result.ok) toast(message);
+    else {
+      stateRowWrites.delete(id);
+      toastErr("Ошибка: ", result.error);
+    }
+    // The old controls can remain on screen until the readback finishes.
+    // Keep the successful draft available without delaying a new write.
+    await loadState();
+    if (stateRowWrites.get(id) === item) stateRowWrites.delete(id);
+  });
 }

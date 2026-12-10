@@ -23,5 +23,5 @@ initTheme();
 initSidebar();
 initDrawer();
 
-if (!location.hash) location.hash = "#/dashboard";
+if (!location.hash) history.replaceState(null, "", "#/dashboard");
 navigate();

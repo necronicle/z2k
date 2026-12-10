@@ -4,6 +4,8 @@
 const fs = require("fs");
 const path = process.argv[2];
 const routes = process.argv.slice(3);
+const checkBoot = process.env.Z2K_PANEL_BOOT_TEST === "1";
+const apiCalls = [];
 
 const errors = [];
 
@@ -51,8 +53,17 @@ global.document = {
   querySelector(){ return mkEl(); }, querySelectorAll(){ return []; },
   createElement(){ return mkEl(); }, addEventListener(){}, removeEventListener(){},
 };
-global.location = { hash: "#/dashboard", href: "http://r/", reload(){} };
-global.history = { replaceState(){}, pushState(){} };
+let hash = checkBoot ? "" : "#/dashboard";
+global.location = {
+  get hash() { return hash; },
+  set hash(value) {
+    if (value === hash) return;
+    hash = value;
+    if (checkBoot) setImmediate(() => global.__nav?.());
+  },
+  href: "http://r/", reload(){},
+};
+global.history = { replaceState(_, __, value){ hash = value; }, pushState(){} };
 // Заглушки задаются ЯВНО и перекрывают хостовые, даже если node их предоставляет.
 // Иначе тест зависит от версии node: локальный v25 отдаёт настоящий
 // sessionStorage, и падение «sessionStorage is not defined» вылезло только на
@@ -126,6 +137,7 @@ auto_update:"1",autohostlist:"0"}, tunnel:{running:true} },
 };
 global.fetch = async (url) => {
   const p = String(url).replace(/^.*\/cgi-bin\/api/, "").split("?")[0];
+  apiCalls.push(p);
   const body = FIXTURES[p] || { ok:true };
   // Строковая фикстура — text/plain эндпоинт (/warp/devices): text() отдаёт как есть.
   return { ok:true, status:200, json: async () => body,
@@ -137,6 +149,15 @@ try { new Function(fs.readFileSync(path, "utf8"))(); }
 catch (e) { console.log("ЗАГРУЗКА УПАЛА: " + e.message); process.exit(1); }
 
 (async () => {
+  if (checkBoot) {
+    await new Promise(res => setTimeout(res, 40));
+    for (const path of ["/status", "/tcp16", "/update/status"]) {
+      const count = apiCalls.filter(p => p === path).length;
+      if (count !== 1) errors.push(path + " requested " + count + " times at first load");
+    }
+    console.log(errors.length ? errors.join("\n") : "First load requests each dashboard endpoint once");
+    process.exit(errors.length ? 1 : 0);
+  }
   for (const r of routes) {
     global.location.hash = "#/" + r;
     const before = errors.length;
