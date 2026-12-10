@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "branch": "z2k-enhanced",
-  "seq": 214,
-  "current": "p-88.38",
+  "seq": 215,
+  "current": "p-88.39",
   "install_map": {
   "common/ipt.sh": ["/opt/zapret2/common/ipt.sh"],
   "files/000-zapret2.sh": ["/opt/etc/ndm/netfilter.d/000-zapret2.sh"],
@@ -278,7 +278,7 @@
   "webpanel/install.sh": "3f33e956a738f371dc8d3c05589dc50576151e8d2bdef8a0324db4c9ef7cc447",
   "webpanel/lighttpd.conf": "e17a7953047aef3d215cf071297b7378ccd2d0a8a7a88f76a0bcad8abfd0455f",
   "webpanel/uninstall.sh": "5984df61bf485cb29ef4857f01caf3c136c1be48709b3012cb5f30596603d28d",
-  "webpanel/www/app.js": "4acce04edc120e996e33818adf68efe0225a553676f79cb2ff59f997d5171e3a",
+  "webpanel/www/app.js": "3a85a149f373b371b6ade8d3f88e1e4e80384fe2014616adae536b72cea4366e",
   "webpanel/www/favicon.svg": "1b011055277d598f2384c9485bfffcd7aeb7f7a09f99c72748afc96617bc3fd4",
   "webpanel/www/fonts/FiraCode-400-cyrillic.woff2": "98651a0dc8960be552a69783b5b35d3a00ccb999584d9a152b50632c8e87bbcf",
   "webpanel/www/fonts/FiraCode-400-latin.woff2": "d32d5b5a7c9720cf3812f7d1e3ebdb54116f8f656e7471a03a5a93bdd93c98b3",
@@ -290,7 +290,7 @@
   "webpanel/www/fonts/FiraSans-600-latin.woff2": "f3cc7b2756c566cf8172bfd269d805c4a1eb953f6b6ce8bf2b2ddf49c5422189",
   "webpanel/www/fonts/FiraSans-700-cyrillic.woff2": "42a8013e902099b563e434d3ccb3bed87ff6d6af8d80fe51ff203f2ac487673b",
   "webpanel/www/fonts/FiraSans-700-latin.woff2": "811e73619cc2909792e8fa134c8d1ed714b898310dd4cc218fc29e40a5dc2890",
-  "webpanel/www/index.html": "f9ad4da3e0f448652321722d2e42200819aa50f0a87d0e42671ed924c21ba1ef",
+  "webpanel/www/index.html": "0ad23a93c13226c31a6b74f25b0e87e08329acedf0d1e562d65af4c9b2c4e0b6",
   "webpanel/www/js/chrome.js": "3e2217758cde6d87f4809aaf65c4aafca582b936d9c53b19abb4adac1479fdef",
   "webpanel/www/js/core/api.js": "eaa798b49c02373a1cffcdee447587f9969194323dd5471ac74a07d4af7b235f",
   "webpanel/www/js/core/auth.js": "7afe5b139737783402f45fb654b9383b24d68779aae93a0f5f1847608252ad8c",
@@ -307,7 +307,7 @@
   "webpanel/www/js/pages/exclude.js": "aea5eb43aa4e3759fcdd7356b88dd016a2e8bf1160de2c624555147ca412fadd",
   "webpanel/www/js/pages/extra-domains.js": "0f83983aec64f0f43b6b434824bcebbe4674ada30ac80436d06c35b0df44eea3",
   "webpanel/www/js/pages/policy.js": "614c1c3bb254339077b37b67ae543d29ebb227ee3e581ae8786e507c1e9c505e",
-  "webpanel/www/js/pages/strategies.js": "661049990060ef063f6d6c41164c4066f03b100af4535a8366a7e6c523d45897",
+  "webpanel/www/js/pages/strategies.js": "8c109991923152c380aefc7621bc387d18e84f51faef921ceb0e6b6d48106a42",
   "webpanel/www/js/pages/strategy-pick.js": "ea84a2f9a20e743c2fddd4dcd8d66899f8675dcc7f56332f2709a09aa44c070e",
   "webpanel/www/js/pages/toggles.js": "83c7ce46e2a152a178181b99d12598c3d188ae6a8353fe74d4f91b54dbb61bb2",
   "webpanel/www/js/pages/update.js": "889eec2ea9cd54237ac4be9241877364b9ae2f225ddc512d6b632a749aee06bc",
@@ -701,6 +701,7 @@
 {"v": "p-88.33", "type": "patch", "ts": "2026-12-10T07:18:02Z", "ref": "p-88.33", "desc": "Instagram: пины i.instagram.com и живая затставка адресов на все 15 имён — приложение больше не берёт их у провайдерского DNS.", "changed_files": ["webpanel/www/index.html", "files/z2k-insta-ip-refresh.sh", "lib/install.sh", "UPDATES.json"], "steps": [], "full_install": false},
 {"v": "p-88.34", "type": "patch", "ts": "2026-12-10T08:56:39Z", "ref": "p-88.34", "desc": "Обычные соединения Telegram и медиа теперь идут по разным туннелям. Роутер сам обновляет карту дата-центров из Telegram. Исправили зависание потоков и доставку ответа после закрытия записи.", "changed_files": ["webpanel/www/index.html", "mtproxy-client/builds/tg-mtproxy-client-linux-386", "mtproxy-client/builds/tg-mtproxy-client-linux-amd64", "mtproxy-client/builds/tg-mtproxy-client-linux-arm", "mtproxy-client/builds/tg-mtproxy-client-linux-arm64", "mtproxy-client/builds/tg-mtproxy-client-linux-mips", "mtproxy-client/builds/tg-mtproxy-client-linux-mips64el", "mtproxy-client/builds/tg-mtproxy-client-linux-mips64le", "mtproxy-client/builds/tg-mtproxy-client-linux-mipsel", "mtproxy-client/builds/tg-mtproxy-client-linux-mipsle", "mtproxy-client/builds/tg-mtproxy-client-linux-ppc64", "mtproxy-client/builds/tg-mtproxy-client-linux-riscv64", "mtproxy-client/builds/tg-mtproxy-client-linux-x86", "UPDATES.json"], "steps": ["refresh-binaries"], "full_install": false},
 {"v": "p-88.36", "type": "patch", "ts": "2026-12-10T12:49:20Z", "ref": "p-88.36", "desc": "Обновили DNS для Instagram, WhatsApp и CDN Meta. Роутер проверяет адреса и сертификаты, подхватывает замеченные CDN-имена и повторяет запрос только для имён без рабочего адреса.", "changed_files": ["webpanel/www/index.html", "files/S99zapret2.new", "files/lua/z2k-state-persist.lua", "files/z2k-agh-sync.sh", "files/z2k-diag.sh", "files/z2k-insta-ip-refresh.sh", "files/z2k-scheduler.sh", "lib/install.sh", "lib/menu.sh", "UPDATES.json"], "steps": ["restart-service"], "full_install": false},
-{"v": "p-88.38", "type": "patch", "ts": "2026-12-10T16:52:19Z", "ref": "p-88.38", "desc": "Улучшили обновление адресов Instagram, WhatsApp и других сервисов Meta. Роутер запрашивает у сервера свежие адреса для каждого замеченного домена и сохраняет прежние записи при сбое. В руководстве описали, как сменить стратегию, если видео YouTube не запускается.", "changed_files": ["webpanel/www/index.html", "files/S99zapret2.new", "files/lua/z2k-state-persist.lua", "files/z2k-agh-sync.sh", "files/z2k-diag.sh", "files/z2k-insta-ip-refresh.sh", "files/z2k-scheduler.sh", "lib/auto_update.sh", "lib/install.sh", "lib/menu.sh", "UPDATES.json"], "steps": ["restart-service"], "full_install": false}
+{"v": "p-88.38", "type": "patch", "ts": "2026-12-10T16:52:19Z", "ref": "p-88.38", "desc": "Улучшили обновление адресов Instagram, WhatsApp и других сервисов Meta. Роутер запрашивает у сервера свежие адреса для каждого замеченного домена и сохраняет прежние записи при сбое. В руководстве описали, как сменить стратегию, если видео YouTube не запускается.", "changed_files": ["webpanel/www/index.html", "files/S99zapret2.new", "files/lua/z2k-state-persist.lua", "files/z2k-agh-sync.sh", "files/z2k-diag.sh", "files/z2k-insta-ip-refresh.sh", "files/z2k-scheduler.sh", "lib/auto_update.sh", "lib/install.sh", "lib/menu.sh", "UPDATES.json"], "steps": ["restart-service"], "full_install": false},
+{"v": "p-88.39", "type": "patch", "ts": "2026-12-10T19:54:25Z", "ref": "p-88.39", "desc": "Дашборд загружается один раз при открытии панели. При быстрой смене стратегии и заморозке сохраняется выбранная стратегия.", "changed_files": ["webpanel/www/index.html", "webpanel/www/app.js", "webpanel/www/js/pages/strategies.js", "UPDATES.json"], "steps": [], "full_install": false}
   ]
 }
