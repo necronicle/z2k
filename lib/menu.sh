@@ -288,6 +288,34 @@ menu_diag() {
 #                    свежие IP через z2k-insta-ip-refresh.sh, если резолвер
 #                    доступен). Возврат нужен, если убрали зря и инсту опять
 #                    режет на DNS-уровне.
+menu_instagram_dns_entries() {
+    local media="$ZAPRET2_DIR/.z2k-meta-media-owned"
+    local d2k="${Z2K_D2K_PINS:-/opt/d2k/state/instagram-ip-hosts.tsv}"
+    local hosts running
+    [ -r "$media" ] || media=/dev/null
+    [ -r "$d2k" ] || d2k=/dev/null
+    hosts=$(awk -F'"' '/^HOSTS=/ {print $2; exit}' "$ZAPRET2_DIR/z2k-insta-ip-refresh.sh" 2>/dev/null)
+    [ -n "$hosts" ] || hosts="instagram.com www.instagram.com graph.instagram.com api.instagram.com i.instagram.com instagram.c10r.instagram.com static.cdninstagram.com scontent.cdninstagram.com static.xx.fbcdn.net scontent.xx.fbcdn.net"
+    running=$(LD_LIBRARY_PATH= ndmc -c "show running-config" 2>/dev/null) || return 1
+    printf '%s\n' "$running" | awk -v hosts="$hosts" '
+        BEGIN {
+            n=split(hosts,h," ")
+            for(i=1;i<=n;i++)
+                if(h[i] ~ /(^|\.)(instagram\.com|cdninstagram\.com|fbcdn\.net)$/) builtin[h[i]]=1
+        }
+        FILENAME==ARGV[1] { if(NF==2) foreign[$1 SUBSEP $2]=1; next }
+        FILENAME==ARGV[2] {
+            if(NF==2 && $1 ~ /^(scontent-|video-)[a-z0-9.-]*\.(cdninstagram\.com|fbcdn\.net|whatsapp\.net)$/)
+                media[$1 SUBSEP $2]=1
+            next
+        }
+        $1=="ip" && $2=="host" && NF==4 {
+            pair=$3 SUBSEP $4
+            if(!(pair in foreign) && (($3 in builtin) || (pair in media))) print
+        }
+    ' "$d2k" "$media" -
+}
+
 menu_instagram_dns() {
     clear_screen
     print_header "[I] Статические IP Instagram"
@@ -301,8 +329,11 @@ menu_instagram_dns() {
     # Собрать текущие записи. Формат вывода show running-config:
     #   ip host <domain> <ipv4>
     local ig_entries
-    ig_entries=$(LD_LIBRARY_PATH= ndmc -c "show running-config" 2>/dev/null \
-        | awk '/^ip host/ && ($3 ~ /(^|\.)instagram\.com$/ || $3 ~ /(^|\.)cdninstagram\.com$/ || $3 == "static.xx.fbcdn.net" || $3 == "scontent.xx.fbcdn.net") {print}')
+    ig_entries=$(menu_instagram_dns_entries) || {
+        print_error "Не удалось прочитать DNS-записи Keenetic"
+        pause
+        return
+    }
 
     if [ -n "$ig_entries" ]; then
         # ---------- Записи ЕСТЬ → УБРАТЬ ----------
@@ -326,6 +357,31 @@ menu_instagram_dns() {
             return
         fi
 
+        # Запись тумблера запрещает новый refresh. Дождаться уже запущенного
+        # обновления и перечитать пары после его возможных изменений.
+        set_flag "Z2K_INSTA_DNS" "0" "$ZAPRET2_DIR/config" 2>/dev/null || {
+            print_error "Не удалось сохранить настройку Z2K_INSTA_DNS"
+            pause
+            return
+        }
+        local lock="${Z2K_AGH_STATE_DIR:-$ZAPRET2_DIR/agh-sync}/lock" lock_pid waits=0
+        while [ -d "$lock" ] && [ "$waits" -lt 30 ]; do
+            lock_pid=$(cat "$lock/pid" 2>/dev/null)
+            case "$lock_pid" in ''|*[!0-9]*) ;; *) kill -0 "$lock_pid" 2>/dev/null || break ;; esac
+            sleep 1
+            waits=$((waits + 1))
+        done
+        if [ "$waits" -eq 30 ] && [ -d "$lock" ]; then
+            print_warning "Обновление DNS ещё выполняется. Повторите удаление после его завершения."
+            pause
+            return
+        fi
+        ig_entries=$(menu_instagram_dns_entries) || {
+            print_error "Не удалось прочитать DNS-записи Keenetic"
+            pause
+            return
+        }
+
         local removed=0 failed=0
         # Пройти построчно. Каждая строка = "ip host <domain> <ip>".
         # В ndmc удаление — "no ip host <domain> <ip>" с теми же аргументами.
@@ -346,14 +402,13 @@ menu_instagram_dns() {
         done
         IFS="$IFS_orig"
 
+        if [ -r "$ZAPRET2_DIR/z2k-agh-sync.sh" ]; then
+            ZAPRET2_DIR="$ZAPRET2_DIR" sh "$ZAPRET2_DIR/z2k-agh-sync.sh" sync || \
+                print_warning "AGH: синхронизация не выполнена; см. agh-sync/last-result"
+        fi
         if [ "$removed" -gt 0 ]; then
-            # Решение юзера — в конфиг: обновление и рефреш записи не вернут (issue #39).
-            set_flag "Z2K_INSTA_DNS" "0" "${ZAPRET2_DIR}/config" 2>/dev/null
-            if [ -r "${ZAPRET2_DIR}/z2k-agh-sync.sh" ]; then
-                sh "${ZAPRET2_DIR}/z2k-agh-sync.sh" sync || \
-                    print_warning "AGH: синхронизация не выполнена; см. agh-sync/last-result"
-            fi
             if LD_LIBRARY_PATH= ndmc -c "system configuration save" >/dev/null 2>&1; then
+                [ "$failed" -ne 0 ] || rm -f "$ZAPRET2_DIR/.z2k-meta-media-owned"
                 print_success "Убрано: $removed (конфиг сохранён; обновления их не вернут)"
             else
                 print_warning "Убрано: $removed, но save конфига не прошёл"

@@ -587,6 +587,67 @@ local function apply_pin(askey, hostn, hrec)
   end
 end
 
+-- Feed the Instagram refresh from SNI already recognized by nfqws2.
+local meta_hosts_file = os.getenv("Z2K_META_HOSTS_FILE")
+local meta_process_id = _G.getpid
+local meta_hosts = {}
+local meta_hosts_dirty, meta_hosts_pending
+
+local function publish_meta_hosts()
+  meta_hosts_pending = false
+  local tmp = meta_hosts_file .. ".tmp." .. meta_process_id()
+  local f = io.open(tmp, "w")
+  if not f then return end
+  local wrote = f:write(table.concat(meta_hosts, "\n"), "\n")
+  local closed = f:close()
+  if wrote and closed and os.rename(tmp, meta_hosts_file) then
+    meta_hosts_dirty = false
+  else
+    os.remove(tmp)
+  end
+end
+
+local function meta_media_name(host)
+  if type(host) ~= "string" or #host > 253 then return nil end
+  host = host:lower()
+  if not (host:sub(1, 9) == "scontent-" or host:sub(1, 6) == "video-") then return nil end
+  if not (host:match("%.cdninstagram%.com$") or host:match("%.fbcdn%.net$")
+       or host:match("%.whatsapp%.net$")) then return nil end
+  if host:find("[^a-z0-9.%-]") or host:find("..", 1, true) then return nil end
+  for label in host:gmatch("[^.]+") do
+    if #label > 63 or label:sub(1, 1) == "-" or label:sub(-1) == "-" then return nil end
+  end
+  return host
+end
+
+local function observe_meta_host(desync)
+  local track = desync and desync.track
+  if not track or track.hostname_is_ip or not desync.outgoing then return end
+  local payload = desync.l7payload
+  if payload ~= "tls_client_hello" and payload ~= "quic_initial" then return end
+  local host = meta_media_name(track.hostname)
+  if not host then return end
+
+  -- Match D2K's insertion order. Retransmissions of a retained name do not
+  -- move it or trigger another write.
+  local retained = false
+  for _, name in ipairs(meta_hosts) do
+    if host == name then retained = true; break end
+  end
+  if not retained then
+    table.insert(meta_hosts, 1, host)
+    meta_hosts[6] = nil
+    meta_hosts_dirty = true
+  end
+  if meta_hosts_dirty and not meta_hosts_pending then
+    timer_set("z2k_meta_hosts", publish_meta_hosts, 1000, true)
+    meta_hosts_pending = true
+  end
+end
+
+local observe_meta_enabled = meta_hosts_file and meta_hosts_file ~= ""
+  and type(timer_set) == "function" and type(meta_process_id) == "function"
+
 -- ---------------------------------------------------------------------------
 -- wrap circular() — persistence + explicit operator reconciliation.
 -- No automatic success-based override of circular's result.
@@ -594,6 +655,7 @@ end
 if type(circular) == "function" then
   local orig_circular = circular
   circular = function(ctx, desync)
+    if observe_meta_enabled then pcall(observe_meta_host, desync) end
     local askey_before, hostn_before, hrec_before
     local nstrategy_before_circular   -- used for initial seed recovery
     -- pre-block errors stay swallowed: never break the nfqws desync path.

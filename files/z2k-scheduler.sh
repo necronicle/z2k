@@ -198,6 +198,26 @@ run_task() {
     ( "$@" >> "$LOG" 2>&1; log "done $label (exit $?)" ) &
 }
 
+# A new installed release gets a fresh DNS check in the background.
+refresh_instagram_after_update() {
+    local installed update_pid
+    [ -x "${ZAPRET2_DIR}/z2k-insta-ip-refresh.sh" ] || return 0
+    [ -r "${ZAPRET2_DIR}/.z2k-installed-tag" ] || return 0
+    IFS= read -r installed < "${ZAPRET2_DIR}/.z2k-installed-tag" || return 0
+    case "$installed" in [rp]-[0-9]*) ;; *) return 0 ;; esac
+    [ "$installed" != "${insta_checked_release:-}" ] || return 0
+    if [ -r "${ZAPRET2_DIR}/.update.lock" ]; then
+        IFS= read -r update_pid < "${ZAPRET2_DIR}/.update.lock" || update_pid=
+        case "$update_pid" in ''|*[!0-9]*) ;; *) kill -0 "$update_pid" 2>/dev/null && return 0 ;; esac
+    fi
+    if [ "$(last_fired_for_key insta-refresh-release)" != "$installed" ]; then
+        mark_fired insta-refresh-release "$installed" || return 0
+        insta_full_started=1
+        run_task insta-refresh "${ZAPRET2_DIR}/z2k-insta-ip-refresh.sh"
+    fi
+    insta_checked_release=$installed
+}
+
 # Время файла. busybox на Entware не знает у stat ни -c, ни -f — /opt/bin/stat
 # это тоже busybox, дело не в PATH (1.37.0, роутер 06.09.2026). `date -r ФАЙЛ
 # +%s` он знает: так панель считает mtime с r-22 (file_mtime в actions.sh).
@@ -209,6 +229,66 @@ _z2k_mtime() {
         || stat -c %Y "$1" 2>/dev/null \
         || stat -f %m "$1" 2>/dev/null \
         || echo ""
+}
+
+meta_dns_refresh_running() {
+    local pid lock_pid_file=/tmp/z2k-log/z2k-meta-refresh.lock/pid
+    [ -r "$lock_pid_file" ] && IFS= read -r pid < "$lock_pid_file" || return 1
+    case "$pid" in ''|0|*[!0-9]*) return 1 ;; esac
+    kill -0 "$pid" 2>/dev/null
+}
+
+# Retry pending names 30 minutes after a full refresh, then double the wait
+# after each retry up to one day. Daily refresh still runs at its usual slot.
+retry_meta_dns() {
+    local pending="${ZAPRET2_DIR}/.z2k-meta-dns-pending"
+    local helper="${ZAPRET2_DIR}/z2k-insta-ip-refresh.sh"
+    local now="$1" attempt last delay pending_at next_delay
+    case "$now" in ''|*[!0-9]*) return 0 ;; esac
+    if [ ! -s "$pending" ]; then
+        if [ "${meta_retry_empty:-0}" != 1 ]; then
+            if [ -n "$(last_fired_in "$TMP_STATE" meta-dns-retry)" ]; then
+                mark_fired_in "$TMP_STATE" meta-dns-retry '' || return 0
+            fi
+            meta_retry_empty=1
+        fi
+        return 0
+    fi
+    meta_retry_empty=0
+    if [ "$2" = 1 ]; then
+        mark_fired_in "$TMP_STATE" meta-dns-retry "$now 1800"
+        return 0
+    fi
+    [ -x "$helper" ] || return 0
+    attempt=$(last_fired_in "$TMP_STATE" meta-dns-retry)
+    last=${attempt%% *}
+    delay=${attempt#* }
+    case "$last" in ''|*[!0-9]*) last=0 ;; esac
+    case "$delay" in 1800|3600|7200|14400|28800|57600|86400) ;; *) delay=1800 ;; esac
+    pending_at=$(_z2k_mtime "$pending")
+    case "$pending_at" in ''|*[!0-9]*) pending_at=0 ;; esac
+    [ "$last" -le "$now" ] || last=0
+    if [ "$pending_at" -le "$now" ] && [ "$pending_at" -gt "$last" ]; then
+        last=$pending_at
+    fi
+    [ "$((now - last))" -ge "$delay" ] || return 0
+
+    if [ -r "${ZAPRET2_DIR}/config" ] && awk -F= '
+        $1 == "Z2K_INSTA_IP_REFRESH" || $1 == "Z2K_INSTA_DNS" {
+            if (!seen[$1]++) {
+                gsub(/[" ]/, "", $2)
+                if ($2 == "0") disabled=1
+            }
+        }
+        END { exit !disabled }
+    ' "${ZAPRET2_DIR}/config"; then
+        return 0
+    fi
+    meta_dns_refresh_running && return 0
+    next_delay=$((delay * 2))
+    [ "$next_delay" -le 86400 ] || next_delay=86400
+    mark_fired_in "$TMP_STATE" meta-dns-retry "$now $next_delay" || return 0
+    run_task meta-dns-retry "$helper" retry
 }
 
 log "scheduler started (pid $$, $(uname -srm))"
@@ -372,6 +452,10 @@ while true; do
     hhmm=$(date +%H:%M)
     today=$(date +%Y-%m-%d)
     now_epoch=$(date +%s)
+    insta_full_started=0
+    if ! meta_dns_refresh_running; then
+        refresh_instagram_after_update
+    fi
 
     # Автообновление — в час, выбранный человеком в панели, а не в зашитые
     # 02:00. Стоит ДО общего case, чтобы ветка `*:00` не перехватила задачу.
@@ -436,6 +520,7 @@ while true; do
         04:00)
             if [ "$(last_fired_for_key update-lists)" != "$today" ]; then
                 mark_fired update-lists "$today"
+                insta_full_started=1
                 run_task update-lists "${ZAPRET2_DIR}/z2k-update-lists.sh"
             fi
             ;;
@@ -451,6 +536,8 @@ while true; do
         # 08:09, пока хук NDM не перезапустил файрвол. Единственный читатель
         # файла — засев при старте файрвола и панель (tests/test_no_upstream_ipset_job.sh).
     esac
+
+    retry_meta_dns "$now_epoch" "$insta_full_started"
 
     if [ -r "$ZAPRET2_DIR/z2k-ytimg-refresh.sh" ]; then
         last_ytimg=$(last_fired_in "$TMP_STATE" ytimg-epoch)

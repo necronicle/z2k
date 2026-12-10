@@ -60,28 +60,30 @@ SB5="$SB/case5"; mkdir -p "$SB5/bin" "$SB5/z2k"
 cat > "$SB5/bin/ndmc" <<EOF5
 #!/bin/sh
 case "\$*" in
-    *"show running-config"*) : ;;
+    *"show running-config"*) printf 'system name test\n' ;;
     *) echo "\$*" >> "$SB5/ndmc.log" ;;
 esac
 exit 0
 EOF5
+mkdir -p "$SB5/z2k/lists"
+cp "$ROOT/files/lists/meta-ranges.txt" "$SB5/z2k/lists/"
 cat > "$SB5/bin/openssl" <<'EOF5'
 #!/bin/sh
-cat >/dev/null; echo "(stdin)= 00ff"
+[ "$1" = s_client ] || exit 1
+printf 'Verification: OK\n' >&2
 EOF5
 cat > "$SB5/bin/curl" <<'EOF5'
 #!/bin/sh
 case "$*" in
-    *"/resolve"*) printf '%s' '{"results":{"instagram.com":["157.240.9.174"]}}' ;;
-    *) printf '301 https://www.instagram.com/' ;;
+    */resolve*) printf '%s' '{"results":{"instagram.com":["57.144.248.192"]}}' ;;
+    *) exit 1 ;;
 esac
-exit 0
 EOF5
 chmod +x "$SB5/bin/ndmc" "$SB5/bin/openssl" "$SB5/bin/curl"
 printf 'Z2K_INSTA_DNS=1\nZ2K_RESOLVE_SECRET=test\n' > "$SB5/z2k/config"
 Z2K_STUB_PATH="$SB5/bin" ZAPRET2_DIR="$SB5/z2k" CONFIG_FILE="$SB5/z2k/config" LOG_FILE="$SB5/refresh.log" sh "$R" >/dev/null 2>&1
 assert_eq "refresh: без записей и с флагом 1 адрес прописан заново" "1" \
-    "$(cat "$SB5/ndmc.log" 2>/dev/null | grep -c 'ip host instagram.com 157.240.9.174$')"
+    "$(cat "$SB5/ndmc.log" 2>/dev/null | grep -c 'ip host instagram.com 57.144.248.192$')"
 assert_eq "refresh: старый сторож «нет записей — выход» не срабатывает" "0" \
     "$(cat "$SB5/refresh.log" 2>/dev/null | grep -c 'cleared by user')"
 

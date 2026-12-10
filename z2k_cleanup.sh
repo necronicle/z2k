@@ -106,6 +106,7 @@ _z2k_our_ip_hosts() {
     printf '%s\n' "$1" | awk '
         $1 == "ip" && $2 == "host" {
             n = tolower($3); a = $4
+            if (n ~ /^(scontent-|video-)[a-z0-9.-]*\.(cdninstagram\.com|fbcdn\.net|whatsapp\.net)$/) next
             if (a == "109.120.146.246" || a == "85.192.60.175" || a == "213.176.74.63" || a == "79.137.196.7") print
             else if (n == "raw.githubusercontent.com" && a == "185.199.108.133") print
         }' | _z2k_not_d2k_pins
@@ -762,23 +763,29 @@ if command -v ndmc >/dev/null 2>&1; then
 
     _pin_removed=0
     _running=$(LD_LIBRARY_PATH= ndmc -c "show running-config" 2>/dev/null)
-    for _h in $_pin_hosts; do
-        # Точное совпадение по имени: подстрока зацепила бы чужие домены.
-        _lines=$(printf '%s\n' "$_running" | awk -v h="$_h" '$1=="ip" && $2=="host" && $3==h {print}' | _z2k_not_d2k_pins)
-        [ -n "$_lines" ] || continue
-        _IFS_save="$IFS"
-        IFS='
-'
-        for _line in $_lines; do
-            IFS="$_IFS_save"
-            if LD_LIBRARY_PATH= ndmc -c "no $_line" >/dev/null 2>&1; then
-                _pin_removed=$((_pin_removed + 1))
-            fi
-            IFS='
-'
-        done
-        IFS="$_IFS_save"
-    done
+    # Мобильные имена проверяются резолвером, но принадлежат релею.
+    _media_owned="${ZAPRET2_DIR:-/opt/zapret2}/.z2k-meta-media-owned"
+    [ -r "$_media_owned" ] || _media_owned=/dev/null
+    _lines=$(printf '%s\n' "$_running" | awk -v hosts="$_pin_hosts" '
+        BEGIN {
+            n=split(hosts,h," ")
+            for(i=1;i<=n;i++) if(h[i] !~ /^(static|mmg|pps)\.whatsapp\.net$/) builtin[h[i]]=1
+        }
+        FILENAME==ARGV[1] {
+            if(NF==2 && $1 ~ /^(scontent-|video-)[a-z0-9.-]*\.(cdninstagram\.com|fbcdn\.net|whatsapp\.net)$/)
+                media[$1 SUBSEP $2]=1
+            next
+        }
+        $1=="ip" && $2=="host" && NF==4 && (($3 in builtin) || ($3 SUBSEP $4 in media)) {print}
+    ' "$_media_owned" - | _z2k_not_d2k_pins)
+    while IFS= read -r _line; do
+        [ -n "$_line" ] || continue
+        if LD_LIBRARY_PATH= ndmc -c "no $_line" >/dev/null 2>&1; then
+            _pin_removed=$((_pin_removed + 1))
+        fi
+    done <<EOF_PINS
+$_lines
+EOF_PINS
     if [ "$_pin_removed" -gt 0 ]; then
         LD_LIBRARY_PATH= ndmc -c "system configuration save" >/dev/null 2>&1 || true
         log_info "  Снято DNS-пинов Instagram/WhatsApp/4pda: $_pin_removed"

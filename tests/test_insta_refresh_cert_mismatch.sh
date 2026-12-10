@@ -17,9 +17,8 @@
 # Пин мёртвого адреса ХУЖЕ отсутствия пина: своим резолвом человек получил бы
 # живой узел, а так упирается в чёрную дыру.
 #
-# Здесь исполняется настоящий z2k-insta-ip-refresh.sh на подставных ndmc/curl,
-# которые воспроизводят именно это поведение сети: без -k имя c10r отвечает
-# 000, с -k — 404; мёртвый адрес молчит в любом случае.
+# Здесь настоящий скрипт проверяет псевдоним c10r через IPv4 в SNI и
+# instagram.com при проверке сертификата. Недоступный адрес остаётся отсеян.
 #
 # POSIX sh.
 
@@ -61,39 +60,26 @@ esac
 exit 0
 EOF
 
-cat > "$SB/bin/openssl" <<'EOF'
+cat > "$SB/bin/openssl" <<EOF
 #!/bin/sh
-cat >/dev/null; echo "(stdin)= 00ff"
+case "\$1" in
+    dgst) cat >/dev/null; echo "(stdin)= 00ff"; exit 0 ;;
+    s_client) printf '%s\n' "\$*" >> "$SB/probe.log" ;;
+    *) exit 1 ;;
+esac
+case "\$*" in
+    "s_client -connect $LIVE1:443 -servername $LIVE1 -verify_hostname instagram.com -verify_return_error -tls1_2 -brief -no_ign_eof"|"s_client -connect $LIVE2:443 -servername $LIVE2 -verify_hostname instagram.com -verify_return_error -tls1_2 -brief -no_ign_eof")
+        printf 'Verification: OK\n' >&2 ;;
+    *) exit 1 ;;
+esac
 EOF
 
-# --- подставной curl: сеть, как она замерена ---------------------------------
 cat > "$SB/bin/curl" <<EOF
 #!/bin/sh
 case "\$*" in
-    */resolve*)
-        printf '%s' '{"results":{"instagram.c10r.instagram.com":["$LIVE1","$LIVE2"]}}'
-        exit 0 ;;
+    */resolve*) printf '%s' '{"results":{"instagram.c10r.instagram.com":["$LIVE1","$LIVE2"]}}'; exit 0 ;;
 esac
-_k=0; _res=""; _prev=""; _out=""
-for _a in "\$@"; do
-    [ "\$_a" = "-k" ] && _k=1
-    [ "\$_prev" = "--resolve" ] && _res="\$_a"
-    [ "\$_prev" = "-o" ] && _out="\$_a"
-    _prev="\$_a"
-done
-echo "\$_res k=\$_k" >> "$SB/probe.log"
-_host=\${_res%%:*}; _ip=\${_res##*:}
-case "\$_ip" in
-    $DEAD) printf '000'; exit 0 ;;                 # мёртвый адрес: TCP не встаёт
-esac
-case "\$_host" in
-    instagram.c10r.instagram.com)
-        # сертификат *.instagram.com не покрывает две метки перед apex
-        echo '<title>4xx Client Error</title>' > "\$_out"
-        [ "\$_k" = 1 ] && printf '404' || printf '000' ;;
-    *) printf '200' ;;
-esac
-exit 0
+exit 28
 EOF
 chmod +x "$SB/bin/ndmc" "$SB/bin/openssl" "$SB/bin/curl"
 
@@ -115,13 +101,13 @@ eq "изменение сохранено в конфигурацию" "1" \
 eq "в журнале нет отказа «ни один не ответил»" "0" \
     "$(grep -c 'ни один из адресов не ответил' "$SB/refresh.log")"
 
-# Проба обязана ходить БЕЗ проверки сертификата — иначе это имя снова замрёт.
-eq "проба идёт с -k" "0" "$(grep -c '^instagram.c10r.instagram.com:.*k=0' "$SB/probe.log")"
+if grep -q -- "-servername $LIVE1 -verify_hostname instagram.com -verify_return_error" "$SB/probe.log"; then
+    ok "c10r проверяет сертификат по instagram.com"
+else
+    no "c10r проверяет сертификат по instagram.com" strict missing
+fi
 
-# --- Различающая сила не потеряна -------------------------------------------
-# -k снимает проверку доверия, но не проверку достижимости: адрес, на котором
-# не встаёт TCP, обязан остаться отвергнутым, иначе мы начнём пинить мертвечину
-# вместо того, чтобы её выбрасывать.
+# Недоступный IP не должен попасть в пины.
 SB2="$SB/dead"; mkdir -p "$SB2/z2k/lists"
 cp "$ROOT/files/lists/meta-ranges.txt" "$SB2/z2k/lists/meta-ranges.txt"
 printf 'Z2K_INSTA_DNS=1\nZ2K_RESOLVE_SECRET=test\n' > "$SB2/z2k/config"
@@ -151,20 +137,14 @@ eq "в затравке install.sh мёртвого адреса нет" "0" \
 eq "затравка c10r на месте" "1" \
     "$(grep -c 'ip host instagram.c10r.instagram.com [0-9]' "$ROOT/lib/install.sh")"
 
-# Исключение не должно ослаблять TLS остальных проб или работать без ranges.
-eval "$(sed -n '/^probe_ip_alive()/,/^}/p' "$R")"
-META_RANGES="$SB/z2k/lists/meta-ranges.txt"
-PROBE_TIMEOUT=1
-probe_dir="$SB"
-: > "$probe_dir/body"
-curl() { printf '%s\n' "$*" > "$SB/probe-args"; printf '200'; }
-probe_ip_alive www.instagram.com "$LIVE1"
-case "$(cat "$SB/probe-args")" in *' -k '*) no "обычные имена проверяют сертификат" strict insecure ;; *) ok "обычные имена проверяют сертификат" ;; esac
-probe_ip_alive instagram.c10r.instagram.com "$LIVE1"
-case "$(cat "$SB/probe-args")" in *' -k '*) ok "c10r с ranges допускает несовпадение сертификата" ;; *) no "c10r exception" insecure strict ;; esac
-META_RANGES="$SB/missing-ranges"
-probe_ip_alive instagram.c10r.instagram.com "$LIVE1"
-case "$(cat "$SB/probe-args")" in *' -k '*) no "без ranges исключение запрещено" strict insecure ;; *) ok "без ranges исключение запрещено" ;; esac
+# Без Meta-диапазонов нельзя применять даже доступный адрес.
+mv "$SB2/z2k/lists/meta-ranges.txt" "$SB2/z2k/lists/meta-ranges.disabled"
+if Z2K_STUB_PATH="$SB/bin" ZAPRET2_DIR="$SB2/z2k" CONFIG_FILE="$SB2/z2k/config" \
+    LOG_FILE="$SB/refresh3.log" sh "$R"; then
+    no "без ranges рефреш запрещён" rejected accepted
+else
+    ok "без ranges рефреш запрещён"
+fi
 
 printf '\nPASSED: %d\nFAILED: %d\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

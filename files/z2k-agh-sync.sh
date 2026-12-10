@@ -122,11 +122,24 @@ if [ "$MODE" != remove ]; then
     [ -n "$hosts" ] || { result 'refresher host list missing'; exit 1; }
     hosts="$hosts $WA_HOSTS"
     LD_LIBRARY_PATH= ndmc -c 'show running-config' > "$TMP/running" 2>/dev/null || { result 'ndmc failed'; exit 1; }
+    media="$ZAPRET2_DIR/.z2k-meta-media-owned"
+    [ -r "$media" ] || media=/dev/null
+    d2k="${Z2K_D2K_PINS:-/opt/d2k/state/instagram-ip-hosts.tsv}"
+    [ -r "$d2k" ] || d2k=/dev/null
     awk -v hosts="$hosts" '
         function ipv4(ip, a,n,i) {n=split(ip,a,"."); if(n!=4)return 0; for(i=1;i<=4;i++)if(a[i]!~/^[0-9]+$/||a[i]>255)return 0; return 1}
         BEGIN {n=split(hosts,h," ");for(i=1;i<=n;i++)own[h[i]]=1}
-        $1=="ip" && $2=="host" && ($3 in own) && ipv4($4) {print $3 "\t" $4}
-    ' "$TMP/running" | sort -u > "$TMP/pins"
+        FILENAME==ARGV[1] { if(NF==2) foreign[$1 SUBSEP $2]=1; next }
+        FILENAME==ARGV[2] {
+            if(NF==2 && $1 ~ /^(scontent-|video-)[a-z0-9.-]*\.(cdninstagram\.com|fbcdn\.net|whatsapp\.net)$/)
+                media[$1 SUBSEP $2]=1
+            next
+        }
+        $1=="ip" && $2=="host" && ipv4($4) {
+            pair=$3 SUBSEP $4
+            if(($3 in own) || ((pair in media) && !(pair in foreign))) print $3 "\t" $4
+        }
+    ' "$d2k" "$media" "$TMP/running" | sort -u > "$TMP/pins"
     # Only pinned names participate in the active comparison.
     hosts=$(awk '!seen[$1]++ {print $1}' "$TMP/pins")
     total=$(awk '!seen[$1]++ {n++} END {print n+0}' "$TMP/pins")

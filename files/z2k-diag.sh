@@ -1826,34 +1826,77 @@ insta_pinned() {
     local hosts
     hosts=$(awk -F'"' '/^HOSTS=/ {print $2; exit}' "${ZAPRET2_DIR}/z2k-insta-ip-refresh.sh" 2>/dev/null)
     [ -n "$hosts" ] || return 0
-    hosts="$hosts whatsapp.com whatsapp.net g.whatsapp.net static.whatsapp.net mmg.whatsapp.net pps.whatsapp.net dit.whatsapp.net v.whatsapp.net crashlogs.whatsapp.net"
+    hosts="$hosts whatsapp.com whatsapp.net g.whatsapp.net dit.whatsapp.net v.whatsapp.net crashlogs.whatsapp.net"
     command -v ndmc >/dev/null 2>&1 || return 0
     if [ "${_Z2K_NDMC_RC_SET:-0}" != "1" ]; then
         _Z2K_NDMC_RC=$(LD_LIBRARY_PATH= ndmc -c "show running-config" 2>/dev/null)
         _Z2K_NDMC_RC_SET=1
     fi
-    printf '%s\n' "$_Z2K_NDMC_RC" \
-        | awk -v hosts="$hosts" '
-            BEGIN { n = split(hosts, h, " "); for (i = 1; i <= n; i++) own[h[i]] = 1 }
-            /^ip host/ && ($3 in own) && $4 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ { print $3 "\t" $4 }'
+    printf '%s\n' "$_Z2K_NDMC_RC" |
+        awk -v hosts="$hosts" '
+            BEGIN { n=split(hosts,h," "); for(i=1;i<=n;i++) own[h[i]]=1 }
+            $1=="ip" && $2=="host" && $4 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ {
+                if (($3 in own) || (length($3)<=253 &&
+                    $3 ~ /^(scontent-|video-)[a-z0-9.-]*\.(cdninstagram\.com|fbcdn\.net|whatsapp\.net)$/))
+                    print $3 "\t" $4
+            }'
 }
 
 print_insta_pins() {
-    local hosts n_hosts web mobile
+    local hosts checked now counts active_web total_web active_mobile
     hosts=$(awk -F'"' '/^HOSTS=/ {print $2; exit}' "${ZAPRET2_DIR}/z2k-insta-ip-refresh.sh" 2>/dev/null)
     if [ -z "$hosts" ] || ! command -v ndmc >/dev/null 2>&1; then
         printf 'ip host insta/wa  : сверить не с чем (нет ndmc или списка доменов)\n'
         return 0
     fi
-    n_hosts=$(printf '%s\n' "$hosts" | awk '{print NF}')
     Z2K_PINNED=$(insta_pinned)
-    web=$(printf '%s\n' "$Z2K_PINNED" | awk -v hosts="$hosts" '
-        BEGIN {n=split(hosts,h," ");for(i=1;i<=n;i++) own[h[i]]=1}
-        NF && ($1 in own) {seen[$1]=1} END {for(name in seen) nseen++;print nseen+0}')
-    mobile=$(printf '%s\n' "$Z2K_PINNED" | awk -v hosts="$hosts" '
-        BEGIN {n=split(hosts,h," ");for(i=1;i<=n;i++) own[h[i]]=1}
-        NF && !($1 in own) {seen[$1]=1} END {for(name in seen) nseen++;print nseen+0}')
-    printf 'ip host insta/wa  : веб %s/%s, мобильный WA %s/9\n' "$web" "$n_hosts" "$mobile"
+    counts=$(printf '%s\n' "$Z2K_PINNED" | awk -v hosts="$hosts" '
+        BEGIN {
+            n=split(hosts,h," ")
+            for(i=1;i<=n;i++) if(h[i]!~/^(static|mmg|pps)\.whatsapp\.net$/) web[h[i]]=1
+            n=split("whatsapp.com whatsapp.net g.whatsapp.net static.whatsapp.net mmg.whatsapp.net pps.whatsapp.net dit.whatsapp.net v.whatsapp.net crashlogs.whatsapp.net",h," ")
+            for(i=1;i<=n;i++) mobile[h[i]]=1
+        }
+        NF>=2 && !seen[$1]++ {
+            if ($1 in web) activeWeb++
+            if ($1 in mobile) activeMobile++
+        }
+        END {for(i in web) totalWeb++; print activeWeb+0,totalWeb+0,activeMobile+0}')
+    read -r active_web total_web active_mobile <<EOF_COUNTS
+$counts
+EOF_COUNTS
+    printf 'ip host insta/wa  : веб %s/%s, мобильный WA %s/9\n' "$active_web" "$total_web" "$active_mobile"
+    checked=$(head -c 30000 "${ZAPRET2_DIR}/.z2k-meta-dns-verified" 2>/dev/null) || checked=
+    now=$(date +%s)
+    printf 'ip host Meta      : активные записи и проверенные адреса\n'
+    printf '%s\n' "$Z2K_PINNED" | Z2K_DIAG_META_CHECKS="$checked" awk -v hosts="$hosts" -v now="$now" '
+        function add(h) {if (!listed[h]++) names[++n]=h}
+        BEGIN {
+            n=0
+            count=split(hosts,fixed," ")
+            for(i=1;i<=count;i++) add(fixed[i])
+            count=split(ENVIRON["Z2K_DIAG_META_CHECKS"],lines,"\n")
+            for(i=1;i<=count;i++) {
+                if(split(lines[i],p," ")!=3 || p[3]!~/^[0-9]+$/ || p[3]<=0 || p[3]>now) continue
+                add(p[1])
+                key=p[1] SUBSEP p[2]
+                if (!(key in proved)) candidates[p[1]]++
+                proved[key]=p[3]
+                if (p[3]>last[p[1]]) last[p[1]]=p[3]
+            }
+        }
+        NF>=2 && !seen[$1 SUBSEP $2]++ {
+            active[$1]++
+            if (($1 SUBSEP $2) in proved) verified[$1]++
+        }
+        END {
+            for(i=1;i<=n;i++) {
+                h=names[i]
+                printf "  %-36s пины=%d проверено=%d кандидаты=%d",h,active[h],verified[h],candidates[h]
+                if(last[h]) printf " (проверка %d мин назад)",int((now-last[h])/60)
+                print ""
+            }
+        }'
 }
 
 # Routing is established by the synchronizer's active DNS probes. Upstream text

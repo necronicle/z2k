@@ -4,11 +4,12 @@ set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SB=$(mktemp -d)
 trap 'rm -rf "$SB"' EXIT
-mkdir -p "$SB/bin" "$SB/z2k"
+mkdir -p "$SB/bin" "$SB/z2k/lists"
 export ROOT SB ZAPRET2_DIR="$SB/z2k" Z2K_STUB_PATH="$SB/bin"
 export Z2K_AGH_YAML="$SB/agh.yaml" Z2K_AGH_BIN="$SB/bin/AdGuardHome" Z2K_AGH_INIT="$SB/bin/service"
-export CONFIG_FILE="$SB/z2k/config" Z2K_AGH_STATE_DIR="$SB/state"
+export CONFIG_FILE="$SB/z2k/config" Z2K_AGH_STATE_DIR="$SB/state" Z2K_D2K_PINS="$SB/d2k.tsv"
 cp "$ROOT/files/z2k-insta-ip-refresh.sh" "$SB/z2k/"
+cp "$ROOT/files/lists/meta-ranges.txt" "$SB/z2k/lists/"
 cat > "$SB/bin/ndmc" <<'STUB'
 #!/bin/sh
 case "$2" in
@@ -64,6 +65,7 @@ reset_case() {
     rm -rf "$SB/state"
     rm -f "$SB/"*.log "$SB/match" "$SB/timeout" "$SB/bad-config" "$SB/exit-save" "$SB/fail-start"
     touch "$SB/running"
+    rm -f "$ZAPRET2_DIR/.z2k-meta-media-owned" "$Z2K_D2K_PINS"
     : > "$CONFIG_FILE"
     awk -F'"' '/^HOSTS=/ {n=split($2,h," "); for(i=1;i<=n;i++) print "ip host "h[i]" 1.2.3.4"}' "$SB/z2k/z2k-insta-ip-refresh.sh" > "$SB/pins"
     for h in whatsapp.com whatsapp.net g.whatsapp.net static.whatsapp.net mmg.whatsapp.net pps.whatsapp.net dit.whatsapp.net v.whatsapp.net crashlogs.whatsapp.net; do
@@ -107,6 +109,19 @@ run
 run remove
 assert_same "$SB/original" "$SB/agh.yaml" 'uninstall lost foreign elements'
 echo 'PASS: writes all pins, preserves user, idempotent, removes owned only'
+reset_case
+cat >> "$SB/pins" <<'PINS'
+ip host scontent-test.cdninstagram.com 157.240.2.35
+ip host scontent-test.cdninstagram.com 4.4.4.4
+ip host video-custom.fbcdn.net 5.5.5.5
+PINS
+printf 'scontent-test.cdninstagram.com 157.240.2.35\n' > "$ZAPRET2_DIR/.z2k-meta-media-owned"
+run
+awk '$1 == "scontent-test.cdninstagram.com" { print $2 }' "$SB/state/owned" > "$SB/media-rewrites"
+printf '157.240.2.35\n' > "$SB/expected"
+assert_same "$SB/expected" "$SB/media-rewrites" 'AGH did not mirror the exact owned media pair'
+if grep -q 'domain: video-custom.fbcdn.net$' "$SB/agh.yaml"; then echo 'FAIL: unexpected record: domain: video-custom.fbcdn.net$'; exit 1; fi
+echo 'PASS: sync mirrors only the owned media address'
 reset_case
 sed 's/user.test/instagram.com/' "$SB/agh.yaml" > "$SB/tmp"
 mv "$SB/tmp" "$SB/agh.yaml"
@@ -198,24 +213,43 @@ reset_case
 cp "$ROOT/files/z2k-agh-sync.sh" "$ROOT/files/z2k-agh-rewrites.awk" "$SB/z2k/"
 cat > "$SB/bin/openssl" <<'STUB'
 #!/bin/sh
-cat >/dev/null
-printf 'signature= abc123\n'
+case "$*" in
+    s_client*'-verify_hostname instagram.com '*) printf 'Verification: OK\n' >&2 ;;
+    s_client*) exit 1 ;;
+    *) cat >/dev/null; printf 'signature= abc123\n' ;;
+esac
 STUB
 cat > "$SB/bin/curl" <<'STUB'
 #!/bin/sh
-case "$*" in */resolve*) printf '{"results":{"instagram.com":["1.2.3.4"]}}';; *) printf '200';; esac
+case "$*" in */resolve*) printf '{"results":{"instagram.com":["157.240.2.35"]}}';; *) printf '200';; esac
 STUB
 chmod +x "$SB/bin/openssl" "$SB/bin/curl"
-LOG_FILE="$SB/refresh.log" Z2K_IP_PROBE=0 "${Z2K_TEST_SH:-sh}" "$SB/z2k/z2k-insta-ip-refresh.sh"
+sed 's/^ip host instagram\.com 1\.2\.3\.4$/ip host instagram.com 157.240.2.35/' "$SB/pins" > "$SB/tmp"
+mv "$SB/tmp" "$SB/pins"
+LOG_FILE="$SB/refresh.log" "${Z2K_TEST_SH:-sh}" "$SB/z2k/z2k-insta-ip-refresh.sh"
 grep -q 'unchanged instagram.com' "$SB/refresh.log"
 grep -q 'domain: crashlogs.whatsapp.net' "$SB/agh.yaml"
 [ ! -d "$SB/state/lock" ]
 cp "$SB/service.log" "$SB/service-before"
-LOG_FILE="$SB/refresh.log" Z2K_IP_PROBE=0 "${Z2K_TEST_SH:-sh}" "$SB/z2k/z2k-insta-ip-refresh.sh"
+LOG_FILE="$SB/refresh.log" "${Z2K_TEST_SH:-sh}" "$SB/z2k/z2k-insta-ip-refresh.sh"
 assert_same "$SB/service-before" "$SB/service.log" 'unchanged refresh restarted AGH'
 echo 'PASS: real unchanged refresher synchronizes AGH and shares/relinquishes lock'
+cat >> "$SB/pins" <<'PINS'
+ip host scontent-test.cdninstagram.com 157.240.2.35
+ip host scontent-test.cdninstagram.com 4.4.4.4
+ip host video-test.whatsapp.net 157.240.2.35
+ip host video-d2k.fbcdn.net 157.240.2.35
+ip host custom.instagram.com 5.5.5.5
+PINS
+cat > "$ZAPRET2_DIR/.z2k-meta-media-owned" <<'PINS'
+scontent-test.cdninstagram.com 157.240.2.35
+video-test.whatsapp.net 157.240.2.35
+video-d2k.fbcdn.net 157.240.2.35
+PINS
+printf 'video-d2k.fbcdn.net\t157.240.2.35\n' > "$Z2K_D2K_PINS"
+run
 # Execute the production menu clear with only UI/ndmc boundaries replaced.
-awk '/^menu_instagram_dns\(\) \{/,/^\}/' "$ROOT/lib/menu.sh" > "$SB/menu-functions"
+awk '/^menu_instagram_dns(_entries)?\(\) \{/,/^\}/' "$ROOT/lib/menu.sh" > "$SB/menu-functions"
 cat > "$SB/menu-run" <<'MENU'
 . "$ROOT/lib/utils.sh"
 clear_screen() { :; }
@@ -234,7 +268,15 @@ env PATH="$SB/bin:$PATH" "${Z2K_TEST_SH:-sh}" "$SB/menu-run" > /dev/null
 ! grep -q 'domain: instagram.com$' "$SB/agh.yaml"
 grep -q 'domain: web.whatsapp.com$' "$SB/agh.yaml"
 grep -q 'domain: crashlogs.whatsapp.net$' "$SB/agh.yaml"
-! grep -q 'no ip host .*whatsapp' "$SB/ndmc.log"
+if grep -q '^no ip host [^ ]*whatsapp\.com ' "$SB/ndmc.log"; then echo 'FAIL: unexpected record: ^no ip host [^ ]*whatsapp\.com '; exit 1; fi
+if grep -q '^no ip host static.whatsapp.net ' "$SB/ndmc.log"; then echo 'FAIL: unexpected record: ^no ip host static.whatsapp.net '; exit 1; fi
+if grep -q 'domain: scontent-test.cdninstagram.com$' "$SB/agh.yaml"; then echo 'FAIL: unexpected record: domain: scontent-test.cdninstagram.com$'; exit 1; fi
+if grep -q 'domain: video-test.whatsapp.net$' "$SB/agh.yaml"; then echo 'FAIL: unexpected record: domain: video-test.whatsapp.net$'; exit 1; fi
+if grep -q '^ip host scontent-test.cdninstagram.com 157.240.2.35$' "$SB/pins"; then echo 'FAIL: unexpected record: ^ip host scontent-test.cdninstagram.com 157.240.2.35$'; exit 1; fi
+if grep -q '^ip host video-test.whatsapp.net 157.240.2.35$' "$SB/pins"; then echo 'FAIL: unexpected record: ^ip host video-test.whatsapp.net 157.240.2.35$'; exit 1; fi
+grep -q '^ip host scontent-test.cdninstagram.com 4.4.4.4$' "$SB/pins"
+grep -q '^ip host video-d2k.fbcdn.net 157.240.2.35$' "$SB/pins"
+grep -q '^ip host custom.instagram.com 5.5.5.5$' "$SB/pins"
 grep -q '^ip host web.whatsapp.com ' "$SB/pins"
 grep -q '^ip host whatsapp.com ' "$SB/pins"
 grep -q '^Z2K_INSTA_DNS=0$' "$CONFIG_FILE"

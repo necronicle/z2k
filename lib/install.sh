@@ -1467,7 +1467,7 @@ step_build_zapret2() {
                          lists/autohostlist-domains.txt \
                          ipset/zapret-hosts-user-exclude.txt \
                          webpanel/port webpanel/bind webpanel/bind6 \
-                         extra_strats/cache/autocircular/state.tsv .z2k-relay-id; do
+                         extra_strats/cache/autocircular/state.tsv .z2k-relay-id .z2k-meta-media-owned; do
                 [ -e "$_rescued/$_item" ] || continue
                 [ -e "$ZAPRET2_DIR/$_item" ] && continue
                 mkdir -p "$(dirname "$ZAPRET2_DIR/$_item")" 2>/dev/null
@@ -1510,6 +1510,9 @@ step_build_zapret2() {
         if [ -d "$ZAPRET2_DIR/agh-sync" ]; then
             [ ! -d "$ZAPRET2_DIR/agh-sync/lock" ] || die "AGH sync выполняется; повторите установку после завершения"
             cp -pR "$ZAPRET2_DIR/agh-sync" "$backup_tmp/agh-sync" || die "Не удалось сохранить AGH ownership"
+        fi
+        if [ -f "$ZAPRET2_DIR/.z2k-meta-media-owned" ]; then
+            cp -p "$ZAPRET2_DIR/.z2k-meta-media-owned" "$backup_tmp/.z2k-meta-media-owned" || die "Не удалось сохранить список DNS-записей CDN"
         fi
         # Config (содержит GAME_WARP_ENABLED, POLICY_* и др.) — critical
         # user state. Backup идёт ДО mv старого дерева; если config есть, но
@@ -3866,6 +3869,9 @@ step_finalize() {
     if [ -d "$Z2K_UPGRADE_BACKUP/agh-sync" ] && [ ! -d "$ZAPRET2_DIR/agh-sync" ]; then
         cp -pR "$Z2K_UPGRADE_BACKUP/agh-sync" "$ZAPRET2_DIR/agh-sync" || return 1
     fi
+    if [ -f "$Z2K_UPGRADE_BACKUP/.z2k-meta-media-owned" ] && [ ! -f "$ZAPRET2_DIR/.z2k-meta-media-owned" ]; then
+        cp -p "$Z2K_UPGRADE_BACKUP/.z2k-meta-media-owned" "$ZAPRET2_DIR/.z2k-meta-media-owned" || return 1
+    fi
     local backup_tmp_early="$Z2K_UPGRADE_BACKUP"
     if [ "$Z2K_AUTO_UPDATE" = "1" ] && [ -f "$backup_tmp_early/config" ] && [ -f "$ZAPRET2_DIR/config" ]; then
         local _flag_backup_early="$backup_tmp_early/feature-flags-late.txt"
@@ -5351,6 +5357,7 @@ _z2k_our_ip_hosts() {
     printf '%s\n' "$1" | awk '
         $1 == "ip" && $2 == "host" {
             n = tolower($3); a = $4
+            if (n ~ /^(scontent-|video-)[a-z0-9.-]*\.(cdninstagram\.com|fbcdn\.net|whatsapp\.net)$/) next
             if (a == "109.120.146.246" || a == "85.192.60.175" || a == "213.176.74.63" || a == "79.137.196.7") print
             else if (n == "raw.githubusercontent.com" && a == "185.199.108.133") print
         }' | _z2k_not_d2k_pins
@@ -5830,16 +5837,24 @@ uninstall_zapret2() {
         [ "$(_z2k_cfg_flag Z2K_INSTA_DNS)" = "0" ] && _pin_hosts=""
         [ "$(_z2k_cfg_flag Z2K_REDIRECTOR_DNS)" = "0" ] || _pin_hosts="$_pin_hosts redirector.googlevideo.com"
         _running=$(LD_LIBRARY_PATH= ndmc -c "show running-config" 2>/dev/null)
-        for _ph in $_pin_hosts; do
-            # Совпадение по имени точное. Снимаем все записи домена: адреса переписывает
-            # ежедневное обновление, и их несколько.
-            printf '%s\n' "$_running" \
-                | awk -v h="$_ph" '$1=="ip" && $2=="host" && $3==h {print}' \
-                | _z2k_not_d2k_pins \
-                | while IFS= read -r _pl; do
-                    [ -n "$_pl" ] && LD_LIBRARY_PATH= ndmc -c "no $_pl" >/dev/null 2>&1
-                done
-        done
+        # Мобильные имена проверяются резолвером, но принадлежат релею.
+        _media_owned="${ZAPRET2_DIR:-/opt/zapret2}/.z2k-meta-media-owned"
+        [ -r "$_media_owned" ] || _media_owned=/dev/null
+        printf '%s\n' "$_running" | awk -v hosts="$_pin_hosts" '
+            BEGIN {
+                n=split(hosts,h," ")
+                for(i=1;i<=n;i++) if(h[i] !~ /^(static|mmg|pps)\.whatsapp\.net$/) builtin[h[i]]=1
+            }
+            FILENAME==ARGV[1] {
+                if(NF==2 && $1 ~ /^(scontent-|video-)[a-z0-9.-]*\.(cdninstagram\.com|fbcdn\.net|whatsapp\.net)$/)
+                    media[$1 SUBSEP $2]=1
+                next
+            }
+            $1=="ip" && $2=="host" && NF==4 && (($3 in builtin) || ($3 SUBSEP $4 in media)) {print}
+        ' "$_media_owned" - | _z2k_not_d2k_pins \
+            | while IFS= read -r _pl; do
+                LD_LIBRARY_PATH= ndmc -c "no $_pl" >/dev/null 2>&1
+            done
         LD_LIBRARY_PATH= ndmc -c "system configuration save" >/dev/null 2>&1 || true
     fi
 

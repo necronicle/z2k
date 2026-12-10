@@ -135,10 +135,10 @@ esac
 #
 # Убрать её было бы «починкой» зависания ценой возврата исходной беды: именно
 # она отбрасывает мёртвые адреса WhatsApp, ради чего всё и делалось.
-if grep -q 'probe_ip_alive' "$REFRESH" && grep -q 'filter_alive' "$REFRESH"; then
+if grep -q 'probe_ip_alive' "$REFRESH" && grep -q 'filter_by_ranges' "$REFRESH"; then
     ok "проба живости адресов сохранена"
 else
-    no "проба сохранена" "probe_ip_alive + filter_alive" "исчезла"
+    no "проба сохранена" "probe_ip_alive + filter_by_ranges" "исчезла"
 fi
 # И правило «ни один не ответил — не трогаем прежние записи» тоже.
 case "$(awk '/^for h in \$HOSTS; do/,/^done$/' "$REFRESH")" in

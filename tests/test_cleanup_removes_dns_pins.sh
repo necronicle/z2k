@@ -39,10 +39,11 @@ else
     bad "список доменов не связан с z2k-insta-ip-refresh.sh — отстанет при добавлении нового"
 fi
 
-# --- 2. Каждый домен из HOSTS реально попадает под удаление ------------------
+# --- 2. Снимаются пины всех имён из HOSTS, которыми владеет резолвер ---------
 # Прогоняем настоящий блок удаления с подставным ndmc: он отдаёт running-config
 # со всеми доменами и записывает, что у него просили удалить.
-hosts=$(grep -m1 '^HOSTS=' "$REFRESH" | sed 's/HOSTS=//; s/"//g')
+all_hosts=$(grep -m1 '^HOSTS=' "$REFRESH" | sed 's/HOSTS=//; s/"//g')
+hosts=$(printf '%s\n' $all_hosts | awk '$0 !~ /^(static|mmg|pps)\.whatsapp\.net$/')
 [ -n "$hosts" ] || { bad "не разобрал HOSTS"; echo; echo "PASSED: $PASS"; echo "FAILED: $FAIL"; exit 1; }
 
 tmp=$(mktemp -d) || exit 1
@@ -57,7 +58,7 @@ cp "$REFRESH" "$tmp/opt/z2k-insta-ip-refresh.sh"
     echo '#!/bin/sh'
     echo 'case "$2" in'
     echo '  "show running-config")'
-    for h in $hosts; do
+    for h in $all_hosts; do
         echo "    echo 'ip host $h 1.2.3.4'"
         echo "    echo 'ip host $h 5.6.7.8'"
     done
@@ -65,6 +66,10 @@ cp "$REFRESH" "$tmp/opt/z2k-insta-ip-refresh.sh"
     for h in whatsapp.com whatsapp.net g.whatsapp.net static.whatsapp.net mmg.whatsapp.net pps.whatsapp.net dit.whatsapp.net v.whatsapp.net crashlogs.whatsapp.net; do
         echo "    echo 'ip host $h 9.9.9.9'"
     done
+    echo "    echo 'ip host scontent-test.cdninstagram.com 157.240.2.35'"
+    echo "    echo 'ip host scontent-test.cdninstagram.com 4.4.4.4'"
+    echo "    echo 'ip host video-custom.whatsapp.net 109.120.146.246'"
+    echo "    echo 'ip host video-d2k.fbcdn.net 157.240.2.35'"
     # чужие записи, которых трогать нельзя
     echo "    echo 'ip host example.com 9.9.9.9'"
     echo "    echo 'ip host not-4pda.to 9.9.9.9'"
@@ -75,6 +80,13 @@ cp "$REFRESH" "$tmp/opt/z2k-insta-ip-refresh.sh"
     echo 'exit 0'
 } > "$tmp/bin/ndmc"
 chmod +x "$tmp/bin/ndmc"
+cat > "$tmp/opt/.z2k-meta-media-owned" <<'PINS'
+scontent-test.cdninstagram.com 157.240.2.35
+video-d2k.fbcdn.net 157.240.2.35
+PINS
+export Z2K_D2K_PINS="$tmp/d2k.tsv"
+printf 'video-d2k.fbcdn.net\t157.240.2.35\n' > "$Z2K_D2K_PINS"
+d2k_filter=$(awk '/^_z2k_not_d2k_pins\(\) \{/,/^\}/' "$CLEANUP")
 
 : > "$tmp/ndmc.log"
 block=$(awk '/^# DNS-пины остальных доменов/,/^# Бинарь и его init-скрипт/' "$CLEANUP" \
@@ -82,7 +94,7 @@ block=$(awk '/^# DNS-пины остальных доменов/,/^# Бинар�
 [ -n "$block" ] || { bad "не нашёл блок удаления пинов в деинсталляторе"; echo; echo "PASSED: $PASS"; echo "FAILED: $FAIL"; exit 1; }
 
 PATH="$tmp/bin:$PATH" NDMC_LOG="$tmp/ndmc.log" ZAPRET2_DIR="$tmp/opt" \
-    sh -c "log_info() { :; }; log_skip() { :; }; _z2k_not_d2k_pins() { cat; }; _z2k_cfg_flag() { :; }; $block" >/dev/null 2>&1
+    sh -c "log_info() { :; }; log_skip() { :; }; $d2k_filter; _z2k_cfg_flag() { :; }; $block" >/dev/null 2>&1
 
 missed=""
 for h in $hosts; do
@@ -97,7 +109,7 @@ fi
 # Обе записи каждого домена, а не только первая: адреса переписывает
 # ежедневное обновление, и их на домен обычно несколько.
 n=$(grep -c '^no ip host' "$tmp/ndmc.log" 2>/dev/null || echo 0)
-want=$(( $(echo "$hosts" | wc -w | tr -d ' ') * 2 ))
+want=$(( $(echo "$hosts" | wc -w | tr -d ' ') * 2 + 1 ))
 if [ "$n" = "$want" ]; then
     ok "сняты все записи каждого домена ($n)"
 else
@@ -107,7 +119,7 @@ fi
 # --- 3. Чужое не трогаем ------------------------------------------------------
 # Совпадение по имени должно быть точным: not-4pda.to содержит 4pda.to как
 # подстроку, и подстрочный поиск снёс бы чужую запись.
-if grep -q 'example.com\|not-4pda\|whatsapp.*9.9.9.9' "$tmp/ndmc.log"; then
+if grep -Eq 'example.com|not-4pda|whatsapp.*9.9.9.9|scontent-test.*4.4.4.4|video-custom|video-d2k' "$tmp/ndmc.log"; then
     bad "деинсталлятор трогает чужие записи:"
     grep 'example.com\|not-4pda' "$tmp/ndmc.log" | head -3
 else
@@ -123,20 +135,18 @@ case "$_un" in
     *z2k-insta-ip-refresh.sh*) ok "обычное удаление читает список доменов оттуда же" ;;
     *) bad "uninstall_zapret2 не снимает пины Instagram/WhatsApp/4pda" ;;
 esac
-case "$_un" in
-    *'$3==h'*|*'$3 == h'*) ok "обычное удаление сверяет имя точно, не подстрокой" ;;
-    *) bad "в обычном удалении нет точного совпадения по имени — снесёт чужое" ;;
-esac
 
 # Execute the menu uninstall DNS block too; user WA addresses must survive.
 block=$(printf '%s\n' "$_un" | awk '/    # Записи Instagram и WhatsApp/,/    rm -f .*lists/ {if($0 !~ /    rm -f .*lists/) print}')
 : > "$tmp/ndmc.log"
 PATH="$tmp/bin:$PATH" NDMC_LOG="$tmp/ndmc.log" ZAPRET2_DIR="$tmp/opt" \
-    sh -c "_z2k_cfg_flag() { :; }; _z2k_not_d2k_pins() { cat; }; $block" >/dev/null 2>&1
-if grep -q 'whatsapp.*9.9.9.9' "$tmp/ndmc.log"; then
-    bad "обычное удаление снимает пользовательские WA-записи"
+    sh -c "_z2k_cfg_flag() { :; }; $d2k_filter; $block" >/dev/null 2>&1
+if grep -Eq 'example.com|not-4pda|whatsapp.*9.9.9.9|scontent-test.*4.4.4.4|video-custom|video-d2k' "$tmp/ndmc.log"; then
+    bad "обычное удаление снимает чужие записи"
+elif grep -Fxq 'no ip host scontent-test.cdninstagram.com 157.240.2.35' "$tmp/ndmc.log"; then
+    ok "обычное удаление снимает свою CDN-запись и сохраняет чужие"
 else
-    ok "оба пути удаления сохраняют пользовательские записи 9 VPS WA-имён"
+    bad "обычное удаление не снимает свою CDN-запись"
 fi
 
 # --- 5. Миграция снимает пины 4pda, которые прошил r-77.2 --------------------
