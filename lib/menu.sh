@@ -403,7 +403,7 @@ menu_instagram_dns() {
         IFS="$IFS_orig"
 
         if [ -r "$ZAPRET2_DIR/z2k-agh-sync.sh" ]; then
-            ZAPRET2_DIR="$ZAPRET2_DIR" sh "$ZAPRET2_DIR/z2k-agh-sync.sh" sync || \
+            env ZAPRET2_DIR="$ZAPRET2_DIR" sh "$ZAPRET2_DIR/z2k-agh-sync.sh" sync || \
                 print_warning "AGH: синхронизация не выполнена; см. agh-sync/last-result"
         fi
         if [ "$removed" -gt 0 ]; then

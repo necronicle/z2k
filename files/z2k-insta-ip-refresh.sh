@@ -226,7 +226,7 @@ filter_by_ranges() {
         NF==2 {
             v=ip2n($2); if (v<0) next
             for(i=1;i<=n;i++) if (int(v/span[i])==int(net[i]/span[i])) {print $1,$2;break}
-        }' "$@"
+        }'
 }
 
 # Read only exact requested names and dotted-decimal tokens from the flat VPS reply.
