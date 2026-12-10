@@ -129,6 +129,9 @@ func (p relayPath) dialTLS(ctx context.Context, _, addr string) (net.Conn, error
 	if err != nil {
 		return nil, &relayDialError{err}
 	}
+	if tcp, ok := conn.(*net.TCPConn); ok {
+		_ = tcp.SetNoDelay(true)
+	}
 	secure := tls.Client(conn, config)
 	if err = secure.HandshakeContext(ctx); err != nil {
 		conn.Close()

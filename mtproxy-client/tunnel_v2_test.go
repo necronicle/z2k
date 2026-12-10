@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/binary"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -32,10 +33,11 @@ type fakeRelay struct {
 	sessions atomic.Int32
 	recv     chan muxFrame
 	ready    chan struct{}
+	authID   chan []byte
 }
 
 func newFakeRelay(t *testing.T) *fakeRelay {
-	fr := &fakeRelay{t: t, window: 8192, recv: make(chan muxFrame, 1024), ready: make(chan struct{}, 8)}
+	fr := &fakeRelay{t: t, window: 8192, recv: make(chan muxFrame, 1024), ready: make(chan struct{}, 8), authID: make(chan []byte, 8)}
 	up := websocket.Upgrader{}
 	fr.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ws, err := up.Upgrade(w, r, nil)
@@ -97,6 +99,10 @@ func (fr *fakeRelay) serve(ws *websocket.Conn) {
 			fr.t.Errorf("nonce не вернулся")
 		}
 		ws.WriteMessage(websocket.BinaryMessage, encodeMuxFrame(0, muxINFO, []byte{infoAuthOK, 0, 0, 0, 0}))
+		select {
+		case fr.authID <- append([]byte(nil), f.Payload[:16]...):
+		default:
+		}
 		fr.proto.Store(2)
 	case muxAUTHID:
 		if len(f.Payload) != 88 {
@@ -498,5 +504,37 @@ func TestDataBeforeCloseIsDelivered(t *testing.T) {
 		if got != 3000 {
 			t.Fatalf("попытка %d: телефон получил %d байт из 3000 перед закрытием", i, got)
 		}
+	}
+}
+
+func TestRelayResponseAfterPhoneFIN(t *testing.T) {
+	fr := newFakeRelay(t)
+	tc := newTestClient(t, fr)
+	go tc.run()
+	waitReady(t, fr)
+	srv, phone := phonePair(t)
+	defer phone.Close()
+	st := open(t, tc, srv)
+
+	if _, err := phone.Write([]byte("request")); err != nil {
+		t.Fatal(err)
+	}
+	recvFrame(t, fr, muxDATA)
+	if err := phone.(*net.TCPConn).CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case f := <-fr.recv:
+		t.Fatalf("FIN closed stream before relay could respond: %#x", f.MsgType)
+	case <-time.After(100 * time.Millisecond):
+	}
+	fr.send(encodeMuxFrame(st.id, muxDATA, []byte("response")))
+	fr.send(encodeMuxFrame(st.id, muxCLOSE, nil))
+	if err := phone.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(phone)
+	if err != nil || string(got) != "response" {
+		t.Fatalf("response after FIN: %q, %v", got, err)
 	}
 }

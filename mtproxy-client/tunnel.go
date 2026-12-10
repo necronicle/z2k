@@ -9,6 +9,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"math/rand/v2"
 	"net"
@@ -172,12 +173,20 @@ type tunnelClient struct {
 	clockOffset atomic.Int64
 	retryAfter  atomic.Int64
 	window      atomic.Int64
+
+	general         atomic.Pointer[tunnelClient]
+	dcMap           atomic.Pointer[telegramDCMap]
+	generalPath     relayPath
+	generalIdentity *relayIdentity
 }
 
 type tunnelStream struct {
 	id          uint16
-	conn        *net.TCPConn
+	conn        net.Conn
 	client      *tunnelClient
+	writer      *wsWriter
+	done        chan struct{}
+	lastWrite   atomic.Int64
 	closeOnce   sync.Once
 	remoteClose atomic.Bool // set when relay initiated the close
 	semHeld     atomic.Bool // держим слот connectSem до CONNECT_OK/FAIL или закрытия
@@ -194,8 +203,8 @@ type tunnelStream struct {
 	recvUnacked atomic.Int64
 }
 
-func newTunnelStream(id uint16, conn *net.TCPConn, tc *tunnelClient) *tunnelStream {
-	return &tunnelStream{id: id, conn: conn, client: tc,
+func newTunnelStream(id uint16, conn net.Conn, tc *tunnelClient, writer *wsWriter) *tunnelStream {
+	return &tunnelStream{id: id, conn: conn, client: tc, writer: writer, done: make(chan struct{}),
 		outq: newByteQueue(phoneQueueBytes), creditWake: make(chan struct{}, 1)}
 }
 
@@ -214,6 +223,7 @@ func (s *tunnelStream) releaseSem() {
 
 func (s *tunnelStream) close() {
 	s.closeOnce.Do(func() {
+		close(s.done)
 		s.outq.close()
 		s.conn.Close()
 		s.client.streams.Delete(s.id)
@@ -222,15 +232,8 @@ func (s *tunnelStream) close() {
 		case s.creditWake <- struct{}{}:
 		default:
 		}
-		// Only send CLOSE if we initiated the close (not the relay)
 		if !s.remoteClose.Load() {
-			s.client.mu.Lock()
-			w := s.client.writer
-			s.client.mu.Unlock()
-			if w != nil {
-				frame := encodeMuxFrame(s.id, muxCLOSE, nil)
-				w.WriteMessage(websocket.BinaryMessage, frame)
-			}
+			_ = s.writer.WriteMessage(websocket.BinaryMessage, encodeMuxFrame(s.id, muxCLOSE, nil))
 		}
 		// Release connection semaphore
 		<-connSemaphore
@@ -263,19 +266,55 @@ func (s *tunnelStream) phoneWriter() {
 			s.close()
 			return
 		}
+		s.lastWrite.Store(int64(time.Since(streamClock)))
 		s.conn.SetDeadline(time.Now().Add(*connTimeout))
-		if tc.v2.Load() {
+		if tc.v2.Load() && !s.remoteClose.Load() {
 			consumed += int64(len(p))
-			if win := tc.window.Load(); win > 0 && consumed >= win/2 {
-				tc.mu.Lock()
-				w := tc.writer
-				tc.mu.Unlock()
-				if w != nil {
-					w.WriteMessage(websocket.BinaryMessage, encodeMuxFrame(s.id, muxWINDOW, encodeWindow(uint32(consumed))))
+			if win := tc.window.Load(); win > 0 && consumed >= max(1, win/2) {
+				if err := s.sendWindow(consumed); err != nil {
+					return
 				}
-				s.recvUnacked.Add(-consumed)
 				consumed = 0
 			}
+		}
+	}
+}
+
+func (s *tunnelStream) sendWindow(credit int64) error {
+	// A relay can use the credit as soon as it sees WINDOW. Account for it
+	// before writing and roll it back if the WebSocket write fails.
+	s.recvUnacked.Add(-credit)
+	err := s.writer.WriteMessage(websocket.BinaryMessage, encodeMuxFrame(s.id, muxWINDOW, encodeWindow(uint32(credit))))
+	if err != nil {
+		s.recvUnacked.Add(credit)
+		// A failed WebSocket write leaves the transport unusable. Reconnect
+		// instead of leaving peers blocked waiting for credit we never sent.
+		_ = s.writer.ws.Close()
+	}
+	return err
+}
+
+const streamFINGrace = 2 * time.Second
+
+var streamClock = time.Now()
+
+func (s *tunnelStream) waitAfterFIN() {
+	last := time.Since(streamClock)
+	timer := time.NewTimer(streamFINGrace)
+	defer timer.Stop()
+	for {
+		select {
+		case <-s.done:
+			return
+		case <-s.client.ctx.Done():
+			return
+		case <-timer.C:
+			last = max(last, time.Duration(s.lastWrite.Load()))
+			remaining := last + streamFINGrace - time.Since(streamClock)
+			if remaining <= 0 {
+				return
+			}
+			timer.Reset(remaining)
 		}
 	}
 }
@@ -445,6 +484,9 @@ func (tc *tunnelClient) connectEndpoint(endpoint string, id *relayIdentity) (*we
 	err := officialRelay.try(ctx, func(path relayPath) error {
 		var err error
 		ws, err = tc.connectEndpointVia(endpoint, id, &path)
+		if err == nil && tc.v2.Load() {
+			tc.generalPath, tc.generalIdentity = path, id
+		}
 		return err
 	})
 	return ws, err
@@ -758,13 +800,7 @@ func (tc *tunnelClient) streamReadLoop(stream *tunnelStream) {
 				stream.credit.Add(-int64(n))
 			}
 			frame := encodeMuxFrame(stream.id, muxDATA, buf[:n])
-			tc.mu.Lock()
-			w := tc.writer
-			tc.mu.Unlock()
-			if w == nil {
-				return
-			}
-			if werr := w.WriteMessage(websocket.BinaryMessage, frame); werr != nil {
+			if werr := stream.writer.WriteMessage(websocket.BinaryMessage, frame); werr != nil {
 				if *verbose {
 					log.Printf("[tunnel] stream %d WS write error: %v", stream.id, werr)
 				}
@@ -772,6 +808,9 @@ func (tc *tunnelClient) streamReadLoop(stream *tunnelStream) {
 			}
 		}
 		if err != nil {
+			if errors.Is(err, io.EOF) {
+				stream.waitAfterFIN()
+			}
 			return
 		}
 	}
@@ -788,6 +827,7 @@ func (tc *tunnelClient) run() {
 		default:
 		}
 
+		tc.generalIdentity = nil
 		ws, err := tc.connectTunnelWS()
 		if errors.Is(err, errNotRegistered) {
 			// Не отказ сети и не повод раскручивать backoff до двух минут:
@@ -813,75 +853,10 @@ func (tc *tunnelClient) run() {
 			}
 		}
 
-		tc.mu.Lock()
-		tc.ws = ws
-		tc.writer = &wsWriter{ws: ws}
-		tc.mu.Unlock()
-		if n := tc.dropped.Swap(0); n > 0 {
-			log.Printf("[tunnel] WS поднят; пока его не было, отброшено соединений: %d", n)
-		}
-		tc.dropLogged.Store(false)
-
 		connectedAt := time.Now()
-
-		// Keepalive: ping every 30s (symmetric with server)
-		wsDone := make(chan struct{})
-		pingDone := make(chan struct{})
-		go func() {
-			defer close(pingDone)
-			ticker := time.NewTicker(wsPingInterval)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-ticker.C:
-					tc.mu.Lock()
-					w := tc.writer
-					tc.mu.Unlock()
-					if w != nil {
-						if err := w.WriteControl(websocket.PingMessage, nil, time.Now().Add(5*time.Second)); err != nil {
-							if *verbose {
-								log.Printf("[tunnel] ping failed: %v", err)
-							}
-							_ = ws.Close()
-							return
-						}
-					}
-				case <-wsDone:
-					return
-				case <-tc.ctx.Done():
-					return
-				}
-			}
-		}()
-
-		// Read loop blocks until WS disconnects
-		tc.readLoop(ws)
-
-		// WS disconnected — signal ping goroutine, close all streams
-		close(wsDone)
-		log.Printf("[tunnel] WS disconnected, closing all streams")
-		tc.mu.Lock()
-		tc.ws = nil
-		tc.writer = nil
-		tc.mu.Unlock()
-		ws.Close()
-		tc.closeAllStreams()
-
-		// Drain connect semaphore — pending CONNECTs died with the WS
-		for {
-			select {
-			case <-tc.connectSem:
-			default:
-				goto drained
-			}
-		}
-	drained:
-
-		// Wait for ping goroutine
-		select {
-		case <-pingDone:
-		case <-time.After(2 * time.Second):
-		}
+		stopGeneral := tc.startGeneralTunnel()
+		tc.serveSession(ws)
+		stopGeneral()
 
 		// Per-install auth keeps dying fast → RE-REGISTER, never fall back.
 		//
@@ -940,6 +915,67 @@ func (tc *tunnelClient) run() {
 	}
 }
 
+func (tc *tunnelClient) serveSession(ws *websocket.Conn) {
+	tc.mu.Lock()
+	tc.ws = ws
+	tc.writer = &wsWriter{ws: ws}
+	tc.mu.Unlock()
+	if n := tc.dropped.Swap(0); n > 0 {
+		log.Printf("[tunnel] WS поднят; пока его не было, отброшено соединений: %d", n)
+	}
+	tc.dropLogged.Store(false)
+
+	// Keepalive: ping every 30s (symmetric with server)
+	wsDone := make(chan struct{})
+	pingDone := make(chan struct{})
+	go func() {
+		defer close(pingDone)
+		ticker := time.NewTicker(wsPingInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				tc.mu.Lock()
+				w := tc.writer
+				tc.mu.Unlock()
+				if w != nil {
+					if err := w.WriteControl(websocket.PingMessage, nil, time.Now().Add(5*time.Second)); err != nil {
+						if *verbose {
+							log.Printf("[tunnel] ping failed: %v", err)
+						}
+						_ = ws.Close()
+						return
+					}
+				}
+			case <-wsDone:
+				return
+			case <-tc.ctx.Done():
+				_ = ws.Close()
+				return
+			}
+		}
+	}()
+
+	// Read loop blocks until WS disconnects
+	tc.readLoop(ws)
+
+	// WS disconnected — signal ping goroutine, close all streams
+	close(wsDone)
+	log.Printf("[tunnel] WS disconnected, closing all streams")
+	tc.mu.Lock()
+	tc.ws = nil
+	tc.writer = nil
+	tc.mu.Unlock()
+	ws.Close()
+	tc.closeAllStreams()
+
+	// Wait for ping goroutine
+	select {
+	case <-pingDone:
+	case <-time.After(2 * time.Second):
+	}
+}
+
 // handleTunnelConn handles a new TCP connection by creating a mux stream.
 func (tc *tunnelClient) handleTunnelConn(clientConn *net.TCPConn) {
 	clientConn.SetNoDelay(true)
@@ -977,6 +1013,56 @@ func (tc *tunnelClient) handleTunnelConn(clientConn *net.TCPConn) {
 // стрим, берёт слот connectSem и шлёт CONNECT. Отдельно, чтобы тесты могли
 // обойти SO_ORIGINAL_DST.
 func (tc *tunnelClient) openStream(clientConn *net.TCPConn, origIP net.IP, origPort int) {
+	if general := tc.general.Load(); general != nil && tc.dcMap.Load().matches(origIP, origPort, time.Now()) {
+		if general.tryOpenStream(clientConn, origIP, origPort, false) {
+			return
+		}
+	}
+	if tc.tryOpenStream(clientConn, origIP, origPort, true) {
+		return
+	}
+	if !tc.ready() {
+		tc.dropped.Add(1)
+		if tc.dropLogged.CompareAndSwap(false, true) {
+			log.Printf("[tunnel] WS не поднят — входящие соединения отбрасываются (причина выше)")
+		}
+	}
+	clientConn.Close()
+	<-connSemaphore
+}
+
+// tryOpenStream returns false before taking ownership if this session is unavailable.
+func (tc *tunnelClient) tryOpenStream(clientConn net.Conn, origIP net.IP, origPort int, waitForSlot bool) bool {
+	tc.mu.Lock()
+	w := tc.writer
+	tc.mu.Unlock()
+	if w == nil {
+		return false
+	}
+
+	if waitForSlot {
+		select {
+		case tc.connectSem <- struct{}{}:
+		case <-tc.ctx.Done():
+			return false
+		case <-time.After(10 * time.Second):
+			log.Printf("[tunnel] CONNECT throttled (timeout)")
+			return false
+		}
+	} else {
+		select {
+		case tc.connectSem <- struct{}{}:
+		default:
+			return false
+		}
+	}
+
+	tc.mu.Lock()
+	if tc.writer != w || tc.ctx.Err() != nil {
+		tc.mu.Unlock()
+		<-tc.connectSem
+		return false
+	}
 	// Allocate stream ID — skip IDs still in use (prevents wrap-around collision)
 	var streamID uint16
 	idFound := false
@@ -989,54 +1075,19 @@ func (tc *tunnelClient) openStream(clientConn *net.TCPConn, origIP net.IP, origP
 		}
 	}
 	if !idFound {
+		tc.mu.Unlock()
+		<-tc.connectSem
 		log.Printf("[tunnel] stream ID exhaustion, dropping connection from %s", clientConn.RemoteAddr())
-		clientConn.Close()
-		<-connSemaphore
-		return
+		return false
 	}
 
-	tc.mu.Lock()
-	w := tc.writer
-	tc.mu.Unlock()
-	if w == nil {
-		// СТРОКА НА КАЖДОЕ СОЕДИНЕНИЕ УБИВАЛА ДИАГНОСТИКУ.
-		//
-		// Пока WS не поднят, клиент телеграма ломится непрерывно: он видит
-		// завершённый TCP-хендшейк и мгновенный обрыв, то есть отказ НЕ на SYN,
-		// и своего бэкоффа у него не наступает. Получались сотни строк
-		// «dropping stream N» в секунду — а причина («регистрация не удалась:
-		// ...») печатается раз в ~40 с. Сторож поверх этого затирал лог каждые
-		// три минуты, и в отчёте у человека оставались одни дропы без причины.
-		// Диагноз приходилось ставить по тому, чего в логе НЕТ.
-		//
-		// Теперь громко сообщаем только СМЕНУ состояния и раз в минуту — сводку.
-		tc.dropped.Add(1)
-		if tc.dropLogged.CompareAndSwap(false, true) {
-			log.Printf("[tunnel] WS не поднят — входящие соединения отбрасываются (причина выше)")
-		}
-		clientConn.Close()
-		<-connSemaphore
-		return
-	}
-
-	stream := newTunnelStream(streamID, clientConn, tc)
+	stream := newTunnelStream(streamID, clientConn, tc, w)
+	stream.semHeld.Store(true)
 	tc.streams.Store(streamID, stream)
+	tc.mu.Unlock()
 
 	if *verbose {
 		log.Printf("[tunnel] stream %d: %s -> %s:%d", streamID, clientConn.RemoteAddr(), origIP, origPort)
-	}
-
-	// Bound in-flight requests, not TCP SYNs: the relay applies per-install,
-	// per-destination dial limits. Six global slots included the whole WSS
-	// round trip and discarded legitimate bursts before they reached the relay.
-	select {
-	case tc.connectSem <- struct{}{}:
-		stream.semHeld.Store(true)
-	case <-time.After(10 * time.Second):
-		log.Printf("[tunnel] stream %d CONNECT throttled (timeout)", streamID)
-		stream.remoteClose.Store(true)
-		stream.close()
-		return
 	}
 
 	// Send CONNECT frame
@@ -1046,10 +1097,11 @@ func (tc *tunnelClient) openStream(clientConn *net.TCPConn, origIP net.IP, origP
 		log.Printf("[tunnel] stream %d CONNECT write error: %v", streamID, err)
 		stream.remoteClose.Store(true)
 		stream.close()
-		return
+		return true
 	}
 
 	// streamReadLoop starts when CONNECT_OK is received in readLoop
+	return true
 }
 
 // newTunnelClient keeps production and integration tests on the same defaults.
@@ -1125,16 +1177,12 @@ func runTunnel() error {
 	go tc.run()
 	go tc.routeRefreshLoop()
 
-	// Wait for first WS connection before accepting TCP — prevents burst
-	// of connections hitting a not-yet-ready Worker
-	for i := 0; i < 100; i++ {
-		tc.mu.Lock()
-		w := tc.writer
-		tc.mu.Unlock()
-		if w != nil {
-			break
-		}
+	// Дождаться основной сессии перед запуском слушателей.
+	for i := 0; i < 100 && !tc.ready(); i++ {
 		time.Sleep(100 * time.Millisecond)
+	}
+	if tc.tunnelURL == "wss://"+relayName+"/ws" {
+		go tc.telegramDCMapLoop()
 	}
 
 	// Сводка раз в минуту, пока WS лежит. Одной строки при падении мало:
