@@ -973,17 +973,14 @@ kmod_ndms
     # Скрипт z2k-insta-ip-refresh.sh использует `openssl dgst -sha256 -hmac`
     # для подписи запросов к VPS /resolve endpoint. README отправляет
     # ставить только libopenssl (runtime). Без CLI z2k в целом работает,
-    # только Instagram-IP не подтягиваются с VPS — юзер сидит на shipped
-    # дефолтах (деградация, не отказ). Поэтому НЕ critical: tolerant
-    # error handling, warning при ошибке, install продолжается.
+    # основной /resolve работает, недоступен лишь подписанный резервный запрос.
     if ! opkg list-installed | grep -q "^openssl-util "; then
         print_info "Ставим openssl-util (для VPS-refresh Instagram-IP)..."
         z2k_opkg update >/dev/null 2>&1
         if z2k_opkg install openssl-util >/dev/null 2>&1; then
             print_success "openssl-util установлен"
         else
-            print_warning "openssl-util не установился — Instagram-IP не будет обновляться с VPS"
-            print_warning "(z2k работает, страдает только периодическое обновление инста-edges)"
+            print_warning "openssl-util не установился — резервный резолвер Meta недоступен"
         fi
     else
         print_success "openssl-util уже установлен"
@@ -1467,7 +1464,8 @@ step_build_zapret2() {
                          lists/autohostlist-domains.txt \
                          ipset/zapret-hosts-user-exclude.txt \
                          webpanel/port webpanel/bind webpanel/bind6 \
-                         extra_strats/cache/autocircular/state.tsv .z2k-relay-id .z2k-meta-media-owned; do
+                         extra_strats/cache/autocircular/state.tsv .z2k-relay-id \
+                         .z2k-meta-media-owned .z2k-meta-dns-status; do
                 [ -e "$_rescued/$_item" ] || continue
                 [ -e "$ZAPRET2_DIR/$_item" ] && continue
                 mkdir -p "$(dirname "$ZAPRET2_DIR/$_item")" 2>/dev/null
@@ -1511,9 +1509,10 @@ step_build_zapret2() {
             [ ! -d "$ZAPRET2_DIR/agh-sync/lock" ] || die "AGH sync выполняется; повторите установку после завершения"
             cp -pR "$ZAPRET2_DIR/agh-sync" "$backup_tmp/agh-sync" || die "Не удалось сохранить AGH ownership"
         fi
-        if [ -f "$ZAPRET2_DIR/.z2k-meta-media-owned" ]; then
-            cp -p "$ZAPRET2_DIR/.z2k-meta-media-owned" "$backup_tmp/.z2k-meta-media-owned" || die "Не удалось сохранить список DNS-записей CDN"
-        fi
+        for _item in .z2k-meta-media-owned .z2k-meta-dns-status; do
+            [ -f "$ZAPRET2_DIR/$_item" ] || continue
+            cp -p "$ZAPRET2_DIR/$_item" "$backup_tmp/$_item" || die "Не удалось сохранить состояние Meta DNS"
+        done
         # Config (содержит GAME_WARP_ENABLED, POLICY_* и др.) — critical
         # user state. Backup идёт ДО mv старого дерева; если config есть, но
         # скопировать не удалось — abort, иначе commit (delete old) безвозвратно
@@ -3824,31 +3823,45 @@ HOOK
 # is unreachable; z2k-insta-ip-refresh.sh layers live IPs on top afterwards.
 # SINGLE source of truth for these records — shared by step_finalize (fresh
 # install) and the [I] menu restore path (lib/menu.sh menu_instagram_dns).
-# Pure add (no presence guard) — callers gate on whether records already exist.
+# Record only pins this invocation adds; an existing identical pair belongs to its owner.
 z2k_instagram_dns_add_fallback() {
+    local running host ip changed=0 failed=0
     command -v ndmc >/dev/null 2>&1 || return 1
-    LD_LIBRARY_PATH= ndmc -c "ip host instagram.com 157.240.9.174" 2>/dev/null
-    LD_LIBRARY_PATH= ndmc -c "ip host www.instagram.com 157.240.9.174" 2>/dev/null
-    LD_LIBRARY_PATH= ndmc -c "ip host graph.instagram.com 157.240.0.63" 2>/dev/null
-    # 157.240.253.63 стоял здесь (api и c10r) до 09.12.2026 и к тому времени
-    # умер: три пробы подряд кончились таймаутом, при живых соседях по затравке.
-    # Держался он по той же причине, что и 157.240.214.63 до 16.09.2026: пока
-    # затравка не менялась, адрес переезжал из релиза в релиз. Теперь оба имени
-    # ведут на узел, который VPS отдаёт первым и который замерен живым.
-    LD_LIBRARY_PATH= ndmc -c "ip host api.instagram.com 57.144.248.192" 2>/dev/null
-    LD_LIBRARY_PATH= ndmc -c "ip host i.instagram.com 57.144.248.192" 2>/dev/null
-    LD_LIBRARY_PATH= ndmc -c "ip host instagram.c10r.instagram.com 57.144.248.192" 2>/dev/null
-    LD_LIBRARY_PATH= ndmc -c "ip host static.cdninstagram.com 57.144.112.192" 2>/dev/null
-    LD_LIBRARY_PATH= ndmc -c "ip host scontent.cdninstagram.com 57.144.112.192" 2>/dev/null
-    LD_LIBRARY_PATH= ndmc -c "ip host static.xx.fbcdn.net 57.144.244.128" 2>/dev/null
-    LD_LIBRARY_PATH= ndmc -c "ip host scontent.xx.fbcdn.net 57.144.244.128" 2>/dev/null
-    LD_LIBRARY_PATH= ndmc -c "ip host web.whatsapp.com 57.144.249.32" 2>/dev/null
-    LD_LIBRARY_PATH= ndmc -c "ip host www.whatsapp.com 57.144.249.32" 2>/dev/null
-    LD_LIBRARY_PATH= ndmc -c "ip host scontent.whatsapp.net 57.144.245.32" 2>/dev/null
-    LD_LIBRARY_PATH= ndmc -c "ip host graph.whatsapp.com 57.144.249.32" 2>/dev/null
-    LD_LIBRARY_PATH= ndmc -c "ip host v.whatsapp.com 57.144.249.32" 2>/dev/null
-    LD_LIBRARY_PATH= ndmc -c "system configuration save" 2>/dev/null
-    return 0
+    running=$(LD_LIBRARY_PATH= ndmc -c "show running-config" 2>/dev/null) || return 1
+    [ -n "$running" ] || return 1
+    while read -r host ip; do
+        if printf '%s\n' "$running" | awk -v h="$host" -v ip="$ip" '
+            $1=="ip" && $2=="host" && $3==h && $4==ip {found=1}
+            END {exit !found}'; then
+            continue
+        fi
+        if LD_LIBRARY_PATH= ndmc -c "ip host $host $ip" 2>/dev/null; then
+            changed=1
+            printf '%s %s\n' "$host" "$ip" >> "$ZAPRET2_DIR/.z2k-meta-media-owned" || failed=1
+        else
+            failed=1
+        fi
+    done <<'META_SEEDS'
+instagram.com 157.240.9.174
+www.instagram.com 157.240.9.174
+graph.instagram.com 157.240.0.63
+api.instagram.com 57.144.248.192
+i.instagram.com 57.144.248.192
+instagram.c10r.instagram.com 57.144.248.192
+static.cdninstagram.com 57.144.112.192
+scontent.cdninstagram.com 57.144.112.192
+static.xx.fbcdn.net 57.144.244.128
+scontent.xx.fbcdn.net 57.144.244.128
+web.whatsapp.com 57.144.249.32
+www.whatsapp.com 57.144.249.32
+scontent.whatsapp.net 57.144.245.32
+graph.whatsapp.com 57.144.249.32
+v.whatsapp.com 57.144.249.32
+META_SEEDS
+    if [ "$changed" = 1 ]; then
+        LD_LIBRARY_PATH= ndmc -c "system configuration save" 2>/dev/null || failed=1
+    fi
+    return "$failed"
 }
 
 step_finalize() {
@@ -3869,9 +3882,11 @@ step_finalize() {
     if [ -d "$Z2K_UPGRADE_BACKUP/agh-sync" ] && [ ! -d "$ZAPRET2_DIR/agh-sync" ]; then
         cp -pR "$Z2K_UPGRADE_BACKUP/agh-sync" "$ZAPRET2_DIR/agh-sync" || return 1
     fi
-    if [ -f "$Z2K_UPGRADE_BACKUP/.z2k-meta-media-owned" ] && [ ! -f "$ZAPRET2_DIR/.z2k-meta-media-owned" ]; then
-        cp -p "$Z2K_UPGRADE_BACKUP/.z2k-meta-media-owned" "$ZAPRET2_DIR/.z2k-meta-media-owned" || return 1
-    fi
+    local _meta_state
+    for _meta_state in .z2k-meta-media-owned .z2k-meta-dns-status; do
+        [ -f "$Z2K_UPGRADE_BACKUP/$_meta_state" ] && [ ! -f "$ZAPRET2_DIR/$_meta_state" ] || continue
+        cp -p "$Z2K_UPGRADE_BACKUP/$_meta_state" "$ZAPRET2_DIR/$_meta_state" || return 1
+    done
     local backup_tmp_early="$Z2K_UPGRADE_BACKUP"
     if [ "$Z2K_AUTO_UPDATE" = "1" ] && [ -f "$backup_tmp_early/config" ] && [ -f "$ZAPRET2_DIR/config" ]; then
         local _flag_backup_early="$backup_tmp_early/feature-flags-late.txt"
@@ -4151,8 +4166,8 @@ step_finalize() {
         # не подтвердилось: блокировка идёт по диапазону адресов, а не по имени.
         # Всё, что резолвится в 157.240.x, из РФ глухо, а 57.144/57.145 отвечают,
         # и Мета отдаёт то один диапазон, то другой. Эти два хоста теперь ведёт
-        # z2k-insta-ip-refresh.sh: он берёт зарубежный резолв, пробует каждый
-        # адрес живым запросом и прописывает тот, что ответил.
+        # z2k-insta-ip-refresh.sh: он берёт свежие адреса из зарубежного резолва
+        # и принимает только IPv4 из диапазонов Meta.
         # Мобильные точки (g/mmg/static/…whatsapp.net) как шли через релей, так и идут.
         local relay_unpin="static.ticketmaster.com js.ticketmaster.com media.ticketmaster.com s1.ticketm.net media.ticketm.net spon.ticketmaster.net prismic-images.tmol.io mapsapi.tmol.io venue.tmol.co ticketmaster.com www.ticketmaster.com app.ticketmaster.com api.ticketmaster.com auth.ticketmaster.com identity.ticketmaster.com checkout.ticketmaster.com checkout.prod.ticketmaster.com secure-entry.ticketmaster.com my.ticketmaster.com pubapi.ticketmaster.com help.ticketmaster.com blog.ticketmaster.com legal.ticketmaster.com travel.ticketmaster.com privacy.ticketmaster.com business.ticketmaster.com offeradapter.ticketmaster.com rsvp.ticketmaster.com fan-wallet.ticketmaster.com developer.ticketmaster.com"
         z2k_whatsapp_pins install || return 1
@@ -4568,11 +4583,11 @@ step_finalize() {
     #
     # trap '' HUP обязателен: установщик вот-вот завершится, а busybox ash шлёт
     # фоновым детям SIGHUP при выходе родителя — без него задача умрёт на
-    # середине проб. Тот же приём, что у фоновых задач веб-панели.
+    # середине обновления. Тот же приём, что у фоновых задач веб-панели.
     #
     # Стдин закрыт и вывод отвязан: иначе фоновый процесс держал бы открытым
     # конвейер установщика, и вызывающий (веб-панель, auto-update) не увидел бы
-    # завершения, пока не досчитаются все пробы.
+    # завершения, пока не закончится обновление.
     if [ -x "${ZAPRET2_DIR}/z2k-insta-ip-refresh.sh" ]; then
         (
             trap "" HUP
@@ -5846,7 +5861,7 @@ uninstall_zapret2() {
                 for(i=1;i<=n;i++) if(h[i] !~ /^(static|mmg|pps)\.whatsapp\.net$/) builtin[h[i]]=1
             }
             FILENAME==ARGV[1] {
-                if(NF==2 && $1 ~ /^(scontent-|video-)[a-z0-9.-]*\.(cdninstagram\.com|fbcdn\.net|whatsapp\.net)$/)
+                if(NF==2 && length($1)<=253 && $1 ~ /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)*(instagram\.com|cdninstagram\.com|fbcdn\.net|whatsapp\.(com|net))$/)
                     media[$1 SUBSEP $2]=1
                 next
             }

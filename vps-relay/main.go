@@ -571,25 +571,31 @@ func makeSessionID() string {
 // 8.6.112.0 и 8.47.69.0; замер после снятия — те же адреса отвечают за 100 мс.
 // Держать домен в аллоулисте ради временного блока смысла нет: пины пришлось
 // бы обновлять ежедневно, а без них сайт открывается сам.
-var instaApex = map[string]bool{
-	"static.xx.fbcdn.net":   true,
-	"scontent.xx.fbcdn.net": true,
-	"instagram.com":         true,
-	"cdninstagram.com":      true,
-	"whatsapp.com":          true,
-	"whatsapp.net":          true,
-}
-var instaSuffixes = []string{".instagram.com", ".cdninstagram.com", ".whatsapp.com", ".whatsapp.net"}
+var metaZones = []string{"instagram.com", "cdninstagram.com", "fbcdn.net", "whatsapp.com", "whatsapp.net"}
 
 func isInstaHost(h string) bool {
 	h = strings.ToLower(strings.TrimSuffix(h, "."))
-	if h == "redirector.googlevideo.com" || instaApex[h] {
+	if h == "redirector.googlevideo.com" {
 		return true
 	}
-	for _, suf := range instaSuffixes {
-		if strings.HasSuffix(h, suf) {
-			return true
+	if len(h) > 253 {
+		return false
+	}
+	for _, zone := range metaZones {
+		if h != zone && !strings.HasSuffix(h, "."+zone) {
+			continue
 		}
+		for _, label := range strings.Split(h, ".") {
+			if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+				return false
+			}
+			for _, c := range label {
+				if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+					return false
+				}
+			}
+		}
+		return true
 	}
 	return false
 }
@@ -605,10 +611,7 @@ var publicResolvers = []string{"8.8.8.8:53", "1.1.1.1:53", "9.9.9.9:53"}
 // resolveV4Union собирает IPv4-адреса хоста у системного резолвера и у
 // нескольких публичных, объединяя ответы.
 //
-// Объединение, а не «первый непустой», намеренно: роутер потом сам проверяет
-// каждый адрес живым запросом и берёт тот, что ответил. Наша задача — дать ему
-// выбор, а не выбрать за него: отсюда, из Европы, «живой» и «живой из РФ» это
-// разные вещи, и решить это здесь нельзя в принципе.
+// Роутер ограничивает результат для имён Meta диапазонами Meta.
 func resolveV4Union(parent context.Context, host string) []string {
 	return collectResolveV4(parent, host, func(ctx context.Context, host, addr string) ([]string, error) {
 		if addr == "" {

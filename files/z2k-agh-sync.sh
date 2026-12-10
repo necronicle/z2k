@@ -131,7 +131,7 @@ if [ "$MODE" != remove ]; then
         BEGIN {n=split(hosts,h," ");for(i=1;i<=n;i++)own[h[i]]=1}
         FILENAME==ARGV[1] { if(NF==2) foreign[$1 SUBSEP $2]=1; next }
         FILENAME==ARGV[2] {
-            if(NF==2 && $1 ~ /^(scontent-|video-)[a-z0-9.-]*\.(cdninstagram\.com|fbcdn\.net|whatsapp\.net)$/)
+            if(NF==2 && length($1)<=253 && $1 ~ /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)*(instagram\.com|cdninstagram\.com|fbcdn\.net|whatsapp\.(com|net))$/)
                 media[$1 SUBSEP $2]=1
             next
         }

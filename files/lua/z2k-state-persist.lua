@@ -590,7 +590,20 @@ end
 -- Feed the Instagram refresh from SNI already recognized by nfqws2.
 local meta_hosts_file = os.getenv("Z2K_META_HOSTS_FILE")
 local meta_process_id = _G.getpid
-local meta_hosts = {}
+local meta_hosts, meta_app_seen = {}, {}
+local meta_builtin = {}
+for host in ([[instagram.com www.instagram.com graph.instagram.com api.instagram.com
+  i.instagram.com instagram.c10r.instagram.com static.cdninstagram.com scontent.cdninstagram.com
+  static.xx.fbcdn.net scontent.xx.fbcdn.net web.whatsapp.com www.whatsapp.com
+  scontent.whatsapp.net graph.whatsapp.com v.whatsapp.com static.whatsapp.net
+  mmg.whatsapp.net pps.whatsapp.net]]):gmatch("%S+") do
+  meta_builtin[host] = true
+end
+local meta_app_slots = {
+  ["test-gateway.instagram.com"] = 1,
+  ["i-fallback.instagram.com"] = 2,
+  ["graph-fallback.instagram.com"] = 3,
+}
 local meta_hosts_dirty, meta_hosts_pending
 
 local function publish_meta_hosts()
@@ -598,7 +611,12 @@ local function publish_meta_hosts()
   local tmp = meta_hosts_file .. ".tmp." .. meta_process_id()
   local f = io.open(tmp, "w")
   if not f then return end
-  local wrote = f:write(table.concat(meta_hosts, "\n"), "\n")
+  local names = {}
+  for i = 1, 3 do
+    if meta_app_seen[i] then names[#names + 1] = meta_app_seen[i] end
+  end
+  for _, host in ipairs(meta_hosts) do names[#names + 1] = host end
+  local wrote = f:write(table.concat(names, "\n"), "\n")
   local closed = f:close()
   if wrote and closed and os.rename(tmp, meta_hosts_file) then
     meta_hosts_dirty = false
@@ -607,13 +625,15 @@ local function publish_meta_hosts()
   end
 end
 
-local function meta_media_name(host)
+local function meta_observed_name(host)
   if type(host) ~= "string" or #host > 253 then return nil end
   host = host:lower()
-  if not (host:sub(1, 9) == "scontent-" or host:sub(1, 6) == "video-") then return nil end
-  if not (host:match("%.cdninstagram%.com$") or host:match("%.fbcdn%.net$")
-       or host:match("%.whatsapp%.net$")) then return nil end
-  if host:find("[^a-z0-9.%-]") or host:find("..", 1, true) then return nil end
+  if meta_builtin[host] then return nil end
+  local zone = "." .. host
+  if not (zone:match("%.instagram%.com$") or zone:match("%.cdninstagram%.com$")
+       or zone:match("%.fbcdn%.net$") or zone:match("%.whatsapp%.com$")
+       or zone:match("%.whatsapp%.net$")) then return nil end
+  if host:find("[^a-z0-9.%-]") or host:find("..", 1, true) or host:sub(1, 1) == "." then return nil end
   for label in host:gmatch("[^.]+") do
     if #label > 63 or label:sub(1, 1) == "-" or label:sub(-1) == "-" then return nil end
   end
@@ -625,19 +645,28 @@ local function observe_meta_host(desync)
   if not track or track.hostname_is_ip or not desync.outgoing then return end
   local payload = desync.l7payload
   if payload ~= "tls_client_hello" and payload ~= "quic_initial" then return end
-  local host = meta_media_name(track.hostname)
+  local host = meta_observed_name(track.hostname)
   if not host then return end
 
   -- Match D2K's insertion order. Retransmissions of a retained name do not
   -- move it or trigger another write.
-  local retained = false
-  for _, name in ipairs(meta_hosts) do
-    if host == name then retained = true; break end
-  end
-  if not retained then
-    table.insert(meta_hosts, 1, host)
-    meta_hosts[6] = nil
-    meta_hosts_dirty = true
+  local slot = meta_app_slots[host]
+  if slot then
+    if not meta_app_seen[slot] then
+      meta_app_seen[slot] = host
+      meta_hosts_dirty = true
+    end
+  else
+    local retained = false
+    for _, name in ipairs(meta_hosts) do
+      if host == name then retained = true; break end
+    end
+    if not retained then
+      table.insert(meta_hosts, 1, host)
+      -- The VPS accepts 32 names: 18 built-ins, 3 app slots, 11 recent names.
+      meta_hosts[12] = nil
+      meta_hosts_dirty = true
+    end
   end
   if meta_hosts_dirty and not meta_hosts_pending then
     timer_set("z2k_meta_hosts", publish_meta_hosts, 1000, true)

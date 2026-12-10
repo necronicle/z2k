@@ -16,10 +16,13 @@ func TestRedirectorExactAllowlist(t *testing.T) {
 	}
 }
 
-func TestFbcdnExactAllowlist(t *testing.T) {
+func TestMetaZoneAllowlist(t *testing.T) {
 	for host, want := range map[string]bool{
 		"static.xx.fbcdn.net": true, "scontent.xx.fbcdn.net": true,
-		"xx.fbcdn.net": false, "other.xx.fbcdn.net": false, "static.xx.fbcdn.net.example.org": false,
+		"xx.fbcdn.net": true, "other.xx.fbcdn.net": true, "static.xx.fbcdn.net.example.org": false,
+		"test-gateway.instagram.com": true, "edge.whatsapp.com": true, "edge.whatsapp.net": true,
+		"image.cdninstagram.com": true, "otherinstagram.com": false,
+		"-bad.instagram.com": false, "bad..fbcdn.net": false, "bad-.whatsapp.net": false,
 	} {
 		if isInstaHost(host) != want {
 			t.Errorf("isInstaHost(%q), want %v", host, want)

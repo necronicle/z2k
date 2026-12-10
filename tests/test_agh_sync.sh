@@ -111,13 +111,13 @@ assert_same "$SB/original" "$SB/agh.yaml" 'uninstall lost foreign elements'
 echo 'PASS: writes all pins, preserves user, idempotent, removes owned only'
 reset_case
 cat >> "$SB/pins" <<'PINS'
-ip host scontent-test.cdninstagram.com 157.240.2.35
-ip host scontent-test.cdninstagram.com 4.4.4.4
+ip host edge-meta.cdninstagram.com 157.240.2.35
+ip host edge-meta.cdninstagram.com 4.4.4.4
 ip host video-custom.fbcdn.net 5.5.5.5
 PINS
-printf 'scontent-test.cdninstagram.com 157.240.2.35\n' > "$ZAPRET2_DIR/.z2k-meta-media-owned"
+printf 'edge-meta.cdninstagram.com 157.240.2.35\n' > "$ZAPRET2_DIR/.z2k-meta-media-owned"
 run
-awk '$1 == "scontent-test.cdninstagram.com" { print $2 }' "$SB/state/owned" > "$SB/media-rewrites"
+awk '$1 == "edge-meta.cdninstagram.com" { print $2 }' "$SB/state/owned" > "$SB/media-rewrites"
 printf '157.240.2.35\n' > "$SB/expected"
 assert_same "$SB/expected" "$SB/media-rewrites" 'AGH did not mirror the exact owned media pair'
 if grep -q 'domain: video-custom.fbcdn.net$' "$SB/agh.yaml"; then echo 'FAIL: unexpected record: domain: video-custom.fbcdn.net$'; exit 1; fi
@@ -214,7 +214,6 @@ cp "$ROOT/files/z2k-agh-sync.sh" "$ROOT/files/z2k-agh-rewrites.awk" "$SB/z2k/"
 cat > "$SB/bin/openssl" <<'STUB'
 #!/bin/sh
 case "$*" in
-    s_client*'-verify_hostname instagram.com '*) printf 'Verification: OK\n' >&2 ;;
     s_client*) exit 1 ;;
     *) cat >/dev/null; printf 'signature= abc123\n' ;;
 esac
@@ -235,14 +234,14 @@ LOG_FILE="$SB/refresh.log" "${Z2K_TEST_SH:-sh}" "$SB/z2k/z2k-insta-ip-refresh.sh
 assert_same "$SB/service-before" "$SB/service.log" 'unchanged refresh restarted AGH'
 echo 'PASS: real unchanged refresher synchronizes AGH and shares/relinquishes lock'
 cat >> "$SB/pins" <<'PINS'
-ip host scontent-test.cdninstagram.com 157.240.2.35
-ip host scontent-test.cdninstagram.com 4.4.4.4
+ip host edge-meta.cdninstagram.com 157.240.2.35
+ip host edge-meta.cdninstagram.com 4.4.4.4
 ip host video-test.whatsapp.net 157.240.2.35
 ip host video-d2k.fbcdn.net 157.240.2.35
 ip host custom.instagram.com 5.5.5.5
 PINS
 cat > "$ZAPRET2_DIR/.z2k-meta-media-owned" <<'PINS'
-scontent-test.cdninstagram.com 157.240.2.35
+edge-meta.cdninstagram.com 157.240.2.35
 video-test.whatsapp.net 157.240.2.35
 video-d2k.fbcdn.net 157.240.2.35
 PINS
@@ -270,11 +269,11 @@ grep -q 'domain: web.whatsapp.com$' "$SB/agh.yaml"
 grep -q 'domain: crashlogs.whatsapp.net$' "$SB/agh.yaml"
 if grep -q '^no ip host [^ ]*whatsapp\.com ' "$SB/ndmc.log"; then echo 'FAIL: unexpected record: ^no ip host [^ ]*whatsapp\.com '; exit 1; fi
 if grep -q '^no ip host static.whatsapp.net ' "$SB/ndmc.log"; then echo 'FAIL: unexpected record: ^no ip host static.whatsapp.net '; exit 1; fi
-if grep -q 'domain: scontent-test.cdninstagram.com$' "$SB/agh.yaml"; then echo 'FAIL: unexpected record: domain: scontent-test.cdninstagram.com$'; exit 1; fi
+if grep -q 'domain: edge-meta.cdninstagram.com$' "$SB/agh.yaml"; then echo 'FAIL: unexpected record: domain: edge-meta.cdninstagram.com$'; exit 1; fi
 if grep -q 'domain: video-test.whatsapp.net$' "$SB/agh.yaml"; then echo 'FAIL: unexpected record: domain: video-test.whatsapp.net$'; exit 1; fi
-if grep -q '^ip host scontent-test.cdninstagram.com 157.240.2.35$' "$SB/pins"; then echo 'FAIL: unexpected record: ^ip host scontent-test.cdninstagram.com 157.240.2.35$'; exit 1; fi
+if grep -q '^ip host edge-meta.cdninstagram.com 157.240.2.35$' "$SB/pins"; then echo 'FAIL: unexpected record: ^ip host edge-meta.cdninstagram.com 157.240.2.35$'; exit 1; fi
 if grep -q '^ip host video-test.whatsapp.net 157.240.2.35$' "$SB/pins"; then echo 'FAIL: unexpected record: ^ip host video-test.whatsapp.net 157.240.2.35$'; exit 1; fi
-grep -q '^ip host scontent-test.cdninstagram.com 4.4.4.4$' "$SB/pins"
+grep -q '^ip host edge-meta.cdninstagram.com 4.4.4.4$' "$SB/pins"
 grep -q '^ip host video-d2k.fbcdn.net 157.240.2.35$' "$SB/pins"
 grep -q '^ip host custom.instagram.com 5.5.5.5$' "$SB/pins"
 grep -q '^ip host web.whatsapp.com ' "$SB/pins"

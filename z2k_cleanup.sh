@@ -772,7 +772,7 @@ if command -v ndmc >/dev/null 2>&1; then
             for(i=1;i<=n;i++) if(h[i] !~ /^(static|mmg|pps)\.whatsapp\.net$/) builtin[h[i]]=1
         }
         FILENAME==ARGV[1] {
-            if(NF==2 && $1 ~ /^(scontent-|video-)[a-z0-9.-]*\.(cdninstagram\.com|fbcdn\.net|whatsapp\.net)$/)
+            if(NF==2 && length($1)<=253 && $1 ~ /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)*(instagram\.com|cdninstagram\.com|fbcdn\.net|whatsapp\.(com|net))$/)
                 media[$1 SUBSEP $2]=1
             next
         }

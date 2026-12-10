@@ -305,7 +305,7 @@ menu_instagram_dns_entries() {
         }
         FILENAME==ARGV[1] { if(NF==2) foreign[$1 SUBSEP $2]=1; next }
         FILENAME==ARGV[2] {
-            if(NF==2 && $1 ~ /^(scontent-|video-)[a-z0-9.-]*\.(cdninstagram\.com|fbcdn\.net|whatsapp\.net)$/)
+            if(NF==2 && length($1)<=253 && $1 ~ /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)*(instagram\.com|cdninstagram\.com|fbcdn\.net|whatsapp\.(com|net))$/)
                 media[$1 SUBSEP $2]=1
             next
         }
@@ -408,7 +408,18 @@ menu_instagram_dns() {
         fi
         if [ "$removed" -gt 0 ]; then
             if LD_LIBRARY_PATH= ndmc -c "system configuration save" >/dev/null 2>&1; then
-                [ "$failed" -ne 0 ] || rm -f "$ZAPRET2_DIR/.z2k-meta-media-owned"
+                local owned="$ZAPRET2_DIR/.z2k-meta-media-owned" remaining current
+                if [ -r "$owned" ] && current=$(LD_LIBRARY_PATH= ndmc -c "show running-config" 2>/dev/null) &&
+                   [ -n "$current" ] && remaining=$(mktemp "$owned.XXXXXX"); then
+                    if printf '%s\n' "$current" | awk '
+                        FILENAME==ARGV[1] {if(NF==2) owned[$1 SUBSEP $2]=1; next}
+                        $1=="ip" && $2=="host" && ($3 SUBSEP $4 in owned) && !seen[$3 SUBSEP $4]++ {print $3,$4}
+                    ' "$owned" - > "$remaining"; then
+                        mv -f "$remaining" "$owned" || rm -f "$remaining"
+                    else
+                        rm -f "$remaining"
+                    fi
+                fi
                 print_success "Убрано: $removed (конфиг сохранён; обновления их не вернут)"
             else
                 print_warning "Убрано: $removed, но save конфига не прошёл"

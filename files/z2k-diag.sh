@@ -1837,13 +1837,13 @@ insta_pinned() {
             BEGIN { n=split(hosts,h," "); for(i=1;i<=n;i++) own[h[i]]=1 }
             $1=="ip" && $2=="host" && $4 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ {
                 if (($3 in own) || (length($3)<=253 &&
-                    $3 ~ /^(scontent-|video-)[a-z0-9.-]*\.(cdninstagram\.com|fbcdn\.net|whatsapp\.net)$/))
+                    $3 ~ /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)*(instagram\.com|cdninstagram\.com|fbcdn\.net|whatsapp\.(com|net))$/))
                     print $3 "\t" $4
             }'
 }
 
 print_insta_pins() {
-    local hosts checked now counts active_web total_web active_mobile
+    local hosts key value counts active_web total_web active_mobile last_success attempt result status
     hosts=$(awk -F'"' '/^HOSTS=/ {print $2; exit}' "${ZAPRET2_DIR}/z2k-insta-ip-refresh.sh" 2>/dev/null)
     if [ -z "$hosts" ] || ! command -v ndmc >/dev/null 2>&1; then
         printf 'ip host insta/wa  : сверить не с чем (нет ndmc или списка доменов)\n'
@@ -1866,36 +1866,36 @@ print_insta_pins() {
 $counts
 EOF_COUNTS
     printf 'ip host insta/wa  : веб %s/%s, мобильный WA %s/9\n' "$active_web" "$total_web" "$active_mobile"
-    checked=$(head -c 30000 "${ZAPRET2_DIR}/.z2k-meta-dns-verified" 2>/dev/null) || checked=
-    now=$(date +%s)
-    printf 'ip host Meta      : активные записи и проверенные адреса\n'
-    printf '%s\n' "$Z2K_PINNED" | Z2K_DIAG_META_CHECKS="$checked" awk -v hosts="$hosts" -v now="$now" '
+    status="${ZAPRET2_DIR}/.z2k-meta-dns-status"
+    last_success='нет данных'
+    attempt='нет данных'
+    result='нет данных'
+    if [ -r "$status" ]; then
+        while IFS='=' read -r key value; do
+            case "$key" in
+                last_success) [ -z "$value" ] || last_success=$value ;;
+                attempt) [ -z "$value" ] || attempt=$value ;;
+                result)
+                    case "$value" in
+                        ok) result='успешно' ;;
+                        partial) result='частично: для части имён нет подходящих IPv4' ;;
+                        empty) result='VPS не вернул подходящих IPv4' ;;
+                        vps_error) result='сбой запроса к VPS или некорректный ответ' ;;
+                        ndm_error) result='ошибка записи NDM' ;;
+                        setup_error) result='не удалось подготовить обновление' ;;
+                    esac
+                    ;;
+            esac
+        done < "$status"
+    fi
+    printf 'ip host Meta      : последнее успешное обновление с VPS %s\n' "$last_success"
+    printf '  попытка         : %s, %s\n' "$attempt" "$result"
+    printf '%s\n' "$Z2K_PINNED" | awk -v hosts="$hosts" '
         function add(h) {if (!listed[h]++) names[++n]=h}
-        BEGIN {
-            n=0
-            count=split(hosts,fixed," ")
-            for(i=1;i<=count;i++) add(fixed[i])
-            count=split(ENVIRON["Z2K_DIAG_META_CHECKS"],lines,"\n")
-            for(i=1;i<=count;i++) {
-                if(split(lines[i],p," ")!=3 || p[3]!~/^[0-9]+$/ || p[3]<=0 || p[3]>now) continue
-                add(p[1])
-                key=p[1] SUBSEP p[2]
-                if (!(key in proved)) candidates[p[1]]++
-                proved[key]=p[3]
-                if (p[3]>last[p[1]]) last[p[1]]=p[3]
-            }
-        }
-        NF>=2 && !seen[$1 SUBSEP $2]++ {
-            active[$1]++
-            if (($1 SUBSEP $2) in proved) verified[$1]++
-        }
+        BEGIN {count=split(hosts,fixed," "); for(i=1;i<=count;i++) add(fixed[i])}
+        NF>=2 && !seen[$1 SUBSEP $2]++ {add($1); active[$1]++}
         END {
-            for(i=1;i<=n;i++) {
-                h=names[i]
-                printf "  %-36s пины=%d проверено=%d кандидаты=%d",h,active[h],verified[h],candidates[h]
-                if(last[h]) printf " (проверка %d мин назад)",int((now-last[h])/60)
-                print ""
-            }
+            for(i=1;i<=n;i++) printf "  %-36s пины=%d\n",names[i],active[names[i]]
         }'
 }
 

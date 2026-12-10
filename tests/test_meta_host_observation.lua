@@ -36,7 +36,6 @@ end
 for _, hostname in ipairs({
   "i.instagram.com",
   "scontent.cdninstagram.com",
-  "img.video-a.fbcdn.net",
   "video-a.badfbcdn.net",
   "video-a.fbcdn.net.example",
   "video-a..fbcdn.net",
@@ -70,11 +69,18 @@ assert(not pending, "retained retransmission caused another write")
 local long_name = "video-" .. string.rep("x", 57) .. "." .. string.rep("a", 63) .. "."
   .. string.rep("b", 63) .. "." .. string.rep("c", 51) .. ".fbcdn.net"
 assert(#long_name == 253)
-observe("scontent-four.cdninstagram.com")
-observe("video-five.fbcdn.net")
+observe("graph-fallback.instagram.com")
+observe("test-gateway.instagram.com")
+observe("i-fallback.instagram.com")
+observe("img.video-a.fbcdn.net")
+observe("api-edge.whatsapp.com", "quic_initial")
 observe(long_name)
+for i = 1, 9 do observe("service-" .. i .. ".instagram.com") end
 publish()
-assert(read_output() == long_name .. "\nvideo-five.fbcdn.net\nscontent-four.cdninstagram.com\n"
-  .. "scontent-three.whatsapp.net\nvideo-two.edge.fbcdn.net\n", "five newest distinct names")
+local expected = {"test-gateway.instagram.com", "i-fallback.instagram.com", "graph-fallback.instagram.com"}
+for i = 9, 1, -1 do expected[#expected + 1] = "service-" .. i .. ".instagram.com" end
+expected[#expected + 1] = long_name
+expected[#expected + 1] = "api-edge.whatsapp.com"
+assert(read_output() == table.concat(expected, "\n") .. "\n", "app slots and eleven recent names")
 
 print("[PASS] Meta hostname observation from circular")
