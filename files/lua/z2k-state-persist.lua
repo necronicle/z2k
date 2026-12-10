@@ -655,8 +655,8 @@ local function add_meta_host(name)
     end
   else
     local retained = false
-    for _, name in ipairs(meta_hosts) do
-      if host == name then retained = true; break end
+    for _, retained_host in ipairs(meta_hosts) do
+      if host == retained_host then retained = true; break end
     end
     if not retained then
       table.insert(meta_hosts, 1, host)
