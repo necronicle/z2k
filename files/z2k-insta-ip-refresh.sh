@@ -180,12 +180,19 @@ if [ "$action" = retry ]; then
     HOSTS=$(observed_names < "$PENDING" | request_names)
     [ -n "$HOSTS" ] || { result=skipped; exit 0; }
 else
+    observed_hosts=
+    if [ -f "$OBSERVED" ] && [ ! -L "$OBSERVED" ]; then
+        # Keep the complete observation window for expiry. Request packing
+        # may skip a still-observed name when it exceeds the remaining budget.
+        observed_hosts=$(head -c 4096 "$OBSERVED" | observed_names |
+            awk -v fixed="$BUILTIN_HOSTS" '
+                BEGIN {n=split(fixed,h," "); for(i=1;i<=n;i++) builtin[h[i]]=1}
+                !($1 in builtin)')
+    fi
     HOSTS=$(
         {
             printf '%s\n' $BUILTIN_HOSTS
-            if [ -f "$OBSERVED" ] && [ ! -L "$OBSERVED" ]; then
-                head -c 4096 "$OBSERVED" | observed_names
-            fi
+            printf '%s\n' "$observed_hosts"
         } | request_names
     )
 fi
@@ -323,7 +330,20 @@ mutate() {
     LD_LIBRARY_PATH= ndmc -c "$1" >/dev/null 2>&1
 }
 
+remove_owned_pin() {
+    local name="$1" ip="$2"
+    grep -Fxq "$name $ip" "$work_dir/foreign" && return 0
+    if mutate "no ip host $name $ip"; then
+        printf '%s %s\n' "$name" "$ip" >> "$work_dir/removed"
+        log "  - $name $ip"
+    else
+        ndm_error=1
+        log "  FAIL remove $name $ip"
+    fi
+}
+
 ndm_error=0
+retire_observed=0
 : > "$work_dir/removed"
 for h in $HOSTS; do
     new_ips=$(awk -v h="$h" '$1==h {print $2}' "$work_dir/addresses")
@@ -359,20 +379,32 @@ for h in $HOSTS; do
         continue
     fi
 
+    if [ "$action" = refresh ] && printf '%s\n' "$observed_hosts" | grep -Fxq "$h"; then
+        retire_observed=1
+    fi
     old_ips=$(awk -v h="$h" '$1==h {print $2}' "$work_dir/owned")
     new_list=$(printf '%s ' $new_ips)
     for ip in $old_ips; do
         case " $new_list" in *" $ip "*) continue ;; esac
-        grep -Fxq "$h $ip" "$work_dir/foreign" && continue
-        if mutate "no ip host $h $ip"; then
-            printf '%s %s\n' "$h" "$ip" >> "$work_dir/removed"
-            log "  - $h $ip"
-        else
-            ndm_error=1
-            log "  FAIL remove $h $ip"
-        fi
+        remove_owned_pin "$h" "$ip"
     done
 done
+
+# Expire only owned pins whose names have left the observation window.
+# A failed refresh or a targeted retry cannot expire unrelated names.
+if [ "$retire_observed" = 1 ] && [ "$ndm_error" = 0 ]; then
+    Z2K_RETAINED_NAMES="$observed_hosts" awk -v fixed="$BUILTIN_HOSTS" '
+        BEGIN {
+            n=split(fixed,names," "); for(i=1;i<=n;i++) keep[names[i]]=1
+            n=split(ENVIRON["Z2K_RETAINED_NAMES"],names,"\n"); for(i=1;i<=n;i++) keep[names[i]]=1
+        }
+        NF==2 && !($1 in keep) {print}
+    ' "$work_dir/owned" > "$work_dir/retired"
+    while read -r h ip; do
+        [ -n "$(printf '%s\n' "$h" | observed_names)" ] || continue
+        remove_owned_pin "$h" "$ip"
+    done < "$work_dir/retired"
+fi
 
 if [ "$ndm_changed" = 1 ]; then
     if ! LD_LIBRARY_PATH= ndmc -c "system configuration save" >/dev/null 2>&1; then

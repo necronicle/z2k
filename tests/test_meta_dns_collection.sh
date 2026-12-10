@@ -29,9 +29,11 @@ ip host i.instagram.com 57.144.10.12
 ip host scontent-retired.xx.fbcdn.net 57.144.244.192
 ip host scontent-retired.xx.fbcdn.net 57.144.222.192
 ip host video-shared.xx.fbcdn.net 57.144.248.192
+ip host video-edge2.cdninstagram.com 57.144.10.15
 INPUT
 printf '%s\n' 'scontent-retired.xx.fbcdn.net 57.144.244.192' \
-    'video-shared.xx.fbcdn.net 57.144.248.192' 'i.instagram.com 57.144.10.11' > "$SB/router/.z2k-meta-media-owned"
+    'video-shared.xx.fbcdn.net 57.144.248.192' 'i.instagram.com 57.144.10.11' \
+    'video-edge2.cdninstagram.com 57.144.10.15' > "$SB/router/.z2k-meta-media-owned"
 printf '%s\n' 'video-shared.xx.fbcdn.net 57.144.248.192' > "$SB/d2k"
 export Z2K_D2K_PINS="$SB/d2k"
 
@@ -113,11 +115,12 @@ printf '[PASS] Empty Instagram apex did not block the API; user and relay pins s
 grep -Fxq 'ip host test-gateway.instagram.com 57.144.248.192' "$SB/ndm"
 grep -Fxq 'test-gateway.instagram.com 57.144.248.192' "$owned"
 grep -Fxq 'ip host edge.whatsapp.com 57.144.248.192' "$SB/ndm"
-grep -Fxq 'ip host scontent-retired.xx.fbcdn.net 57.144.244.192' "$SB/ndm"
+! grep -Fxq 'ip host scontent-retired.xx.fbcdn.net 57.144.244.192' "$SB/ndm" || exit 1
 grep -Fxq 'ip host scontent-retired.xx.fbcdn.net 57.144.222.192' "$SB/ndm"
 grep -Fxq 'ip host video-shared.xx.fbcdn.net 57.144.248.192' "$SB/ndm"
 [ "$(tr '\n' ' ' < "$pending")" = 'instagram.com video-edge2.cdninstagram.com ' ]
 grep -Fxq 'result=partial' "$status"
+grep -Fxq 'ip host video-edge2.cdninstagram.com 57.144.10.15' "$SB/ndm"
 
 touch "$SB/retry"
 sh "$REFRESH" retry
@@ -125,6 +128,7 @@ sh "$REFRESH" retry
 [ ! -e "$pending" ]
 grep -Fxq 'ip host video-edge2.cdninstagram.com 57.144.248.192' "$SB/ndm"
 grep -Fxq 'result=ok' "$status"
+! grep -Fxq 'ip host video-edge2.cdninstagram.com 57.144.10.15' "$SB/ndm" || exit 1
 printf '[PASS] Retry requested just the missing names\n'
 
 last=$(grep '^last_success=' "$status")
@@ -163,3 +167,17 @@ if sh "$REFRESH"; then exit 1; fi
 tail -1 "$SB/requests" | awk -F'"' 'NF<67 && length<=2048 && /"short.meta.fbcdn.net"/ {ok=1} END{exit !ok}'
 cmp "$SB/before" "$SB/ndm"
 printf '[PASS] Request respects both VPS limits and admits later names that fit\n'
+
+# Budget exclusions are not expired observations.
+sent=$(tail -1 "$SB/requests")
+omitted=$(awk -v sent="$sent" '
+    BEGIN {n=split(sent, names, "\""); for(i=4;i<=n;i+=2) requested[names[i]]=1}
+    !($0 in requested) {print; exit}
+' "$SB/observed")
+[ -n "$omitted" ]
+printf 'ip host %s 57.144.10.44\n' "$omitted" >> "$SB/ndm"
+printf '%s 57.144.10.44\n' "$omitted" >> "$owned"
+rm -f "$SB/empty"
+sh "$REFRESH"
+grep -Fxq "ip host $omitted 57.144.10.44" "$SB/ndm"
+printf '[PASS] A still-observed name omitted by the request budget keeps its record\n'
