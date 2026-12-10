@@ -2323,8 +2323,8 @@ _z2k_cleanup_retired_role()
 # /tmp/z2k-log, which the log writers reserve for root.
 z2k_prepare_meta_hosts()
 {
-    local dir=/tmp/z2k-meta-observe uid
-    unset Z2K_META_HOSTS_FILE
+    local dir=/tmp/z2k-meta-observe dns_dir=/tmp/z2k-meta-dns-observe uid gid
+    unset Z2K_META_HOSTS_FILE Z2K_META_DNS_EVENTS_DIR
     uid=$(id -u "${WS_USER:-root}" 2>/dev/null) || return 1
     if (umask 077 && mkdir "$dir") 2>/dev/null; then
         chown "$uid" "$dir" || return 1
@@ -2332,6 +2332,15 @@ z2k_prepare_meta_hosts()
     [ ! -L "$dir" ] && [ -d "$dir" ] || return 1
     [ "$(ls -ldn "$dir" 2>/dev/null | awk '{print $3 ":" $1}')" = "$uid:drwx------" ] || return 1
     export Z2K_META_HOSTS_FILE="$dir/hosts"
+    gid=$(id -g "${WS_USER:-root}" 2>/dev/null) || return 0
+    if (umask 077 && mkdir "$dns_dir") 2>/dev/null; then
+        chgrp "$gid" "$dns_dir" && chmod 2750 "$dns_dir" || return 0
+    fi
+    [ ! -L "$dns_dir" ] && [ -d "$dns_dir" ] || return 0
+    if [ "$(ls -ldn "$dns_dir" | awk '{print $3 ":" $4 ":" $1}')" = "0:$gid:drwxr-s---" ]; then
+        export Z2K_META_DNS_EVENTS_DIR="$dns_dir"
+    fi
+    return 0
 }
 
 start_daemons()
@@ -2377,7 +2386,7 @@ start_daemons()
     # standard_mode_daemons вызывает do_nfqws
     z2k_prepare_meta_hosts || echo "WARNING: Meta hostname observation directory unavailable" >&2
     standard_mode_daemons 1
-    unset Z2K_META_HOSTS_FILE
+    unset Z2K_META_HOSTS_FILE Z2K_META_DNS_EVENTS_DIR
 
     # ��������� custom scripts ���� ����
     custom_runner zapret_custom_daemons 1

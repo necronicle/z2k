@@ -98,7 +98,14 @@ echo $$ > "$PIDFILE"
 # то есть ровно в том случае, когда `rm` не работает по определению. Для всех
 # читателей pidfile пустой файл равнозначен отсутствию: они делают `cat`, а
 # затем `[ -n "$pid" ] && kill -0`.
-trap ': > "$PIDFILE"; exit 0' INT TERM HUP
+meta_dns_pid=
+stop_meta_dns_observer() {
+    [ -n "$meta_dns_pid" ] || return 0
+    kill "$meta_dns_pid" 2>/dev/null || true
+    wait "$meta_dns_pid" 2>/dev/null || true
+    meta_dns_pid=
+}
+trap 'stop_meta_dns_observer; : > "$PIDFILE"; exit 0' INT TERM HUP
 
 # We were forked by the OOM-protected supervisor (S99z2k-scheduler sets its
 # oom_score_adj to -1000) and inherit that immunity. Reset ours to normal so the
@@ -231,6 +238,32 @@ _z2k_mtime() {
         || echo ""
 }
 
+meta_dns_disabled() {
+    [ -r "${ZAPRET2_DIR}/config" ] && awk -F= '
+        $1 == "Z2K_INSTA_IP_REFRESH" || $1 == "Z2K_INSTA_DNS" {
+            if (!seen[$1]++) {
+                gsub(/[" ]/, "", $2)
+                if ($2 == "0") disabled=1
+            }
+        }
+        END { exit !disabled }
+    ' "${ZAPRET2_DIR}/config"
+}
+
+start_meta_dns_observer() {
+    local helper="$ZAPRET2_DIR/z2k-insta-ip-refresh.sh"
+    [ -x "$helper" ] && command -v ndmc >/dev/null 2>&1 &&
+        command -v tcpdump >/dev/null 2>&1 || return 0
+    if meta_dns_disabled; then
+        stop_meta_dns_observer
+        return 0
+    fi
+    if [ -n "$meta_dns_pid" ] && kill -0 "$meta_dns_pid" 2>/dev/null; then return 0; fi
+    grep -Fq 'observe_dns()' "$helper" || return 0
+    "$helper" observe-dns "$$" </dev/null >>"$LOG" 2>&1 &
+    meta_dns_pid=$!
+}
+
 meta_dns_refresh_running() {
     local pid lock_pid_file=/tmp/z2k-log/z2k-meta-refresh.lock/pid
     [ -r "$lock_pid_file" ] && IFS= read -r pid < "$lock_pid_file" || return 1
@@ -273,17 +306,7 @@ retry_meta_dns() {
     fi
     [ "$((now - last))" -ge "$delay" ] || return 0
 
-    if [ -r "${ZAPRET2_DIR}/config" ] && awk -F= '
-        $1 == "Z2K_INSTA_IP_REFRESH" || $1 == "Z2K_INSTA_DNS" {
-            if (!seen[$1]++) {
-                gsub(/[" ]/, "", $2)
-                if ($2 == "0") disabled=1
-            }
-        }
-        END { exit !disabled }
-    ' "${ZAPRET2_DIR}/config"; then
-        return 0
-    fi
+    meta_dns_disabled && return 0
     meta_dns_refresh_running && return 0
     next_delay=$((delay * 2))
     [ "$next_delay" -le 86400 ] || next_delay=86400
@@ -447,11 +470,13 @@ while true; do
     _now_mtime=$(_z2k_mtime "$_self")
     if [ -n "$_now_mtime" ] && [ "$_now_mtime" != "$_self_mtime" ]; then
         log "файл планировщика обновлён — перехожу на новый код"
+        stop_meta_dns_observer
         exec sh "$_self"
     fi
     hhmm=$(date +%H:%M)
     today=$(date +%Y-%m-%d)
     now_epoch=$(date +%s)
+    start_meta_dns_observer
     insta_full_started=0
     if ! meta_dns_refresh_running; then
         refresh_instagram_after_update

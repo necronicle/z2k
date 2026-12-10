@@ -1237,6 +1237,19 @@ au_provision_flock() {
     return 0
 }
 
+# The existing background worker calls this after the patch is committed.
+au_provision_meta_tcpdump() {
+    local helper="${ZAPRET2_DIR:-/opt/zapret2}/z2k-insta-ip-refresh.sh"
+    command -v ndmc >/dev/null 2>&1 || return 0
+    command -v tcpdump >/dev/null 2>&1 && return 0
+    [ -x "$helper" ] && grep -Fq 'observe_dns()' "$helper" || return 0
+    if opkg install tcpdump >/dev/null 2>&1 && command -v tcpdump >/dev/null 2>&1; then
+        au_log "tcpdump установлен для наблюдения за локальными DNS-запросами Meta"
+    else
+        au_log "ВНИМАНИЕ: tcpdump недоступен; имена Meta будут собираться из TLS/QUIC"
+    fi
+}
+
 # au_run_steps <шаг>… — по порядку, до первой осечки. Останов, а не «идём
 # дальше и надеемся»: провал валидации обязан отменить перезапуск.
 au_run_steps() {
@@ -1262,9 +1275,11 @@ au_run_steps() {
        [ "$(cat "$redirector_tag_file" 2>/dev/null)" != "$target_tag" ]; then
         ( trap "" HUP
           au_provision_flock "$target_tag" "$redirector_tag_file" || exit 0
-          [ -x "$redirector_refresh" ] || exit 0
-          sh "$redirector_refresh" --after-update "$target_tag" "$redirector_tag_file" || \
-              au_log "FAIL: не удалось очистить старые DNS-записи redirector.googlevideo.com"
+          if [ -x "$redirector_refresh" ]; then
+              sh "$redirector_refresh" --after-update "$target_tag" "$redirector_tag_file" ||
+                  au_log "FAIL: не удалось очистить старые DNS-записи redirector.googlevideo.com"
+          fi
+          au_provision_meta_tcpdump
         ) </dev/null >/dev/null 2>&1 &
     fi
     return 0

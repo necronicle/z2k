@@ -1,7 +1,12 @@
 -- Exercise the circular wrapper without loading nfqws2 or queueing packets.
 local output = assert(os.getenv("Z2K_META_HOSTS_FILE"))
-local pending = nil
+local pending, dns_poll = nil, nil
 function timer_set(name, callback, milliseconds, oneshot)
+  if name == "z2k_meta_dns" then
+    assert(milliseconds > 0 and not oneshot)
+    dns_poll = callback
+    return
+  end
   assert(name and milliseconds > 0 and oneshot and not pending)
   pending = callback
 end
@@ -82,5 +87,39 @@ for i = 9, 1, -1 do expected[#expected + 1] = "service-" .. i .. ".instagram.com
 expected[#expected + 1] = long_name
 expected[#expected + 1] = "api-edge.whatsapp.com"
 assert(read_output() == table.concat(expected, "\n") .. "\n", "app slots and eleven recent names")
+
+local dns_dir = assert(os.getenv("Z2K_META_DNS_EVENTS_DIR"))
+local function event_session(value)
+  local f = assert(io.open(dns_dir .. "/session", "w"))
+  assert(f:write(value, "\n"))
+  f:close()
+end
+local function event_file(slot, content)
+  local f = assert(io.open(dns_dir .. "/events." .. slot, "w"))
+  assert(f:write(content))
+  f:close()
+end
+
+event_session("1-2-3")
+-- The same name is already in the shared window thanks to SNI.
+event_file(1, "1-2-3 2 service-5.instagram.com\n")
+event_file(0, "1-2-3 1 service-4.instagram.com\n")
+assert(dns_poll)
+dns_poll()
+assert(not pending, "DNS repeats moved names already retained by TLS")
+-- After eviction by either source, the next observation inserts the name.
+for i = 1, 11 do observe("new-" .. i .. ".instagram.com") end
+publish()
+event_file(0, "1-2-3 3 service-4.instagram.com\n1-2-3 4 service-5.instagram.com")
+dns_poll()
+publish()
+assert(read_output():find("graph%-fallback%.instagram%.com\nservice%-4%.instagram%.com\n"))
+dns_poll()
+assert(not pending, "a partial line or an already consumed event triggered publication")
+event_session("1-2-4")
+event_file(1, "1-2-4 1 service-5.instagram.com\n")
+dns_poll()
+publish()
+assert(read_output():find("graph%-fallback%.instagram%.com\nservice%-5%.instagram%.com\n"))
 
 print("[PASS] Meta hostname observation from circular")

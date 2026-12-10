@@ -986,6 +986,12 @@ kmod_ndms
         print_success "openssl-util уже установлен"
     fi
 
+    if command -v ndmc >/dev/null 2>&1 && ! command -v tcpdump >/dev/null 2>&1; then
+        print_info "Ставим tcpdump для наблюдения за локальными DNS-запросами Meta..."
+        z2k_opkg install tcpdump >/dev/null 2>&1 ||
+            print_warning "tcpdump недоступен; имена Meta будут собираться из TLS/QUIC"
+    fi
+
     print_separator
     print_info "ПРИМЕЧАНИЕ: На Keenetic модули iptables (xt_NFQUEUE, xt_connbytes,"
     print_info "xt_multiport) встроены в ядро и не требуют отдельной установки."

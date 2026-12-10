@@ -181,3 +181,72 @@ rm -f "$SB/empty"
 sh "$REFRESH"
 grep -Fxq "ip host $omitted 57.144.10.44" "$SB/ndm"
 printf '[PASS] A still-observed name omitted by the request budget keeps its record\n'
+
+# A client can ask DNS before it has a usable IP for a TLS/QUIC hello.
+lua_bin=
+for candidate in lua lua5.3 lua5.4 lua5.1 luajit; do
+    if command -v "$candidate" >/dev/null 2>&1; then lua_bin=$candidate; break; fi
+done
+if [ -z "$lua_bin" ]; then
+    printf '[SKIP] DNS observation to VPS (Lua unavailable)\n'
+    exit 0
+fi
+mkdir -p "$SB/net/br0/bridge" "$SB/net/eth0" "$SB/dns-events"
+chmod 2750 "$SB/dns-events"
+export Z2K_META_DNS_EVENTS_DIR="$SB/dns-events"
+cat > "$SB/bin/ip" <<'STUB'
+#!/bin/sh
+[ "$*" = 'addr show dev br0' ] || exit 1
+printf '%s\n' '2: br0: <BROADCAST,UP>' '    inet 192.168.1.1/24 scope global br0' '    inet6 fe80::1/64 scope link'
+STUB
+cat > "$SB/bin/tcpdump" <<'STUB'
+#!/bin/sh
+case "$*" in
+    *'-Q in'*'dst port 53 and (udp or tcp) and (dst host 192.168.1.1 or dst host fe80::1)'*) ;;
+    *) exit 1 ;;
+esac
+printf '%s\n' \
+    '1796901000.123 IP 192.168.1.2.50500 > 192.168.1.1.53: 1234 A? I-Fallback.Instagram.com. (38)' \
+    '1796901001.456 IP6 fe80::2.50500 > fe80::1.53: Flags [P.], length 37 1235 AAAA? edge-dns.whatsapp.net. (39)' \
+    '1796901002.654 IP 192.168.1.2.50500 > 192.168.1.1.53: 1236 A? nope.badinstagram.com. (39)' \
+    '1796901003.654 IP 192.168.1.2.50500 > 192.168.1.1.53: 1237 TXT? wrongtype.instagram.com. (39)' \
+    '1796901004.654 IP 192.168.1.2.50500 > 192.168.1.1.53: 1238 A? malformed..fbcdn.net. (39)' \
+    '1796901005.654 IP 192.168.1.2.50500 > 192.168.1.1.53: 1239 A? i-fallback.instagram.com. (39)'
+exec sleep 60
+STUB
+chmod +x "$SB/bin/ip" "$SB/bin/tcpdump"
+export Z2K_META_NET_DIR="$SB/net"
+sh "$REFRESH" observe-dns "$$" &
+observer=$!
+trap 'kill "$observer" 2>/dev/null || :; wait "$observer" 2>/dev/null || :; rm -rf "$SB"' EXIT
+for check in 1 2 3 4 5; do
+    if grep -q ' 3 i-fallback.instagram.com$' "$SB/dns-events/events.0" 2>/dev/null; then break; fi
+    sleep 1
+done
+kill "$observer"
+wait "$observer"
+trap 'rm -rf "$SB"' EXIT
+[ "$(wc -l < "$SB/dns-events/events.0" | tr -d ' ')" = 3 ]
+(
+    cd "$ROOT"
+    Z2K_STATE_DIR_OVERRIDE="$SB" Z2K_AUTOCIRCULAR_FALLBACK_OVERRIDE="$SB" "$lua_bin" - <<'LUA'
+local timers = {}
+function timer_set(name, callback) timers[name] = callback end
+function getpid() return 1 end
+function circular() return 7 end
+dofile("files/lua/z2k-state-persist.lua")
+circular(nil, {outgoing=true, l7payload="tls_client_hello", track={hostname="test-gateway.instagram.com"}})
+circular(nil, {outgoing=true, l7payload="quic_initial", track={hostname="older.whatsapp.net"}})
+timers.z2k_meta_dns()
+timers.z2k_meta_hosts()
+timers.z2k_meta_hosts = nil
+timers.z2k_meta_dns()
+assert(not timers.z2k_meta_hosts, "consumed DNS events were replayed")
+LUA
+)
+sh "$REFRESH"
+actual=$(tail -1 "$SB/requests" | awk -F'"' '{for(i=4;i<=NF;i+=2) {printf "%s%s",sep,$i;sep=" "}}')
+[ "$actual" = "$builtins test-gateway.instagram.com i-fallback.instagram.com edge-dns.whatsapp.net older.whatsapp.net" ]
+grep -Fxq 'ip host i-fallback.instagram.com 57.144.248.192' "$SB/ndm"
+grep -Fxq 'ip host edge-dns.whatsapp.net 57.144.248.192' "$SB/ndm"
+printf '[PASS] DNS-only Meta names are sent to the VPS and receive their own IPv4\n'

@@ -39,13 +39,14 @@ STATUS="$BASE_DIR/.z2k-meta-dns-status"
 PENDING="$BASE_DIR/.z2k-meta-dns-pending"
 OWNED="$BASE_DIR/.z2k-meta-media-owned"
 OBSERVED="${Z2K_META_HOSTS_FILE:-/tmp/z2k-meta-observe/hosts}"
+DNS_EVENTS="${Z2K_META_DNS_EVENTS_DIR:-/tmp/z2k-meta-dns-observe}"
 refresh_lock="${LOG%/*}/z2k-meta-refresh.lock"
 work_dir=
 result=setup_error
 last_success=
 ndm_changed=0
 action=${1:-refresh}
-case "$action" in refresh|retry) ;; *) exit 2 ;; esac
+case "$action" in refresh|retry|observe-dns) ;; *) exit 2 ;; esac
 
 agh_sync_on_exit() {
     if [ "$result" != skipped ]; then
@@ -101,6 +102,94 @@ observed_names() {
     }'
 }
 
+dns_capture_filter() {
+    local bridge iface net_dir="${Z2K_META_NET_DIR:-/sys/class/net}"
+    for bridge in "$net_dir"/*/bridge; do
+        [ -d "$bridge" ] || continue
+        iface=${bridge%/bridge}
+        ip addr show dev "${iface##*/}" 2>/dev/null | awk '
+            $1=="inet" || $1=="inet6" {split($2,addr,"/"); print addr[1]}'
+    done | awk '
+        /^[0-9a-fA-F:.]+$/ && !seen[$0]++ {printf "%sdst host %s",sep,$0; sep=" or "}'
+}
+
+# tcpdump dissects port 53 for UDP and TCP. Keep only eligible A/AAAA
+# questions; the address records returned by DNS are never read.
+dns_capture_records() {
+    awk -v fixed="$BUILTIN_HOSTS" -v path="$DNS_EVENTS" -v session="$1" '
+        BEGIN {
+            n=split(fixed,h," "); for(i=1;i<=n;i++) builtin[h[i]]=1
+        }
+        $1~/^[0-9]+[.][0-9]+$/ && match($0,/[[:space:]](A|AAAA)\? /) {
+            host=tolower(substr($0,RSTART+RLENGTH))
+            sub(/[[:space:]].*$/,"",host)
+            sub(/[.]$/,"",host)
+            if ((host in builtin) || length(host)>253 ||
+                host !~ /(^|\.)(instagram\.com|cdninstagram\.com|fbcdn\.net|whatsapp\.(com|net))$/) next
+            n=split(host,labels,".")
+            for(i=1;i<=n;i++) if(length(labels[i])>63 || labels[i]!~/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/) next
+            if (seq%128==0) {
+                if (file!="") close(file)
+                file=path "/events." (int(seq/128)%2)
+            }
+            # First write truncates this slot. Keep the preceding slot readable
+            # while writing this one; the single Lua consumer orders by seq.
+            print session,++seq,host > file
+            fflush(file)
+        }'
+}
+
+observe_dns() {
+    local parent="$1" capture= reader= pause= filter active_filter= run=0 session lock_bin
+    local fifo="$DNS_EVENTS/capture.$$"
+    case "$parent" in ''|0|*[!0-9]*) return 2 ;; esac
+    command -v tcpdump >/dev/null 2>&1 || return 0
+    # The main service prepares this root-owned, group-readable directory.
+    # The observer starts on the next scheduler tick if the service isn't up.
+    [ -d "$DNS_EVENTS" ] && [ ! -L "$DNS_EVENTS" ] || return 0
+    if [ "$(id -u)" = 0 ] && [ "$(ls -ldn "$DNS_EVENTS" | awk '{print $3 ":" $1}')" != 0:drwxr-s--- ]; then
+        return 1
+    fi
+    umask 027
+    if lock_bin=$(command -v flock); then
+        exec 9>"$DNS_EVENTS/observer.lock"
+        "$lock_bin" -n 9 || return 0
+    fi
+    stop_capture() {
+        [ -z "$capture" ] || kill "$capture" 2>/dev/null
+        [ -z "$reader" ] || wait "$reader" 2>/dev/null
+        rm -f "$fifo" "$DNS_EVENTS/session.$$"
+        capture=
+        reader=
+    }
+    trap '[ -z "$pause" ] || kill "$pause" 2>/dev/null; stop_capture' EXIT
+    trap 'exit 0' INT TERM HUP
+    while kill -0 "$parent" 2>/dev/null && refresh_enabled; do
+        filter=$(dns_capture_filter)
+        if [ "$filter" != "$active_filter" ] ||
+           { [ -n "$capture" ] && ! kill -0 "$capture" 2>/dev/null; }; then
+            stop_capture
+            active_filter=$filter
+            if [ -n "$filter" ]; then
+                run=$((run+1))
+                session="$(date +%s)-$$-$run"
+                printf '%s\n' "$session" > "$DNS_EVENTS/session.$$" &&
+                    mv -f "$DNS_EVENTS/session.$$" "$DNS_EVENTS/session" || return 1
+                mkfifo "$fifo" || return 1
+                dns_capture_records "$session" < "$fifo" &
+                reader=$!
+                tcpdump -i any -Q in -nn -l -tt -s 1024 \
+                    "dst port 53 and (udp or tcp) and ($filter)" > "$fifo" 2>/dev/null &
+                capture=$!
+            fi
+        fi
+        sleep 30 &
+        pause=$!
+        wait "$pause"
+        pause=
+    done
+}
+
 # The shared D2K /resolve accepts at most 32 names and 2048 JSON bytes.
 request_names() {
     awk '
@@ -144,6 +233,11 @@ if ! command -v ndmc >/dev/null 2>&1; then
     exit 0
 fi
 
+if [ "$action" = observe-dns ]; then
+    observe_dns "${2:-}"
+    exit $?
+fi
+
 if ! mkdir "$refresh_lock" 2>/dev/null; then
     old_pid=$(cat "$refresh_lock/pid" 2>/dev/null)
     case "$old_pid" in
@@ -182,8 +276,8 @@ if [ "$action" = retry ]; then
 else
     observed_hosts=
     if [ -f "$OBSERVED" ] && [ ! -L "$OBSERVED" ]; then
-        # Keep the complete observation window for expiry. Request packing
-        # may skip a still-observed name when it exceeds the remaining budget.
+        # Keep the complete window for expiry even if request packing
+        # skips a still-observed name that does not fit the request.
         observed_hosts=$(head -c 4096 "$OBSERVED" | observed_names |
             awk -v fixed="$BUILTIN_HOSTS" '
                 BEGIN {n=split(fixed,h," "); for(i=1;i<=n;i++) builtin[h[i]]=1}

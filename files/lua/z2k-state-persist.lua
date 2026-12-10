@@ -613,7 +613,8 @@ local function publish_meta_hosts()
   if not f then return end
   local names = {}
   for i = 1, 3 do
-    if meta_app_seen[i] then names[#names + 1] = meta_app_seen[i] end
+    local host = meta_app_seen[i]
+    if host then names[#names + 1] = host end
   end
   for _, host in ipairs(meta_hosts) do names[#names + 1] = host end
   local wrote = f:write(table.concat(names, "\n"), "\n")
@@ -640,12 +641,8 @@ local function meta_observed_name(host)
   return host
 end
 
-local function observe_meta_host(desync)
-  local track = desync and desync.track
-  if not track or track.hostname_is_ip or not desync.outgoing then return end
-  local payload = desync.l7payload
-  if payload ~= "tls_client_hello" and payload ~= "quic_initial" then return end
-  local host = meta_observed_name(track.hostname)
+local function add_meta_host(name)
+  local host = meta_observed_name(name)
   if not host then return end
 
   -- Match D2K's insertion order. Retransmissions of a retained name do not
@@ -668,6 +665,9 @@ local function observe_meta_host(desync)
       meta_hosts_dirty = true
     end
   end
+end
+
+local function schedule_meta_publish()
   if meta_hosts_dirty and not meta_hosts_pending then
     timer_set("z2k_meta_hosts", publish_meta_hosts, 1000, true)
     meta_hosts_pending = true
@@ -676,6 +676,56 @@ end
 
 local observe_meta_enabled = meta_hosts_file and meta_hosts_file ~= ""
   and type(timer_set) == "function" and type(meta_process_id) == "function"
+
+local function observe_meta_host(desync)
+  local track = desync and desync.track
+  if not track or track.hostname_is_ip or not desync.outgoing then return end
+  local payload = desync.l7payload
+  if payload ~= "tls_client_hello" and payload ~= "quic_initial" then return end
+  add_meta_host(track.hostname)
+  schedule_meta_publish()
+end
+
+local meta_dns_dir = os.getenv("Z2K_META_DNS_EVENTS_DIR")
+local meta_dns_session, meta_dns_seq = nil, 0
+
+local function read_dns_observations()
+  local f = io.open(meta_dns_dir .. "/session", "r")
+  if not f then return end
+  local session = f:read(64)
+  f:close()
+  session = session and session:match("^([0-9%-]+)\n$")
+  if not session then return end
+  if session ~= meta_dns_session then
+    meta_dns_session, meta_dns_seq = session, 0
+  end
+  local events = {}
+  for slot = 0, 1 do
+    f = io.open(meta_dns_dir .. "/events." .. slot, "r")
+    if f then
+      local data = f:read(65536) or ""
+      f:close()
+      for generation, seq, name in data:gmatch("([0-9%-]+) (%d+) ([a-z0-9.%-]+)\n") do
+        seq = tonumber(seq)
+        if generation == session and seq > meta_dns_seq then
+          events[#events + 1] = {seq = seq, name = name}
+        end
+      end
+    end
+  end
+  table.sort(events, function(a,b) return a.seq < b.seq end)
+  for _, event in ipairs(events) do
+    if event.seq > meta_dns_seq then
+      add_meta_host(event.name)
+      meta_dns_seq = event.seq
+    end
+  end
+  schedule_meta_publish()
+end
+
+if observe_meta_enabled and meta_dns_dir and meta_dns_dir ~= "" then
+  timer_set("z2k_meta_dns", read_dns_observations, 1000, false)
+end
 
 -- ---------------------------------------------------------------------------
 -- wrap circular() — persistence + explicit operator reconciliation.
