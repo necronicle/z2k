@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "branch": "z2k-enhanced",
-  "seq": 210,
-  "current": "p-88.32",
+  "seq": 211,
+  "current": "p-88.33",
   "install_map": {
   "common/ipt.sh": ["/opt/zapret2/common/ipt.sh"],
   "files/000-zapret2.sh": ["/opt/etc/ndm/netfilter.d/000-zapret2.sh"],
@@ -230,7 +230,7 @@
   "files/z2k-dns-check.sh": "56474d9ee0d7939cbdcc02c1ea49253f9e4eb89247dd4a70eef38a4f6e89d452",
   "files/z2k-fix-tg-watchdog.sh": "95a063051c86b11fe96aa5b39349306500a54b1b25601b38184046cfedcd161e",
   "files/z2k-geosite.sh": "a7a0fb5a94cefafb454c8e62d2b81d9115efa4054941cd3ef63aef4dd8249ebb",
-  "files/z2k-insta-ip-refresh.sh": "819a2d65ee2cc14252f25cf496af99697fe3ad6fb5d8ba2a70a1d326d68cb1a9",
+  "files/z2k-insta-ip-refresh.sh": "d9e4d46d9fc4d3d44e4c42676b390e3ecff8100f7e4a6f3c890e54c458329409",
   "files/z2k-nfqueue-selfheal.sh": "280f0811daf5d83d2f214dd34234e435c8c639f6ef8544154a481448be1f24b3",
   "files/z2k-ppe-deoffload.sh": "7d14e9e43718bcf2521d86d9634c68e09de79acb33be782ea1e18eef3a11f8b7",
   "files/z2k-redirector-ip-refresh.sh": "5f6f0d8d9c0005c2d71d8c922478e82678a57086d0c01b9cebcf52963f4ea251",
@@ -245,7 +245,7 @@
   "lib/auto_update.sh": "0f12959587996527c0406c185f544f2d614f2a631cab186328e707acd1d11ea7",
   "lib/config.sh": "48ce8a12848dc893ff8b102dc607f9079369b17132a440971dd29870ae852614",
   "lib/config_official.sh": "eaf888b09f23df19edf06f927933c5c25e7d528d7596a780a739c37b286b3465",
-  "lib/install.sh": "9ccc58090876eaa7da39c0b3f4e47756808fdcf9c72324f444fb8a4e0f6985c6",
+  "lib/install.sh": "ced5a1f34c445af0ff66108f8a237ba9d20fb42cec3f3dd502f64300eb1e3771",
   "lib/menu.sh": "9b3a6122da6526c0155b438fd74983a95adc3424e64305598567657ec93404c4",
   "lib/strategies.sh": "87f1ced9815120a019ef1f7f9256e212ca8e32374ea213fd1fc839e3e51fa705",
   "lib/utils.sh": "952f9754f460e4eeb7deae62c0c725ea851c4febfe0c282fbafc93eca2e6bbd5",
@@ -290,7 +290,7 @@
   "webpanel/www/fonts/FiraSans-600-latin.woff2": "f3cc7b2756c566cf8172bfd269d805c4a1eb953f6b6ce8bf2b2ddf49c5422189",
   "webpanel/www/fonts/FiraSans-700-cyrillic.woff2": "42a8013e902099b563e434d3ccb3bed87ff6d6af8d80fe51ff203f2ac487673b",
   "webpanel/www/fonts/FiraSans-700-latin.woff2": "811e73619cc2909792e8fa134c8d1ed714b898310dd4cc218fc29e40a5dc2890",
-  "webpanel/www/index.html": "9e3e4f6f55ab97cf2698a7fcbe45307e28dab7394fbe503227468e356bb65264",
+  "webpanel/www/index.html": "2ad20befa42f41473aa0037118b0e83f1f0323b9316765f48ba048d0a4099e47",
   "webpanel/www/js/chrome.js": "3e2217758cde6d87f4809aaf65c4aafca582b936d9c53b19abb4adac1479fdef",
   "webpanel/www/js/core/api.js": "eaa798b49c02373a1cffcdee447587f9969194323dd5471ac74a07d4af7b235f",
   "webpanel/www/js/core/auth.js": "7afe5b139737783402f45fb654b9383b24d68779aae93a0f5f1847608252ad8c",
@@ -697,6 +697,7 @@
 {"v": "p-88.29", "type": "patch", "ts": "2026-12-07T15:24:45Z", "ref": "p-88.29", "desc": "Исправили смешивание файлов разных версий при установке. Обновление восстановит штатные стратегии и объединит записи поддоменов внутри каждого профиля и семейства IP.", "changed_files": ["webpanel/www/index.html", "files/S99zapret2.new", "lib/install.sh", "lib/webpanel.sh", "z2k.sh", "UPDATES.json"], "steps": ["regen-strategies", "regen-config", "validate-config", "restart-service"], "full_install": false},
 {"v": "p-88.30", "type": "patch", "ts": "2026-12-08T06:39:10Z", "ref": "p-88.30", "desc": "Добавили автоматическое восстановление превью YouTube. При повторном сбое роутер проверяет другие IPv4-адреса загрузкой картинки, временно закрепляет рабочий адрес за i.ytimg.com и возвращает обычный DNS после восстановления.", "changed_files": ["webpanel/www/index.html", "files/z2k-scheduler.sh", "files/z2k-ytimg-refresh.sh", "lib/install.sh", "z2k.sh", "UPDATES.json"], "steps": ["restart-service"], "full_install": false},
 {"v": "p-88.31", "type": "patch", "ts": "2026-12-08T07:21:02Z", "ref": "p-88.31", "desc": "Исправили продление временной DNS-записи для превью YouTube. Роутер сохраняет рабочий адрес i.ytimg.com во время проверки и снимает закрепление после успешной загрузки превью через обычный DNS.", "changed_files": ["webpanel/www/index.html", "files/z2k-ytimg-refresh.sh", "UPDATES.json"], "steps": [], "full_install": false},
-{"v": "p-88.32", "type": "patch", "ts": "2026-12-08T10:37:53Z", "ref": "p-88.32", "desc": "При обновлении роутер один раз сбрасывает сохранённую стратегию для ytimg.com во всех профилях, включая ручные закрепления. При следующем обращении к превью YouTube автоподбор начинается заново.", "changed_files": ["webpanel/www/index.html", "files/S99zapret2.new", "UPDATES.json"], "steps": ["restart-service"], "full_install": false}
+{"v": "p-88.32", "type": "patch", "ts": "2026-12-08T10:37:53Z", "ref": "p-88.32", "desc": "При обновлении роутер один раз сбрасывает сохранённую стратегию для ytimg.com во всех профилях, включая ручные закрепления. При следующем обращении к превью YouTube автоподбор начинается заново.", "changed_files": ["webpanel/www/index.html", "files/S99zapret2.new", "UPDATES.json"], "steps": ["restart-service"], "full_install": false},
+{"v": "p-88.33", "type": "patch", "ts": "2026-12-10T07:18:02Z", "ref": "p-88.33", "desc": "Instagram: пины i.instagram.com и живая затставка адресов на все 15 имён — приложение больше не берёт их у провайдерского DNS.", "changed_files": ["webpanel/www/index.html", "files/z2k-insta-ip-refresh.sh", "lib/install.sh", "UPDATES.json"], "steps": [], "full_install": false}
   ]
 }
