@@ -3811,10 +3811,15 @@ HOOK
 # CDN CIDR list fetch (Cloudflare AS13335 + Google AS15169) moved into
 # step_install_extra_lists so the lists still refresh on install.
 
-# Instagram/cdninstagram static `ip host` fallback set — one edge IP per host.
+# Instagram/cdninstagram/fbcdn/WhatsApp static `ip host` fallback set — one edge
+# IP per host, 15 записей: 8 Instagram, 2 fbcdn, 5 WhatsApp. Ровно те имена, что
+# ведёт z2k-insta-ip-refresh.sh (HOSTS), иначе роутер без связи с VPS живёт с
+# неполным набором: 09.12.2026 поле — у человека стояли только семь Instagram
+# записей, без fbcdn и i.instagram.com, и приложение не грузило ни вход, ни
+# картинки.
 # Seeds the Keenetic DNS overrides so Instagram works even if the VPS resolver
 # is unreachable; z2k-insta-ip-refresh.sh layers live IPs on top afterwards.
-# SINGLE source of truth for these 7 records — shared by step_finalize (fresh
+# SINGLE source of truth for these records — shared by step_finalize (fresh
 # install) and the [I] menu restore path (lib/menu.sh menu_instagram_dns).
 # Pure add (no presence guard) — callers gate on whether records already exist.
 z2k_instagram_dns_add_fallback() {
@@ -3822,17 +3827,23 @@ z2k_instagram_dns_add_fallback() {
     LD_LIBRARY_PATH= ndmc -c "ip host instagram.com 157.240.9.174" 2>/dev/null
     LD_LIBRARY_PATH= ndmc -c "ip host www.instagram.com 157.240.9.174" 2>/dev/null
     LD_LIBRARY_PATH= ndmc -c "ip host graph.instagram.com 157.240.0.63" 2>/dev/null
-    LD_LIBRARY_PATH= ndmc -c "ip host api.instagram.com 157.240.253.63" 2>/dev/null
-    # 157.240.214.63 стоял здесь до 16.09.2026 и к тому времени умер: с узла
-    # не отвечает ни ICMP, ни TCP 80/443, при живых соседях по затравке. Держался
-    # он потому, что рефреш не мог его заменить (см. probe_ip_alive в
-    # z2k-insta-ip-refresh.sh — проверка сертификата на этом имени не проходит
-    # никогда). Теперь рефреш это имя обновляет, а затравка ведёт на тот же узел,
-    # что и api.instagram.com: c10r резолвится в те же адреса, и адрес замерен
-    # живым (404 за 16 мс).
-    LD_LIBRARY_PATH= ndmc -c "ip host instagram.c10r.instagram.com 157.240.253.63" 2>/dev/null
+    # 157.240.253.63 стоял здесь (api и c10r) до 09.12.2026 и к тому времени
+    # умер: три пробы подряд кончились таймаутом, при живых соседях по затравке.
+    # Держался он по той же причине, что и 157.240.214.63 до 16.09.2026: пока
+    # затравка не менялась, адрес переезжал из релиза в релиз. Теперь оба имени
+    # ведут на узел, который VPS отдаёт первым и который замерен живым.
+    LD_LIBRARY_PATH= ndmc -c "ip host api.instagram.com 57.144.248.192" 2>/dev/null
+    LD_LIBRARY_PATH= ndmc -c "ip host i.instagram.com 57.144.248.192" 2>/dev/null
+    LD_LIBRARY_PATH= ndmc -c "ip host instagram.c10r.instagram.com 57.144.248.192" 2>/dev/null
     LD_LIBRARY_PATH= ndmc -c "ip host static.cdninstagram.com 57.144.112.192" 2>/dev/null
     LD_LIBRARY_PATH= ndmc -c "ip host scontent.cdninstagram.com 57.144.112.192" 2>/dev/null
+    LD_LIBRARY_PATH= ndmc -c "ip host static.xx.fbcdn.net 57.144.244.128" 2>/dev/null
+    LD_LIBRARY_PATH= ndmc -c "ip host scontent.xx.fbcdn.net 57.144.244.128" 2>/dev/null
+    LD_LIBRARY_PATH= ndmc -c "ip host web.whatsapp.com 57.144.249.32" 2>/dev/null
+    LD_LIBRARY_PATH= ndmc -c "ip host www.whatsapp.com 57.144.249.32" 2>/dev/null
+    LD_LIBRARY_PATH= ndmc -c "ip host scontent.whatsapp.net 57.144.245.32" 2>/dev/null
+    LD_LIBRARY_PATH= ndmc -c "ip host graph.whatsapp.com 57.144.249.32" 2>/dev/null
+    LD_LIBRARY_PATH= ndmc -c "ip host v.whatsapp.com 57.144.249.32" 2>/dev/null
     LD_LIBRARY_PATH= ndmc -c "system configuration save" 2>/dev/null
     return 0
 }
@@ -5814,7 +5825,7 @@ uninstall_zapret2() {
         if [ -r "${ZAPRET2_DIR:-/opt/zapret2}/z2k-insta-ip-refresh.sh" ]; then
             _pin_hosts=$(sed -n 's/^HOSTS="\(.*\)"$/\1/p' "${ZAPRET2_DIR:-/opt/zapret2}/z2k-insta-ip-refresh.sh" | head -1)
         fi
-        [ -n "$_pin_hosts" ] || _pin_hosts="instagram.com www.instagram.com graph.instagram.com api.instagram.com instagram.c10r.instagram.com static.cdninstagram.com scontent.cdninstagram.com static.xx.fbcdn.net scontent.xx.fbcdn.net web.whatsapp.com www.whatsapp.com scontent.whatsapp.net graph.whatsapp.com v.whatsapp.com"
+        [ -n "$_pin_hosts" ] || _pin_hosts="instagram.com www.instagram.com graph.instagram.com api.instagram.com i.instagram.com instagram.c10r.instagram.com static.cdninstagram.com scontent.cdninstagram.com static.xx.fbcdn.net scontent.xx.fbcdn.net web.whatsapp.com www.whatsapp.com scontent.whatsapp.net graph.whatsapp.com v.whatsapp.com"
         # Функция выключена: мы эти имена не ведём, запись поставил человек.
         [ "$(_z2k_cfg_flag Z2K_INSTA_DNS)" = "0" ] && _pin_hosts=""
         [ "$(_z2k_cfg_flag Z2K_REDIRECTOR_DNS)" = "0" ] || _pin_hosts="$_pin_hosts redirector.googlevideo.com"

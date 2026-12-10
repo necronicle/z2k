@@ -11,8 +11,9 @@
 # bypassing DPI" and rotates a perfectly working strategy needlessly.
 #
 # This script: hits the VPS /resolve endpoint (HMAC-authenticated),
-# rewrites `ip host` entries for the 14 hostnames in HOSTS (7 Instagram + 2 Facebook CDN +
-# 5 WhatsApp, добавлены 2026-08-05), flushes stale
+# rewrites `ip host` entries for the 15 hostnames in HOSTS (8 Instagram + 2 Facebook CDN +
+# 5 WhatsApp, добавлены 2026-08-05; i.instagram.com — 2026-12-09: без него
+# приложение берёт его адреса у DNS провайдера, а там они режутся), flushes stale
 # conntrack so apps reconnect through new IPs.
 #
 # Honors:
@@ -91,7 +92,7 @@ SECRET=$(awk -F= '/^Z2K_RESOLVE_SECRET=/ {gsub(/[" ]/,"",$2); print $2; exit}' "
 # зарубежном резолве ради временного блока незачем, а прошитые адреса
 # Cloudflare ротирует, и через недели они стали бы мёртвыми.
 # Снятие уже прошитых записей — миграция в lib/install.sh.
-HOSTS="instagram.com www.instagram.com graph.instagram.com api.instagram.com instagram.c10r.instagram.com static.cdninstagram.com scontent.cdninstagram.com static.xx.fbcdn.net scontent.xx.fbcdn.net web.whatsapp.com www.whatsapp.com scontent.whatsapp.net graph.whatsapp.com v.whatsapp.com"
+HOSTS="instagram.com www.instagram.com graph.instagram.com api.instagram.com i.instagram.com instagram.c10r.instagram.com static.cdninstagram.com scontent.cdninstagram.com static.xx.fbcdn.net scontent.xx.fbcdn.net web.whatsapp.com www.whatsapp.com scontent.whatsapp.net graph.whatsapp.com v.whatsapp.com"
 
 log() {
     printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" >>"$LOG"
