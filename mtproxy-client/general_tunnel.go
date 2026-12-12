@@ -8,8 +8,6 @@ import (
 	"net/netip"
 	"strconv"
 	"time"
-
-	"github.com/gorilla/websocket"
 )
 
 type telegramDCMap struct {
@@ -66,22 +64,25 @@ func (tc *tunnelClient) startGeneralTunnel() func() {
 	general := newTunnelClient(tc.tunnelURL, tc.tunnelSecret)
 	general.ctx, general.cancel = context.WithCancel(tc.ctx)
 	tc.general.Store(general)
-	go general.runGeneral(func() (*websocket.Conn, error) {
-		return general.connectEndpointVia(general.tunnelURL, id, &path)
-	})
+	go general.runGeneral(path, id)
 	return func() {
 		tc.general.Store(nil)
 		general.cancel()
 	}
 }
 
-func (tc *tunnelClient) runGeneral(connect func() (*websocket.Conn, error)) {
+func (tc *tunnelClient) runGeneral(primary relayPath, id *relayIdentity) {
+	path := primary
 	for tc.ctx.Err() == nil {
 		tc.forceV1.Store(false)
-		ws, err := connect()
+		ws, err := tc.connectEndpointVia(tc.tunnelURL, id, &path)
 		switch {
 		case err == nil && tc.v2.Load():
-			tc.serveSession(ws)
+			if tc.serveSession(ws) {
+				path = path.alternate()
+			}
+		case err != nil && retryRelayTransport(err):
+			path = primary
 		case err == nil:
 			_ = ws.Close()
 			return

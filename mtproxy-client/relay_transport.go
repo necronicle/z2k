@@ -40,6 +40,30 @@ type relayPreference struct {
 
 var officialRelay relayPreference
 
+// A successful handshake can be followed by a silent data path. Try the
+// other IP first on reconnect, retaining the original as a fallback.
+func (path relayPath) alternate() relayPath {
+	switch path.address {
+	case primaryRelay:
+		return relayPath{reserveRelay, "default"}
+	case reserveRelay:
+		return relayPath{primaryRelay, "default"}
+	default:
+		return path
+	}
+}
+
+func (p *relayPreference) readTimeout(failed relayPath) {
+	p.Lock()
+	defer p.Unlock()
+	if p.path.address != failed.address {
+		return
+	}
+	p.path = failed.alternate()
+	p.until = time.Now().Add(5 * time.Minute)
+	log.Printf("[tunnel] read timeout on %s, next attempt via %s", failed.address, p.path.address)
+}
+
 func (p *relayPreference) try(ctx context.Context, attempt func(relayPath) error) error {
 	p.Lock()
 	preferred := p.path

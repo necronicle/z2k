@@ -645,14 +645,14 @@ func (tc *tunnelClient) closeAllStreams() {
 
 // readLoop reads mux frames from the WS and dispatches to streams. Только
 // раскладывает: в сокеты телефонов пишут phoneWriter'ы стримов.
-func (tc *tunnelClient) readLoop(ws *websocket.Conn) {
+func (tc *tunnelClient) readLoop(ws *websocket.Conn) error {
 	for {
 		_, msg, err := ws.ReadMessage()
 		if err != nil {
 			if *verbose {
 				log.Printf("[tunnel] WS read error: %v", err)
 			}
-			return
+			return err
 		}
 		frame, err := decodeMuxFrame(msg)
 		if err != nil {
@@ -915,7 +915,7 @@ func (tc *tunnelClient) run() {
 	}
 }
 
-func (tc *tunnelClient) serveSession(ws *websocket.Conn) {
+func (tc *tunnelClient) serveSession(ws *websocket.Conn) bool {
 	tc.mu.Lock()
 	tc.ws = ws
 	tc.writer = &wsWriter{ws: ws}
@@ -957,7 +957,7 @@ func (tc *tunnelClient) serveSession(ws *websocket.Conn) {
 	}()
 
 	// Read loop blocks until WS disconnects
-	tc.readLoop(ws)
+	readErr := tc.readLoop(ws)
 
 	// WS disconnected — signal ping goroutine, close all streams
 	close(wsDone)
@@ -974,6 +974,12 @@ func (tc *tunnelClient) serveSession(ws *websocket.Conn) {
 	case <-pingDone:
 	case <-time.After(2 * time.Second):
 	}
+	var netErr net.Error
+	stalled := tc.ctx.Err() == nil && tc.retryAfter.Load() == 0 && errors.As(readErr, &netErr) && netErr.Timeout()
+	if stalled && tc.generalIdentity != nil {
+		officialRelay.readTimeout(tc.generalPath)
+	}
+	return stalled
 }
 
 // handleTunnelConn handles a new TCP connection by creating a mux stream.

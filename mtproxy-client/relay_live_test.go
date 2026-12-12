@@ -205,3 +205,44 @@ func TestLiveTelegramLocalDCMap(t *testing.T) {
 	}
 	t.Logf("Telegram returned %d general IPv4 addresses, expiry %s", len(m.addresses), m.expires.UTC())
 }
+
+// Force only the local read deadline after real AUTH_OK. The next dial must
+// cross to the reserve and deliver a fresh Telegram nonce.
+func TestLiveReadTimeoutReserve(t *testing.T) {
+	secret, file := os.Getenv("Z2K_TUNNEL_SECRET"), os.Getenv("Z2K_CANARY_ID_FILE")
+	if secret == "" || file == "" {
+		t.Skip("requires a control installation")
+	}
+	id, err := loadOrMintIdentity(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	officialRelay = relayPreference{}
+	defer func() { officialRelay = relayPreference{} }()
+	tc := newTunnelClient("wss://"+relayName+"/ws", secret)
+	tc.ctx, tc.cancel = context.WithCancel(context.Background())
+	defer tc.cancel()
+	tc.identity.Store(id)
+	tc.useID.Store(true)
+	ws, err := tc.connectTunnelWS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.Close()
+	if tc.generalPath.address != primaryRelay {
+		t.Fatalf("initial path %v", tc.generalPath)
+	}
+	if err := ws.SetReadDeadline(time.Now().Add(100 * time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	tc.serveSession(ws)
+	next, err := tc.connectTunnelWS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer next.Close()
+	if tc.generalPath.address != reserveRelay {
+		t.Fatalf("reconnect path %v", tc.generalPath)
+	}
+	checkTelegramReply(t, next)
+}
