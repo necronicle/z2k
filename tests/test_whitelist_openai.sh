@@ -54,8 +54,15 @@ for templates in (0, 1):
         cmd = '. "$1/lib/utils.sh"; ZAPRET2_DIR="$2"; LISTS_DIR="$2/lists"; . "$1/lib/config_official.sh"; generate_nfqws2_opt_from_strategies'
         output = subprocess.check_output(['sh', '-c', cmd, 'openai-test', str(root), str(tmp)], text=True)
         profiles = output.split('--new')
+        shield = next(i for i, p in enumerate(profiles)
+                      if f'--hostlist={wl}' in p and '--filter-udp=1-65535' in p)
+        assert '--lua-desync=' not in profiles[shield]
         seen_tcp = seen_quic = False
-        for p in profiles:
+        for i, p in enumerate(profiles):
+            # FaceTime relay Initials can lack SNI, so the UDP shield must win first.
+            if {'--filter-udp=3478-3497', '--ipset-ip=17.0.0.0/8', '--filter-l7=quic'} <= set(p.split()):
+                assert shield < i, p
+                continue
             if '--lua-desync=' not in p:
                 continue
             if '--filter-l7=quic' in p or ('--filter-tcp=' in p and '--hostlist=' in p):
@@ -63,9 +70,6 @@ for templates in (0, 1):
                 seen_tcp |= '--filter-tcp=' in p
                 seen_quic |= '--filter-l7=quic' in p
         assert seen_tcp and seen_quic, output
-        shield = next(i for i, p in enumerate(profiles)
-                      if f'--hostlist={wl}' in p and '--filter-udp=1-65535' in p)
-        assert '--lua-desync=' not in profiles[shield]
         for i, p in enumerate(profiles):
             if 'key=udp_misc' in p or 'key=discord_udp' in p:
                 assert shield < i, p

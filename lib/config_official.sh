@@ -1759,9 +1759,11 @@ generate_nfqws2_opt_from_strategies() {
     # Keep the file attached even when empty so live whitelist edits work.
     nfqws2_opt_lines="$nfqws2_opt_lines--filter-udp=1-65535 --hostlist=${lists_dir}/whitelist.txt --new\\n"
 
-    # Discord UDP (no hostlist - STUN has no hostname, uses filter-l7=discord,stun
-    # + hostkey=z2k_nohost_key for stable hostless rotation keying)
-    [ "$category_voice" = 0 ] || nfqws2_opt_lines="$nfqws2_opt_lines$discord_udp --new\\n"
+    # FaceTime relay QUIC can omit SNI. Limit the profile to Apple destinations.
+    if [ "$category_voice" != 0 ]; then
+        nfqws2_opt_lines="$nfqws2_opt_lines--filter-udp=3478-3497 --ipset-ip=17.0.0.0/8 --filter-l7=quic --payload=quic_initial --lua-desync=fake:dir=out:blob=quic5:repeats=1 --new\\n"
+        nfqws2_opt_lines="$nfqws2_opt_lines$discord_udp --new\\n"
+    fi
 
     # Здесь стоял webrtc_bypass — пустой профиль udp/1024-65535 × l7=stun,
     # который ничего не десинкал и служил щитом: он ловил P2P-STUN (WebRTC в
@@ -1774,7 +1776,7 @@ generate_nfqws2_opt_from_strategies() {
     # r-61.1 (d078a60), игры с IP-блоком маршрутизируются через Cloudflare, а
     # не десинкаются. Щит пережил то, от чего защищал: после discord_udp не
     # осталось ни одного широкого UDP-профиля, а в очередь и так заворачиваются
-    # только порты из NFQWS2_PORTS_UDP (443 + диапазоны Discord).
+    # только порты из NFQWS2_PORTS_UDP (443 + диапазоны Discord и FaceTime).
     #
     # ЕСЛИ когда-нибудь снова появится широкий UDP-профиль после discord_udp
     # или NFQWS2_PORTS_UDP расширят на большой диапазон — щит нужно вернуть,
@@ -2342,6 +2344,8 @@ create_official_config() {
     saved_category_youtube=$(safe_config_read Z2K_CATEGORY_YOUTUBE "$config_file" 1)
     saved_category_rkn=$(safe_config_read Z2K_CATEGORY_RKN "$config_file" 1)
     saved_category_voice=$(safe_config_read Z2K_CATEGORY_DISCORD_VOICE "$config_file" 1)
+    local voice_ports=3478-3481
+    [ "$saved_category_voice" = 0 ] || voice_ports=3478-3497
     local saved_GAME_WARP_ENABLED="0"
     local saved_TG_PROXY_USER_DISABLED="0"
     local saved_ENABLED="1"
@@ -2568,7 +2572,7 @@ NFQWS2_ENABLE=1
 NFQWS2_PORTS_TCP="80,443,2053,2083,2087,2096,5222,8443"
 
 # UDP ports to process (will be filtered by --filter-udp in NFQWS2_OPT)
-NFQWS2_PORTS_UDP="443,50000-50100,1400,3478-3481,5349,19294-19344"
+NFQWS2_PORTS_UDP="443,50000-50100,1400,$voice_ports,5349,19294-19344"
 
 # Discord voice/STUN: KEEPALIVE DISABLED (empty) — по канону bol-van.
 # Раньше (2026-06-11) на discord-портах connbytes-лимит снимался (keepalive),

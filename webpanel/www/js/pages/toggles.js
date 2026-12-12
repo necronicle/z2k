@@ -10,8 +10,8 @@ const TOGGLE_DEFS = [
     desc: "YouTube и Googlevideo, включая QUIC." },
   { key: "category_rkn", name: "RKN", category: true,
     desc: "Сайты из списков РКН и автоподбор новых доменов." },
-  { key: "category_discord_voice", name: "Discord Voice / STUN", category: true,
-    desc: "Голос Discord и STUN, в том числе в звонках других приложений." },
+  { key: "category_discord_voice", name: "STUN звонки", category: true,
+    desc: "Discord, FaceTime, другие звонки." },
   // Отдельной карточкой под категориями: это не сервис, который можно выбрать, а
   // приём внутри YouTube, и без категории YouTube ему не к чему применяться.
   { key: "gv_preflight", name: "Видео YouTube: обход по ответу сервера", video: true,
@@ -646,7 +646,7 @@ async function toggleClick(key, box) {
   const niceName = {
     category_youtube: "YouTube",
     category_rkn: "RKN",
-    category_discord_voice: "Discord Voice / STUN",
+    category_discord_voice: "STUN звонки",
     gv_preflight: "обход по ответу сервера для видео YouTube",
     yt_quic_off: "YouTube без QUIC",
     quic_off: "весь QUIC через TCP",
