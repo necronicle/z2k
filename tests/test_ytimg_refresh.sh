@@ -23,6 +23,8 @@ MOCK
 cat > "$box/bin/curl" <<'MOCK'
 #!/bin/sh
 addr=dns
+[ "$2" = -4 ] && [ "$3" = "--tlsv$5" ] && [ "$4" = --tls-max ] || exit 1
+echo "$5" >> "$box/versions"
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --resolve) shift; addr=${1#i.ytimg.com:443:} ;;
@@ -65,7 +67,7 @@ owner="$box/state/owner"
 echo 'dns_server = 192.168.10.1 .' > "$box/upstreams"
 echo jpeg > "$box/dns"
 run
-[ "$(cat "$box/probes")" = dns ] && [ ! -e "$owner" ] || exit 1
+[ "$(cat "$box/versions")" = "$(printf '1.2\n1.3')" ] && [ "$(grep -cx dns "$box/probes")" = 2 ] && [ ! -e "$owner" ] || exit 1
 echo '[PASS] healthy router makes one ordinary request'
 echo html > "$box/dns"; echo partial > "$box/142.251.147.6"
 run
@@ -128,7 +130,7 @@ echo html > "$box/142.250.1.10"; run
 # public resolver or an ordinary curl which resolves through the active pin.
 echo '142.251.154.13 1' > "$owner"; : > "$box/upstreams"; : > "$box/probes"
 run
-[ "$(cat "$box/probes")" = 142.251.154.13 ]
+[ "$(grep -cx 142.251.154.13 "$box/probes")" = 2 ]
 grep -Fxq 'ip host i.ytimg.com 142.251.154.13' "$box/running"
 echo '[PASS] missing configured upstream leaves working entry in place'
 # A more specific zone returns two addresses. The first is healthy; the
@@ -155,3 +157,34 @@ for edit in remove replace; do
     if grep -Eq '^(no ip host|ip host)' "$box/commands"; then exit 1; fi
 done
 echo '[PASS] manual removal and replacement during renewal survive the next run'
+
+if run apply - 142.251.154.13; then exit 1; fi
+cmp "$box/manual-edit" "$box/running"
+run candidates > "$box/choices"
+[ "$(head -n 2 "$box/choices")" = "$(printf 'manual:9.9.9.9\n9.9.9.9')" ]
+grep -Fxq 142.251.147.6 "$box/choices"
+run apply manual:9.9.9.9 9.9.9.9
+[ ! -e "$owner" ]
+if run apply manual:8.8.8.8 142.251.147.6; then exit 1; fi
+run apply manual:9.9.9.9 142.251.147.6
+grep -Fxq 'ip host i.ytimg.com 142.251.147.6' "$box/saved"
+run restore 142.251.147.6 manual:9.9.9.9
+[ ! -e "$owner" ]
+cmp "$box/manual-edit" "$box/saved"
+if run apply manual 142.251.147.6; then exit 1; fi
+cmp "$box/manual-edit" "$box/running"
+echo 'hostname fixture' > "$box/running"
+run apply - 142.251.154.13
+grep -Fxq 'ip host i.ytimg.com 142.251.154.13' "$box/saved"
+if run apply - 142.251.147.6; then exit 1; fi
+run apply 142.251.154.13 142.251.147.6
+grep -Fxq 'ip host i.ytimg.com 142.251.147.6' "$box/saved"
+run restore 142.251.147.6 -
+[ ! -e "$owner" ]
+[ "$(cat "$box/saved")" = 'hostname fixture' ]
+echo '[PASS] verified pair commit, compare and restore'
+printf '#!/bin/sh\necho "Usage: nslookup HOST [DNS_SERVER]" >&2\nexit 1\n' > "$box/bin/nslookup"
+printf '#!/bin/sh\nprintf "alias.test.\\n142.251.144.6\\n"\n' > "$box/bin/dig"
+chmod +x "$box/bin/dig"
+run candidates | grep -Fxq 142.251.144.6
+echo '[PASS] minimal BusyBox resolver fallback'

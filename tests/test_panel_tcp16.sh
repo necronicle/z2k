@@ -80,6 +80,9 @@ probe_lock_on          # проба уже идёт
 tcp16_probe_async >/dev/null 2>&1; assert_eq "вторая проба поверх идущей — код 4" "4" "$?"
 J=$(tcp16_status_json)
 case "$J" in *'"running":true'*) ok "идущая проба видна по замку" ;; *) no "running по замку" true "$J" ;; esac
+touch "$Z2K_TCP16_LOCK/waiting-media"
+J=$(tcp16_status_json)
+case "$J" in *'"waiting_media":true'*) ok "проба ждёт тестер" ;; *) no "waiting_media" true "$J" ;; esac
 probe_lock_off
 # Замок остался от убитой пробы (владельца нет) — не «идёт».
 mkdir -p "$Z2K_TCP16_LOCK"; echo 4194300 > "$Z2K_TCP16_LOCK/pid"
@@ -133,6 +136,7 @@ const fs = require("fs");
 const src = fs.readFileSync(process.argv[2], "utf8");
 const tcp16Line = new Function(src + "\nreturn tcp16Line;")();
 const j = (t) => { const l = tcp16Line(t); return l.kind + "|" + l.text; };
+if (!j({running:true, waiting_media:true}).includes("В очереди")) throw Error("queue");
 console.log("blocked\t" + j({ measured: "1", age: 5400, nets_blocked: 12, nets_bypassed: 9, in_config: true, running: false }));
 console.log("stale\t" + j({ measured: "1", age: 5400, nets_blocked: 12, nets_bypassed: 0, in_config: false, running: false, stale: true }));
 console.log("blockedNoCfg\t" + j({ measured: "1", age: 60, nets_blocked: 1, nets_bypassed: 0, in_config: false, running: false }));

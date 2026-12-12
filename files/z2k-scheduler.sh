@@ -14,6 +14,7 @@
 # Tasks (HH:MM <command>):
 #   HH:00  z2k-auto-update.sh apply       — nightly auto-update, HH=Z2K_AU_HOUR (02)
 #   03:30  z2k-tcp16-probe.sh              — блок по объёму: сети и имя на каждую
+#   04:30–04:59  media checks (05:30 for updates at 04)
 #   04:00  z2k-update-lists.sh             — RKN/YT hostlist refresh
 
 export PATH=/opt/sbin:/opt/bin:/opt/usr/sbin:/opt/usr/bin:/sbin:/usr/sbin:/bin:/usr/bin
@@ -203,6 +204,33 @@ run_task() {
     shift
     log "fire $label: $*"
     ( "$@" >> "$LOG" 2>&1; log "done $label (exit $?)" ) &
+}
+
+# One local night per day, independent of install time and release tag.
+media_nightly() {
+    local job="$ZAPRET2_DIR/z2k-media-test.sh" hour=04 minute span=30
+    case "$hhmm" in 0[45]:[345][0-9]) ;; *) return 0 ;; esac
+    case "$(au_hour)" in
+        04) hour=05; span=10 ;;
+        05) span=10 ;;
+    esac
+    # Leave room for a group before 06:00 or a 05:00 update.
+    if [ "$span" = 10 ] && [ "${hhmm#*:}" -ge 54 ]; then return 0; fi
+    [ "${hhmm%:*}" = "$hour" ] || return 0
+    [ -x "$job" ] && [ -f /tmp/z2k-media/receipt ] || return 0
+    [ ! -s "$ZAPRET2_DIR/.update.lock" ] || return 0
+    [ "$(last_fired_for_key media-night)" != "$today" ] || return 0
+    if [ -z "${media_minute:-}" ]; then
+        # Spread routers across the half-hour without delaying the scheduler.
+        minute=$(head -c 16 /dev/urandom 2>/dev/null | cksum | awk '{print $1 % 30}')
+        case "$minute" in ''|*[!0-9]*) minute=$$ ;; esac
+        media_minute=$((30 + minute % span))
+    fi
+    # The update hour may have changed since the random minute was cached.
+    [ "${hhmm#*:}" -ge "$((30 + (media_minute - 30) % span))" ] || return 0
+    awk -F= '/^Z2K_MEDIA_NIGHTLY=/ {v=$2; gsub(/["\047[:space:]]/, "", v)} END {exit (v=="0")}' "$ZAPRET2_DIR/config" || return 0
+    mark_fired media-night "$today" || return 0
+    run_task media sh "$job" auto
 }
 
 # A new installed release gets a fresh DNS check in the background.
@@ -563,6 +591,9 @@ while true; do
     esac
 
     retry_meta_dns "$now_epoch" "$insta_full_started"
+    if [ "$insta_full_started" = 0 ] && ! meta_dns_refresh_running; then
+        media_nightly
+    fi
 
     if [ -r "$ZAPRET2_DIR/z2k-ytimg-refresh.sh" ]; then
         last_ytimg=$(last_fired_in "$TMP_STATE" ytimg-epoch)

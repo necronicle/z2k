@@ -43,6 +43,9 @@ for _, hostname in ipairs({
   "scontent.cdninstagram.com",
   "video-a.badfbcdn.net",
   "video-a.fbcdn.net.example",
+  "uuid-netseer-ipaddr-assoc.xz.fbcdn.net",
+  "video-netseer-ipaddr-assoc.xz.fbcdn.net",
+  "random.cdninstagram.com",
   "video-a..fbcdn.net",
   "video-a.fbcdn.net.",
   "video-.fbcdn.net",
@@ -122,4 +125,8 @@ dns_poll()
 publish()
 assert(read_output():find("graph%-fallback%.instagram%.com\nservice%-5%.instagram%.com\n"))
 
+for i=1,6 do observe("video-" .. i .. ".xx.fbcdn.net") end
+publish()
+local output_hosts = read_output()
+assert(output_hosts:find("video-3.xx.fbcdn.net",1,true) and not output_hosts:find("video-2.xx.fbcdn.net",1,true))
 print("[PASS] Meta hostname observation from circular")

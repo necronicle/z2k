@@ -34,6 +34,8 @@ globals = {
     "z2k_dynamic_ttl",
     "cond_tcp_has_ts",
     "automate_host_record",
+    -- Provided by nfqws2 and zapret-lib.lua for isolated media probes.
+    "ntop", "dis_ipsrc", "dis_ipdst", "orchestrate", "plan_instance_pop", "plan_instance_execute",
     "circular_report_failure",
     "circular",
     -- Сброс накопленных счётчиков удач/неудач хоста. Предусмотрен движком

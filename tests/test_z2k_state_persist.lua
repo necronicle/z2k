@@ -641,6 +641,22 @@ do
   check("T32: mode stays frozen on disk", "frozen", row_mode("rkn_tcp", "frz.com"))
 end
 
+-- An ordinary media freeze survives reload and prevents ordinary rotation, even at #1.
+do
+  fresh()
+  now = 10260
+  write_file("# state\nyt_tcp\tyoutube.com\t2\t10250\tfrozen\nrkn_tcp\tinstagram.com\t1\t10250\tfrozen\n")
+  P.load_state()
+  circular(nil, mk("yt_tcp", "youtube.com", {sim = 3}))
+  circular(nil, mk("rkn_tcp", "instagram.com", {sim = 3}))
+  check("media: YouTube pinned", 2, autostate["yt_tcp"]["youtube.com"].nstrategy)
+  check("media: Instagram pinned at 1", 1, autostate["rkn_tcp"]["instagram.com"].nstrategy)
+  write_file("# state\nyt_tcp\tyoutube.com\t2\t10265\tauto\n")
+  now = 10280
+  circular(nil, mk("yt_tcp", "youtube.com", {sim = 3}))
+  check("media: operator unlock resumes rotation", 3, autostate["yt_tcp"]["youtube.com"].nstrategy)
+end
+
 -- T33: unfreezing (mode→auto) resumes rotation.
 do
   fresh()

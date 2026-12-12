@@ -218,6 +218,17 @@ trap 'exit 143' TERM
 trap 'exit 130' INT
 trap 'exit 129' HUP
 
+# Media requires flock. Older installations without it only run TCP16.
+if command -v flock >/dev/null 2>&1; then
+    exec 7>>"$ZAPRET2_DIR/.z2k-measure.lock"
+    if ! flock -n 7; then
+        echo "В очереди · ждём завершения тестирования стратегий"
+        touch "$LOCKDIR/waiting-media"
+        until flock -n 7; do sleep 1; done
+        rm -f "$LOCKDIR/waiting-media"
+    fi
+fi
+
 # Отметка «прогон начат». Вместе с отметкой «прогон завершён» ($FLAG.ts) она
 # говорит планировщику, что прошлый прогон оборвался и его пора повторить:
 # раньше повтор шёл, только пока не было флага, а флаг ставится в середине
@@ -321,7 +332,7 @@ reconcile_config() {
             _rc=3
         elif mv -f "$_tmpcfg" "$CONFIG" 2>/dev/null; then
             echo "механизм в конфиге: было $_have, стало $_new — конфиг пересобран"
-            [ -x /opt/etc/init.d/S99zapret2 ] && /opt/etc/init.d/S99zapret2 restart >/dev/null 2>&1 \
+            [ -x /opt/etc/init.d/S99zapret2 ] && /opt/etc/init.d/S99zapret2 restart 7>&- >/dev/null 2>&1 \
                 && echo "сервис перезапущен"
         fi
     else

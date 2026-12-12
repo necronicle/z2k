@@ -48,7 +48,7 @@
 -- arg: blob - пробный ClientHello (по умолчанию fake_default_tls)
 -- arg: sni - имя в пробном ClientHello
 -- arg: keepts - оставить опции клиента и вести timestamp
--- arg: timeout - через сколько секунд сдаться на повторе SYN клиента (по умолчанию 3)
+-- arg: timeout - общий срок пробы и передачи в секундах (по умолчанию 3)
 -- arg: v6 - работать и на IPv6 (только там, где IPv6 без NAT)
 
 z2k_pf_flows = z2k_pf_flows or {}
@@ -82,10 +82,24 @@ local function log(st, text)
 	DLOG("z2k_preflight: "..st.ip..":"..st.port.." "..st.stage.." "..text)
 end
 
+local function cancel_timers(st)
+	cancel_syn_timer(st)
+	if st.deadline and type(timer_del) == "function" then timer_del(st.deadline) end
+	st.deadline = nil
+end
+
+local function now_seconds()
+	return type(clock_getfloattime) == "function" and clock_getfloattime() or os.time()
+end
+
+local last_sweep
 local function sweep(now)
+	local second = math.floor(now)
+	if last_sweep == second then return end
+	last_sweep = second
 	for k, st in pairs(flows) do
 		if now - st.t > 60 then
-			cancel_syn_timer(st)
+			cancel_timers(st)
 			flows[k] = nil
 		end
 	end
@@ -166,6 +180,31 @@ local function send(st, dis)
 	return ok
 end
 
+local function finish(st)
+	cancel_timers(st)
+	st.stage = "done"
+	-- Для позднего SYN достаточно номера и времени. Не держим копии пакетов.
+	st.orig, st.hello, st.hello_parts, st.syn_timestamps = nil, nil, nil, nil
+end
+
+local function expire(st)
+	log(st, "timeout, giving up")
+	if st.stage == "probe_data" then send(st, make_packet(st, TH_RST, st.cli_next, 0)) end
+	finish(st)
+end
+
+local function deadline_elapsed(name, st)
+	if flows[st.key] ~= st or st.deadline ~= name then return end
+	st.deadline = nil
+	expire(st)
+end
+
+local function arm_deadline(st)
+	if type(timer_set) ~= "function" then return end
+	st.deadline = "z2k_pf_end_" .. st.id
+	timer_set(st.deadline, deadline_elapsed, math.max(10, math.floor(st.timeout * 1000)), true, st)
+end
+
 local function send_probe_hello(st)
 	local data = st.hello
 	local base = u32add(st.isn, 1)
@@ -212,18 +251,19 @@ local function schedule_syn(st)
 	cancel_syn_timer(st)
 	if type(timer_set) ~= "function" then
 		-- Совместимость со старым движком: прежняя немедленная передача.
-		send(st, st.orig)
+		st.syn_sent = send(st, st.orig) or st.syn_sent
 		return
 	end
 	if (st.syn_sends or 0) >= RESYN_MAX_SENDS then return end
-	st.timer = "z2k_pf_syn_"..st.key:gsub(".", function(b) return string.format("%02x", b:byte()) end)
+	st.timer = "z2k_pf_syn_" .. st.id
 	-- Один периодический таймер: callback не пересоздаёт его во время срабатывания.
 	timer_set(st.timer, "z2k_preflight_syn_timer", RESYN_DELAY_MS, false, st)
 end
 
 function z2k_preflight_syn_timer(name, st)
 	if not st or st.timer ~= name or flows[st.key] ~= st or st.stage ~= "resyn" then return end
-	send(st, st.orig)
+	if now_seconds() - st.t >= st.timeout then expire(st); return end
+	st.syn_sent = send(st, st.orig) or st.syn_sent
 	st.syn_sends = (st.syn_sends or 0) + 1
 	if st.syn_sends >= RESYN_MAX_SENDS then cancel_syn_timer(st) end
 end
@@ -235,15 +275,29 @@ local function teardown(st)
 	log(st, "reset after "..st.pieces.." pieces, "..st.bytes.." bytes, original SYN scheduled")
 end
 
-local function step(ctx, desync)
+local function step(key, desync)
 	local dis = desync.dis
 	local tcp = dis.tcp
-	local now = os.time()
-	local key = flow_key(dis, desync.outgoing)
+	local now = now_seconds()
 	local st = flows[key]
 	local syn = bitand(tcp.th_flags, TH_SYN) ~= 0
 	local ack = bitand(tcp.th_flags, TH_ACK) ~= 0
 	local rst = bitand(tcp.th_flags, TH_RST) ~= 0
+	local fin = bitand(tcp.th_flags, TH_FIN) ~= 0
+
+	if st and st.stage ~= "done" then
+		if desync.outgoing and (rst or fin) then
+			-- Клиент отказался от подключения. Не передаём его заново.
+			finish(st)
+			return VERDICT_PASS
+		end
+		-- Старые сборки без timer_set и пакет на границе таймаута.
+		if now - st.t >= st.timeout then
+			local awaiting_reply = st.stage == "resyn" and st.syn_sent
+			expire(st)
+			if not desync.outgoing and not awaiting_reply then return VERDICT_DROP end
+		end
+	end
 
 	if desync.outgoing then
 		if syn and not ack then
@@ -251,7 +305,7 @@ local function step(ctx, desync)
 			-- соединение клиента. Не начинаем пробу и не применяем её timeout.
 			if st and st.stage == "done" and st.isn == tcp.th_seq then return VERDICT_PASS end
 			if not st or st.isn ~= tcp.th_seq then
-				if st then cancel_syn_timer(st) end
+				if st then cancel_timers(st) end
 				sweep(now)
 				local hello = blob(desync, desync.arg.blob or "fake_default_tls")
 				if desync.arg.sni then
@@ -271,23 +325,16 @@ local function step(ctx, desync)
 					openwin = tonumber(desync.arg.openwin) or 65535,
 					pieces = 0, bytes = 0, ip_id = dis.ip and dis.ip.ip_id or 0, resets = 0,
 				}
+				st.id = key:gsub(".", function(b) return string.format("%02x", b:byte()) end)
 				flows[key] = st
+				arm_deadline(st)
 				remember_syn_ts(st, dis, desync.arg)
 				make_probe_syn(dis, desync.arg)
 				log(st, "probe SYN")
 				return VERDICT_MODIFY
 			end
-			if now - st.t >= st.timeout then
-				log(st, "timeout, giving up")
-				-- Сервер не должен держать пробное соединение с тем же портом.
-				if st.cli_next then send(st, make_packet(st, TH_RST, st.cli_next, 0)) end
-				cancel_syn_timer(st)
-				st.stage = "done"
-				st.gave_up = true
-				return VERDICT_PASS
-			end
 			-- Пока идёт передача, повтор SYN клиента ничем не отличается от нашего.
-			if st.stage == "resyn" then return VERDICT_PASS end
+			if st.stage == "resyn" then st.syn_sent = true; return VERDICT_PASS end
 			-- Пробный SYN потерян: повтор клиента становится новым пробным SYN.
 			if st.stage == "probe_syn" then
 				remember_syn_ts(st, dis, desync.arg)
@@ -310,12 +357,20 @@ local function step(ctx, desync)
 		return
 	end
 
-	if not st or st.stage == "done" then return end
+	if not st then return end
+	if st.stage == "done" then
+		if syn and ack and tcp.th_seq == st.srv_isn and tcp.th_ack == u32add(st.isn, 1) then
+			return VERDICT_DROP
+		end
+		return
+	end
 
 	if st.stage == "resyn" then
 		if syn and ack and tcp.th_ack == u32add(st.isn, 1) then
-			cancel_syn_timer(st)
-			st.stage = "done"
+			-- ACK один и тот же у обеих попыток. Дубликат ответа пробы
+			-- не подтверждает передачу, даже если таймер уже сработал.
+			if not st.syn_sent or tcp.th_seq == st.srv_isn or rst or fin then return VERDICT_DROP end
+			finish(st)
 			log(st, "handover to client")
 			return VERDICT_PASS
 		end
@@ -329,8 +384,12 @@ local function step(ctx, desync)
 		return VERDICT_DROP
 	end
 
-	if rst then
-		log(st, "server RST during probe")
+	if rst or fin then
+		log(st, rst and "server RST during probe" or "server FIN during probe")
+		if fin and not rst and st.stage == "probe_data" then
+			teardown(st)
+			return VERDICT_DROP
+		end
 		st.stage = "resyn"
 		schedule_syn(st)
 		return VERDICT_DROP
@@ -407,19 +466,39 @@ end
 
 -- DNS-observed provider destinations answer directly. Hostname caching can
 -- select this profile on SYN even though the provider is absent from IPFile.
+-- gvsub публикует снимок через rename. Проверяем его на каждом новом
+-- соединении, включая замену файла того же размера в ту же секунду.
+-- luacheck: read globals stat
+local snapshot
 local function provider_destination(dis, path)
-    local ip = dis.ip6 or dis.ip
-    local dst = ip and (ip.ip6_dst or ip.ip_dst)
-    if not dst then return false end
-    local key = dst:gsub(".", function(b) return string.format("%02x", b:byte()) end)
-    local f = io.open(path or "/tmp/z2k-gvsub.json.neutral", "r")
-    if not f then return false end
-    local found = false
-    for line in f:lines() do
-        if line == "provider " .. key then found = true; break end
-    end
-    f:close()
-    return found
+	local ip = dis.ip6 or dis.ip
+	local dst = ip and (ip.ip6_dst or ip.ip_dst)
+	if not dst then return false end
+	path = path or "/tmp/z2k-gvsub.json.neutral"
+	local info
+	if type(stat) == "function" then
+		info = stat(path)
+		if not info then snapshot = nil; return false end
+	end
+	local key = dst:gsub(".", function(b) return string.format("%02x", b:byte()) end)
+	if info and snapshot and snapshot.path == path and snapshot.inode == info.inode
+		and snapshot.dev == info.dev and snapshot.size == info.size and snapshot.mtime == info.mtime then
+		return snapshot.providers[key] == true
+	end
+	snapshot = nil
+	local f = io.open(path, "r")
+	if not f then return false end
+	local providers = {}
+	for line in f:lines() do
+		local addr = line:match("^provider (%x+)$")
+		if addr then providers[addr] = true end
+	end
+	f:close()
+	if info then
+		info.path, info.providers = path, providers
+		snapshot = info
+	end
+	return providers[key] == true
 end
 
 function z2k_preflight(ctx, desync)
@@ -435,22 +514,28 @@ function z2k_preflight(ctx, desync)
 		instance_cutoff_shim(ctx, desync)
 		return
 	end
-	local st = flows[flow_key(dis, desync.outgoing)]
+	local key = flow_key(dis, desync.outgoing)
+	local st = flows[key]
 	local syn_only = bitand(dis.tcp.th_flags, TH_SYN) ~= 0 and bitand(dis.tcp.th_flags, TH_ACK) == 0
-    if not st and syn_only and desync.outgoing and provider_destination(dis, desync.arg.provider_state) then
-        instance_cutoff_shim(ctx, desync)
-        return
-    end
+	if syn_only and desync.outgoing and (not st or st.isn ~= dis.tcp.th_seq)
+		and provider_destination(dis, desync.arg.provider_state) then
+		if st then
+			cancel_timers(st)
+			flows[key] = nil
+		end
+		instance_cutoff_shim(ctx, desync)
+		return
+	end
 	-- Профиль получил управление не с начала: имя стало известно только сейчас,
 	-- SYN прошёл мимо нас, и начинать пробу посреди соединения нечем.
 	if not st and not (syn_only and desync.outgoing) then
 		instance_cutoff_shim(ctx, desync)
 		return
 	end
-	local verdict = step(ctx, desync)
-	st = flows[flow_key(dis, desync.outgoing)]
+	local verdict = step(key, desync)
+	st = flows[key]
 	-- Пока идёт проба, плечи не трогают её пакеты. После передачи настоящее соединение
 	-- идёт через плечи как обычно: там, где шаг не помог, они остаются запасным путём.
-	if st and not st.gave_up and st.stage ~= "done" then execution_plan_cancel(ctx) end
+	if st and st.stage ~= "done" then execution_plan_cancel(ctx) end
 	return verdict
 end

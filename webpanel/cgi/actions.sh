@@ -1124,6 +1124,26 @@ toggle_gv_preflight() {
     restart_service_if_running
 }
 
+# Do not display old warnings after a user unlocks or changes a row.
+media_warnings() {
+    local file="$ZAPRET2_DIR/state/media-night.tsv"
+    [ -s "$file" ] && awk '$7==2 {found=1;exit} END {exit !found}' "$file" || return 0
+    state_read | awk '
+        FILENAME!="-" {
+            if ($7==2) warning[$1 FS $2 FS $3 FS $4]=$8
+            next
+        }
+        $5=="frozen" && (($1 FS $2 FS $3 FS $4) in warning) {
+            split($2,h,/[|]/)
+            result=warning[$1 FS $2 FS $3 FS $4]
+            printf "%s · IPv%s · %s · №%s — %s\n", h[1],h[2],($1=="quic"?"HTTP/3":"TCP"),$3,(result=="failed"?"загрузка не прошла":"загрузка замедлилась")
+        }' "$file" -
+}
+
+toggle_media_nightly() {
+    case "$1" in 0|1) set_flag "Z2K_MEDIA_NIGHTLY" "$1" "$CONFIG_FILE" ;; *) return 1 ;; esac
+}
+
 toggle_auto_update() {
     # Z2K_AUTO_UPDATE_ENABLED — nightly unattended update (default 1).
     # Out-of-band: it does not touch NFQWS2_OPT and is read
@@ -1663,6 +1683,32 @@ _domain_in_lists() {
 $(_domain_lists_catalog)
 CATALOG
     return 0
+}
+
+media_domain_valid() {
+    case "$1" in ''|*[!a-z0-9.-]*|*.internal|*.lan|*.local|*.localhost|*.home|*.arpa) return 1 ;; esac
+    printf '%s\n' "$1" | awk -F '[.]' '
+        NF<2 || length($0)>253 || $NF !~ /^[a-z][a-z0-9-]+$/ {exit 1}
+        {for(i=1;i<=NF;i++) if(!length($i)||length($i)>63||$i~/^-|-$/) exit 1}'
+}
+
+# Include user hostlists without silently enrolling a domain for the user.
+media_domain_pool() {
+    local match
+    media_domain_valid "$1" || return 1
+    match=$(_domain_in_lists "$1")
+    case "${match%%|*}" in
+        исключения) echo excluded; return ;;
+        YouTube) echo yt_tcp; return ;;
+        'YouTube (видео)') echo gv_tcp; return ;;
+        РКН|Discord) echo rkn_tcp; return ;;
+        автохостлист) if grep -q '^Z2K_AUTOHOSTLIST=1$' "$CONFIG_FILE"; then echo rkn_tcp; return; fi ;;
+    esac
+    if [ -s "$EXTRA_DOMAINS_FILE" ] && _domain_suffixes "$1" | grep -qxF -f - "$EXTRA_DOMAINS_FILE"; then
+        echo rkn_tcp
+    else
+        echo unlisted
+    fi
 }
 
 # --- extra-domains ---
@@ -2706,7 +2752,11 @@ tcp16_status_json() {
         ts=$(cat "$flag.ts" 2>/dev/null)
         case "$ts" in ''|*[!0-9]*) ts="" ;; *) age=$(( $(date +%s) - ts )) ;; esac
     fi
-    _tcp16_running && running=true
+    local waiting_media=false
+    if _tcp16_running; then
+        running=true
+        [ ! -f "${Z2K_TCP16_LOCK:-/tmp/z2k-tcp16-probe.lock}/waiting-media" ] || waiting_media=true
+    fi
     # Прогон оборвался: флаг проба ставит в СЕРЕДИНЕ работы, а отметку
     # завершения — последней строкой. Есть начало новее завершения и никто не
     # работает — значит прошлый прогон убит, и человеку надо это видеть:
@@ -2724,6 +2774,7 @@ tcp16_status_json() {
     printf ',"nets_blocked":%s' "$(_tcp16_count "${ZAPRET2_DIR}/state/tcp16_asn.txt")"
     printf ',"nets_bypassed":%s' "$(_tcp16_bypassed)"
     printf ',"candidates":%s' "$(_tcp16_count "${ZAPRET2_DIR}/lists/sni_wl_candidates.txt")"
+    printf ',"waiting_media":%s' "$waiting_media"
     printf ',"in_config":%s,"running":%s,"stale":%s}\n' "$in_cfg" "$running" "$stale"
 }
 
@@ -2752,6 +2803,16 @@ STATE_FILE="${STATE_FILE:-$ZAPRET2_DIR/extra_strats/cache/autocircular/state.tsv
 # the next restart with newer-ts winning, so a stale fallback row would
 # otherwise resurrect a host the operator just deleted.
 STATE_FILE_FALLBACK="${STATE_FILE_FALLBACK:-/tmp/z2k-autocircular-state.tsv}"
+
+# Called under the state lock. A panel edit takes priority even if a
+# later automatic rotation changes the row again during the same run.
+_media_note_edit() {
+    local root="${Z2K_MEDIA_ROOT:-/tmp/z2k-media}"
+    [ -d "$root" ] && [ ! -L "$root" ] || return 0
+    [ "$1" != '*' ] || date +%s > "$root/last-reset"
+    [ -f "$root/pid" ] || return 0
+    printf '%s %s\n' "$1" "$2" >> "$root/edits"
+}
 
 state_read() {
     # Display-truth: read the SAME merged view the persist bridge actually writes
@@ -2817,6 +2878,12 @@ state_delete() {
     # Замок на первичный файл: демон пишет оба, и одного общего рубежа хватает,
     # чтобы наша правка не разошлась с его снимком.
     _state_lock "$STATE_FILE" || { echo "state busy" >&2; return 1; }
+    [ "${Z2K_EXPECT_ROW+x}" = x ] || _media_note_edit "$key" "$host"
+    # Automatic tests may commit only the exact row they started with.
+    if [ "${Z2K_EXPECT_ROW+x}" = x ] && [ "$(state_read | awk -F '\t' -v k="$key" -v h="$host" '$1==k && $2==h')" != "$Z2K_EXPECT_ROW" ]; then
+        _state_unlock "$STATE_FILE"
+        return 1
+    fi
     _state_delete_one_file "$STATE_FILE" "$key" "$host" || { _state_unlock "$STATE_FILE"; return 1; }
     _state_delete_one_file "$STATE_FILE_FALLBACK" "$key" "$host" || { _state_unlock "$STATE_FILE"; return 1; }
     _state_unlock "$STATE_FILE"
@@ -2870,6 +2937,7 @@ state_bulk() {
     fi
 
     _state_lock "$STATE_FILE" || { rm -f "$hosts"; echo "state busy" >&2; return 1; }
+    _media_note_edit "$key" "*"
     local done_n=0 _f _tmp
     # Считаем по ОСНОВНОМУ файлу: он же и показывается в панели.
     if [ -f "$STATE_FILE" ]; then
@@ -2913,6 +2981,7 @@ state_bulk() {
 state_clear_all() {
     local _f _rc=0
     _state_lock "$STATE_FILE" || { echo "state busy" >&2; return 1; }
+    _media_note_edit "*" "*"
     for _f in "$STATE_FILE" "$STATE_FILE_FALLBACK"; do
         [ -f "$_f" ] || continue
         if ! printf '# z2k autocircular state (persisted circular nstrategy)\n# key\thost\tstrategy\tts\tmode\n' > "$_f"; then
@@ -3015,6 +3084,15 @@ state_set() {
     # Тот же общий с Lua замок: пин и заморозка — это как раз то намерение
     # оператора, которое проигранная гонка стирает молча.
     _state_lock "$STATE_FILE" || { echo "state busy" >&2; return 1; }
+    [ "${Z2K_EXPECT_ROW+x}" = x ] || _media_note_edit "$key" "$host"
+    # Automatic tests may commit only the exact row they started with.
+    if [ "${Z2K_EXPECT_ROW+x}" = x ] && [ "$(state_read | awk -F '\t' -v k="$key" -v h="$host" '$1==k && $2==h')" != "$Z2K_EXPECT_ROW" ]; then
+        _state_unlock "$STATE_FILE"
+        return 1
+    fi
+    if [ "${Z2K_EXPECT_ROW+x}" = x ]; then
+        case "${Z2K_MEDIA_TS:-}" in ''|*[!0-9]*) ;; *) ts=$Z2K_MEDIA_TS ;; esac
+    fi
     _state_set_one_file "$STATE_FILE" "$key" "$host" "$strat" "$mode" "$ts" && ok=0
     _state_set_one_file "$STATE_FILE_FALLBACK" "$key" "$host" "$strat" "$mode" "$ts" && ok=0
     _state_unlock "$STATE_FILE"

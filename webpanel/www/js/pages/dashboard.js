@@ -9,6 +9,7 @@ export async function renderDashboard() {
   $app.innerHTML = `
     <div id="update-banner" hidden></div>
     <h1 class="page-title">Дашборд</h1>
+    <div id="media-warnings" class="card" role="status" hidden></div>
     <div class="card" id="status-card">
       <h3>Состояние</h3>
       <div class="status-grid" id="status-grid">${skeletonBlocks(7)}</div>
@@ -181,6 +182,7 @@ export function tcp16Line(t) {
     if (s < 86400) return `${Math.floor(s / 3600)} ч назад`;
     return `${Math.floor(s / 86400)} дн назад`;
   };
+  if (t.running && t.waiting_media) return { text: "В очереди · ждём завершения тестирования стратегий", kind: "" };
   if (t.running) return { text: "проба идёт…", kind: "" };
   // Оборванный прогон: флаг проба ставит в середине работы, поэтому «блок
   // есть, имён 0» без отметки завершения — это не ответ, а убитый прогон.

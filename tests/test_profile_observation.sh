@@ -22,6 +22,10 @@ for reset in 1 0; do
     printf 'ENABLED=1\nZ2K_CIRCULAR_RESET=%s\n' "$reset" > "$ZAPRET2_DIR/config"
     generate_nfqws2_opt_from_strategies > "$TMP/raw"
     awk -f tests/lib/nfqws2_flatten.awk "$TMP/raw" > "$TMP/flat-$reset"
+    if grep -Eq 'blob=0x[[:xdigit:]]{1,8}:[^[:space:]]*tls_mod=' "$TMP/flat-$reset"; then
+        echo "TLS modifier applied to a short literal" >&2
+        exit 1
+    fi
 done
 printf 'ENABLED=1\nZ2K_DISCORD_UPDATE_TLS_TIMEOUT=0\n' > "$ZAPRET2_DIR/config"
 generate_nfqws2_opt_from_strategies > "$TMP/raw"

@@ -25,6 +25,7 @@ registry=$(z2k_toggle_defaults 2>/dev/null || true)
 router missing
 printf '# old config without flags\n' > "$ZAPRET2_DIR/config"
 regen
+check 'nightly media on for existing installs' 1 "$(safe_config_read Z2K_MEDIA_NIGHTLY "$ZAPRET2_DIR/config" missing)"
 # Audited defaults of the source release, independent of the new registry.
 legacy_pairs='ENABLED:0 DISABLE_CUSTOM:0 DISABLE_IPV6:0 POLICY_EXCLUDE:0 GAME_WARP_ENABLED:0 TG_PROXY_USER_DISABLED:0
 Z2K_CATEGORY_YOUTUBE:1 Z2K_CATEGORY_RKN:1 Z2K_CATEGORY_DISCORD_VOICE:1

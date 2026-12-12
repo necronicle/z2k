@@ -2,7 +2,7 @@ import { closeNavMore } from "./chrome.js";
 import { $app, $nav } from "./core/dom.js";
 import { renderCredits, renderStrategies } from "./pages/credits.js";
 import { renderDashboard } from "./pages/dashboard.js";
-import { renderDiag } from "./pages/diag.js";
+import { renderDiag, renderTesting } from "./pages/diag.js";
 import { renderExcludeAddresses, renderExcludeDomains } from "./pages/exclude.js";
 import { renderAutohostlistDomains, renderExtraDomains } from "./pages/extra-domains.js";
 import { renderState } from "./pages/strategies.js";
@@ -26,6 +26,7 @@ const routes = {
   // у «Исключений»: на неё можно дать ссылку и она переживает перезагрузку.
   autohostlist: renderAutohostlistDomains,
   state: renderState,
+  testing: renderTesting,
   pick: renderStrategyPick,
   strategies: renderStrategies,
   diag: renderDiag,
@@ -50,6 +51,7 @@ const ROUTE_TITLES = {
   // стояло «Rotator», из-за чего один раздел назывался четырьмя разными
   // именами (меню, маршрут, заголовок страницы, README).
   state:           "Стратегии",
+  testing:         "Стратегии",
   pick:            "Стратегии",
   strategies:      "Стратегии",
   diag:            "Диагностика",
@@ -60,6 +62,7 @@ const ROUTE_TITLES = {
 // которые являются подвкладками чужого раздела.
 const NAV_OF_ROUTE = {
   state: "strategies",
+  testing: "strategies",
   pick: "strategies",
   whitelist: "exclude",
   autohostlist: "extra-domains",

@@ -7,7 +7,11 @@ url="https://$host/vi/dQw4w9WgXcQ/mqdefault.jpg"
 zd=${ZAPRET2_DIR:-/opt/zapret2}
 state=${Z2K_YTIMG_STATE_DIR:-/opt/etc/z2k/ytimg}
 mode=${1:-check}
-case "$mode" in check|remove) ;; *) exit 2 ;; esac
+if [ "$mode" = check ] && [ -s /tmp/z2k-media/pid ]; then
+    pid=$(cat /tmp/z2k-media/pid)
+    case "$pid" in ''|*[!0-9]*) ;; *) kill -0 "$pid" 2>/dev/null && exit 0 ;; esac
+fi
+case "$mode" in check|remove|candidates|apply|restore) ;; *) exit 2 ;; esac
 [ "$mode" != remove ] || [ -d "$state" ] || exit 0
 mkdir -p "$state"
 exec 9>> "$state/lock"
@@ -27,8 +31,13 @@ records() {
     awk -v h="$host" '$1=="ip" && $2=="host" && tolower($3)==h {print $4}' "$work/config"
 }
 fetch_thumbnail() {
+    fetch_version 1.2 "$@" && fetch_version 1.3 "$@"
+}
+fetch_version() {
+    local version=$1
+    shift
     if [ -n "${1:-}" ]; then set -- --resolve "$host:443:$1"; else set --; fi
-    status=$(curl -q -4 --noproxy '*' -s --connect-timeout 3 --max-time 7 \
+    status=$(curl -q -4 "--tlsv$version" --tls-max "$version" --noproxy '*' -s --connect-timeout 3 --max-time 7 \
         --max-filesize 262144 "$@" -o "$work/image" -w '%{http_code}' "$url") || return 1
     [ "$status" = 200 ] &&
         head -c 3 "$work/image" | cmp -s - "$work/jpeg-start" &&
@@ -36,7 +45,20 @@ fetch_thumbnail() {
 }
 # Parse only the answer section, never the resolver address printed above Name.
 lookup_v4() {
-    nslookup -type=A -timeout=2 -retry=1 "$@" > "$work/lookup" 2>/dev/null || return 1
+    if ! nslookup -type=A -timeout=2 -retry=1 "$@" > "$work/lookup" 2>&1; then
+        # Entware BusyBox sometimes provides only "nslookup HOST [DNS_SERVER]".
+        grep -q 'Usage: nslookup' "$work/lookup" || return 1
+        if command -v dig >/dev/null 2>&1; then
+            local port=53
+            case "$1" in -port=*) port=${1#-port=}; shift ;; esac
+            if [ -n "${2:-}" ]; then set -- "@$2" "$1"; fi
+            dig +short +time=2 +tries=1 -p "$port" "$@" A > "$work/lookup" 2>/dev/null || return 1
+            awk '/^[0-9.]+$/ && !seen[$0]++' "$work/lookup"
+            return
+        fi
+        case "$1" in -port=*) return 1 ;; esac
+        nslookup "$@" > "$work/lookup" 2>/dev/null || return 1
+    fi
     awk '
         /^Name:/ {answer=1}
         answer && /^Address([[:space:]]+[0-9]+)?:/ {
@@ -86,7 +108,7 @@ ordinary_dns_works() {
     public_v4 < "$work/unique" > "$work/public"
     cmp -s "$work/unique" "$work/public" || return 1
     while IFS= read -r ip; do
-        fetch_thumbnail "$ip" && fetch_thumbnail "$ip" || return 1
+        fetch_thumbnail "$ip" || return 1
     done < "$work/public"
 }
 public_v4() {
@@ -111,6 +133,55 @@ if [ -s "$state/owner" ]; then
     [ -n "$owned" ] && [ "$(printf '%s\n' "$owned" | public_v4)" = "$owned" ] || exit 1
     case "$expires" in ''|*[!0-9]*) exit 1 ;; esac
 fi
+# Only the media job may commit a pair. Compare the original address under
+# the same lock used by periodic recovery. Keep the exact previous address and ownership for rollback.
+case "$mode" in
+    candidates|apply|restore)
+        current=$(records) || exit 1
+        snapshot=${owned:--}
+        if [ "$current" != "$owned" ]; then
+            # Multiple entries and concurrent edits are never collapsed.
+            [ -z "$owned" ] && [ -n "$current" ] &&
+                [ "$(printf '%s\n' "$current" | public_v4)" = "$current" ] || exit 2
+            snapshot=manual:$current
+        fi
+        if [ "$mode" = candidates ]; then
+            echo "$snapshot"
+            { printf '%s\n' "$current"; lookup_v4 "$host" || :; dns_candidates; } | public_v4
+            exit 0
+        fi
+        [ "${2:-}" = "$snapshot" ] || exit 2
+        candidate=${3:-}
+        manual_restore=0
+        case "$mode:$candidate" in
+            restore:manual:*) candidate=${candidate#manual:}; manual_restore=1 ;;
+        esac
+        owned=$current
+        if [ "$candidate" = - ] && [ "$mode" = restore ]; then
+            candidate=''
+        else
+            [ -n "$candidate" ] && [ "$(printf '%s\n' "$candidate" | public_v4)" = "$candidate" ] || exit 1
+        fi
+        [ "$candidate" != "$owned" ] || exit 0
+        change_pair() {
+            if [ -n "$candidate" ]; then
+                ndm "ip host $host $candidate" >/dev/null || return 1
+                records | grep -Fxq "$candidate" || return 1
+            fi
+            if [ -n "$owned" ]; then ndm "no ip host $host $owned" >/dev/null || return 1; fi
+            actual=$(records) || return 1
+            [ "$actual" = "$candidate" ] && save || return 1
+            if [ -n "$candidate" ] && [ "$manual_restore" = 0 ]; then remember "$candidate" "$(( $(date +%s) + 21600 ))"
+            else rm -f "$state/owner"; fi
+        }
+        if ! change_pair; then
+            if [ -n "$owned" ] && ! records | grep -Fxq "$owned"; then ndm "ip host $host $owned" >/dev/null || exit 1; fi
+            if [ -n "$candidate" ]; then ndm "no ip host $host $candidate" >/dev/null || :; fi
+            save || exit 1
+            exit 1
+        fi
+        exit 0 ;;
+esac
 if [ "$mode" = check ]; then
     [ -s "$zd/config" ] || exit 0
     if grep -Eq '^(ENABLED|Z2K_CATEGORY_YOUTUBE)=0$' "$zd/config"; then mode=remove; fi
@@ -172,7 +243,7 @@ fi
 chosen=''
 dns_candidates | public_v4 > "$work/candidates"
 while read -r ip; do
-    if fetch_thumbnail "$ip" && fetch_thumbnail "$ip"; then chosen=$ip; break; fi
+    if fetch_thumbnail "$ip"; then chosen=$ip; break; fi
 done < "$work/candidates"
 
 # Keep the existing entry throughout the probes and recheck ownership before

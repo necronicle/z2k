@@ -187,6 +187,15 @@ printf 'ENABLED=1\nGAME_WARP_ENABLED=1\n' > "$CONFIG_FILE"
 OUT=$(cgi GET /status "" | cgi_body)
 assert_eq "нормальный флаг читается как раньше" "1" "$(jget "$OUT" 'd["toggles"]["game_warp"]')"
 
+assert_eq "nightly checks default on" "1" "$(jget "$OUT" 'd["toggles"]["media_nightly"]')"
+for val in 0 1; do
+    printf 'value=%s' "$val" > "$SB/mt.body"
+    js=$(cgi POST /toggle/media-nightly "" "$SB/mt.body" | cgi_body)
+    _jid=$(jget "$js" 'd["job"]'); JOB_IDS="$JOB_IDS $_jid"
+    _w=0; while [ ! -f "/tmp/z2k-job-$_jid.exit" ] && [ "$_w" -lt 10 ]; do sleep 1; _w=$((_w + 1)); done
+    OUT=$(cgi GET /status "" | cgi_body)
+    assert_eq "nightly switch persisted $val" "$val" "$(jget "$OUT" 'd["toggles"]["media_nightly"]')"
+done
 for category in youtube rkn discord_voice; do
  assert_eq "category $category defaults on" "1" "$(jget "$OUT" 'd["toggles"]["category_'"$category"'"]')"
 done
@@ -405,6 +414,33 @@ assert_eq "битый ts обнулён"                   "0" "$(jget "$OUT" '[
 assert_eq "инъекция структуры не прошла"       "0" "$(jget "$OUT" '[e for e in d["entries"] if e["host"]=="inj.example"][0]["ts"]')"
 assert_eq "ведущий ноль в ts срезан"           "123456789" "$(jget "$OUT" '[e for e in d["entries"] if e["host"]=="zero.example"][0]["ts"]')"
 assert_eq "лишних ключей не появилось"         "0" "$(jget "$OUT" 'sum(1 for e in d["entries"] if "x" in e)')"
+rm -f "$STATE_FILE"
+
+printf 'yt_tcp\tyoutube.com|4\t12\t123\tfrozen\n' > "$STATE_FILE"
+OUT=$(cgi GET /state "" | cgi_body)
+mkdir -p "$ZAPRET2_DIR/state"
+printf 'yt_tcp youtube.com|4 12 123 320 2026350 2 1520\n' > "$ZAPRET2_DIR/state/media-night.tsv"
+for route in /status /diag/media; do
+    data=$(cgi GET "$route" "" | cgi_body)
+    assert_contains "warning on $route" "youtube.com · IPv4 · TCP · №12" "$(jget "$data" 'd["mediaWarnings"]')"
+done
+export Z2K_MEDIA_ROOT="$SB/media"
+mkdir "$Z2K_MEDIA_ROOT"
+echo $$ > "$Z2K_MEDIA_ROOT/pid"
+start=$(( $(date +%s) - 60 ))
+printf 'site 0 100 %s\npreview 50 100 %s\n' "$start" "$start" > "$Z2K_MEDIA_ROOT/plan"
+for sample in "site 1 41 0 42 41:41" "site 1 41 1 45 41:43" "site 1 41 2 50 41:47" "site 1 41 apply:49" "preview 0 41 check:50" "preview 1 41 0 3 1:51" "preview 1 41 apply:99" "waiting-tcp16:-1"; do
+    echo "${sample%:*}" > "$Z2K_MEDIA_ROOT/progress"
+    data=$(cgi GET /diag/media "" | cgi_body)
+    assert_eq "overall progress $sample" "${sample##*:}" "$(jget "$data" 'd.get("percent",-1)')"
+    case "$sample" in
+        preview*) assert_eq "ETA after first group" "true" "$(jget "$data" 'd["remaining"]>=0')" ;;
+        *) assert_eq "no early ETA" "true" "$(jget "$data" '"remaining" not in d')" ;;
+    esac
+done
+unset Z2K_MEDIA_ROOT
+rm -f "$ZAPRET2_DIR/state/media-night.tsv"
+assert_eq "media lock visible" "frozen" "$(jget "$OUT" 'd["entries"][0]["mode"]')"
 rm -f "$STATE_FILE"
 
 printf "\n--- /job: незнакомый id терминален (done:true) ---\n"

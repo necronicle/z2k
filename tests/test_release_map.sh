@@ -16,6 +16,8 @@ ZAPRET2_DIR=/opt/zapret2; export ZAPRET2_DIR
 p() { z2k_install_paths "$1" | tr '\n' '|'; }
 s() { z2k_steps_for "$1" | sort | tr '\n' ' '; }
 
+assert_eq "модуль записи состояния доступен без панели" "/opt/zapret2/webpanel/cgi/actions.sh|/opt/zapret2/lib/media-actions.sh|" "$(p webpanel/cgi/actions.sh)"
+assert_eq "тестер медиа" "/opt/zapret2/z2k-media-test.sh|" "$(p files/z2k-media-test.sh)"
 assert_eq "lua → каталог lua"        "/opt/zapret2/lua/x.lua|" "$(p files/lua/x.lua)"
 assert_eq "список → две цели"        "/opt/zapret2/files/lists/a.txt|/opt/zapret2/lists/a.txt|" "$(p files/lists/a.txt)"
 assert_eq "модуль lib"               "/opt/zapret2/lib/menu.sh|" "$(p lib/menu.sh)"

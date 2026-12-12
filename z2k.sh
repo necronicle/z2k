@@ -1259,7 +1259,7 @@ download_init_script() {
     # NOTE: z2k-probe.sh / z2k-classify-* removed in r-15 (Phase 1 cleanup);
     # z2k-healthcheck.sh removed in r-60 (per-strategy pass/fail false-negatives
     # during rotation — use z2k-diag.sh instead).
-    for tool_name in z2k-config-validator.sh z2k-update-lists.sh z2k-diag.sh z2k-geosite.sh z2k-tg-watchdog.sh z2k-tg-redirect.sh z2k-auto-update.sh z2k-insta-ip-refresh.sh z2k-ytimg-refresh.sh z2k-agh-sync.sh z2k-agh-rewrites.awk z2k-scheduler.sh z2k-warp.sh; do
+    for tool_name in z2k-config-validator.sh z2k-update-lists.sh z2k-diag.sh z2k-geosite.sh z2k-tg-watchdog.sh z2k-tg-redirect.sh z2k-auto-update.sh z2k-insta-ip-refresh.sh z2k-ytimg-refresh.sh z2k-media-test.sh z2k-agh-sync.sh z2k-agh-rewrites.awk z2k-scheduler.sh z2k-warp.sh; do
         url="${GITHUB_RAW}/files/${tool_name}"
         output="${files_dir}/${tool_name}"
         if z2k_fetch "$url" "$output"; then
@@ -1732,6 +1732,7 @@ show_help() {
   rollback         Откатить конфигурацию к последнему snapshot
   snapshot         Создать snapshot текущей конфигурации
   validate         Валидация текущей конфигурации
+  media [домен]    Сравнить стратегии для одного домена или для YouTube и Instagram
   diag, d          Сводка для траблшутинга (скопируй вывод и пришли в чат)
   version, v       Показать версию
   help, h          Показать эту справку
@@ -1760,6 +1761,14 @@ EOF
 main() {
     # Early-exit for help/version — no downloads needed
     case "$1" in
+        media)
+            job="${ZAPRET2_DIR:-/opt/zapret2}/z2k-media-test.sh"
+            if [ ! -r "$job" ]; then
+                echo "Модуль подбора не установлен." >&2
+                exit 1
+            fi
+            exec sh "$job" manual "${2:-}"
+            ;;
         help|h|-h|--help)
             show_help
             exit 0

@@ -2028,6 +2028,7 @@ Z2K_YT_QUIC_OFF 0 0
 Z2K_PPE_DEOFFLOAD_QUIC 1 0
 Z2K_PANEL_AUTH 0 0
 Z2K_AUTO_UPDATE_ENABLED 1 0
+Z2K_MEDIA_NIGHTLY 1 0
 Z2K_AUTOHOSTLIST 0 0
 Z2K_WARP_WDTT 0 0
 Z2K_REFACTOR_PHASE3 0 0
@@ -2157,7 +2158,11 @@ z2k_migrate_toggle_values() {
     fi
     while read -r key def off; do
         grep -q "^${key}=" "$tmp" && continue
-        if [ -f "$marker" ]; then
+        # Nightly measurements default on for existing installations as well.
+        # An explicit setting already passed the presence check above.
+        if [ "$key" = Z2K_MEDIA_NIGHTLY ]; then
+            value="$def"
+        elif [ -f "$marker" ]; then
             value=$(safe_config_read "$key" "$marker" "$off")
         else
             value=$(z2k_legacy_toggle_defaults | awk -v k="$key" '$1==k {print $2; exit}')
@@ -2383,6 +2388,7 @@ create_official_config() {
     # Регенерацию вызывает любой другой тумблер панели и само ночное
     # обновление, поэтому выключение не переживало ни одного цикла.
     local saved_Z2K_AUTO_UPDATE_ENABLED="1"
+    local saved_Z2K_MEDIA_NIGHTLY="1"
     # Транспорт WARP, выбранный в панели. Та же механика пропажи, что выше:
     # без этой строки выбор сбрасывался бы в автомат любым тумблером.
     local saved_Z2K_WARP_TRANSPORT="auto"
@@ -2454,6 +2460,8 @@ create_official_config() {
         case "$saved_Z2K_YT_QUIC_OFF" in 0|1|"") ;; *) saved_Z2K_YT_QUIC_OFF="" ;; esac
         saved_Z2K_PANEL_AUTH=$(safe_config_read "Z2K_PANEL_AUTH" "$config_file" "0")
         saved_Z2K_AUTO_UPDATE_ENABLED=$(safe_config_read "Z2K_AUTO_UPDATE_ENABLED" "$config_file" "1")
+        saved_Z2K_MEDIA_NIGHTLY=$(safe_config_read "Z2K_MEDIA_NIGHTLY" "$config_file" "1")
+        case "$saved_Z2K_MEDIA_NIGHTLY" in 0|1) ;; *) saved_Z2K_MEDIA_NIGHTLY=1 ;; esac
         saved_Z2K_WARP_TRANSPORT=$(safe_config_read "Z2K_WARP_TRANSPORT" "$config_file" "auto")
         saved_Z2K_WARP_WDTT=$(safe_config_read "Z2K_WARP_WDTT" "$config_file" "0")
         case "$saved_Z2K_WARP_WDTT" in 0|1) ;; *) saved_Z2K_WARP_WDTT=0 ;; esac
@@ -2881,6 +2889,7 @@ ${_yt_quic_off_line}
 ${_quic_off_line}
 Z2K_PANEL_AUTH=${saved_Z2K_PANEL_AUTH}
 Z2K_AUTO_UPDATE_ENABLED=${saved_Z2K_AUTO_UPDATE_ENABLED}
+Z2K_MEDIA_NIGHTLY=${saved_Z2K_MEDIA_NIGHTLY}
 Z2K_WARP_TRANSPORT=${saved_Z2K_WARP_TRANSPORT}
 Z2K_WARP_WDTT=${saved_Z2K_WARP_WDTT}
 # Час ночного автообновления, 00..23 по времени роутера. Реальный запуск

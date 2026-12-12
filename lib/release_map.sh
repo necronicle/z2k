@@ -143,6 +143,9 @@ z2k_install_paths() {
             # Webpanel CGI handlers — auth.sh / actions.sh / api.sh.
             # webpanel/install.sh deploys to ${zd}/webpanel/cgi/.
             echo "${zd}/webpanel/cgi/${repo_path#webpanel/cgi/}"
+            if [ "$repo_path" = webpanel/cgi/actions.sh ]; then
+                echo "${zd}/lib/media-actions.sh"
+            fi
             ;;
         webpanel/www/*)
             # Webpanel static assets — lighttpd serves from ${zd}/www

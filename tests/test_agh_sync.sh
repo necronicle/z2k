@@ -223,7 +223,10 @@ cat > "$SB/bin/curl" <<'STUB'
 case "$*" in */resolve*) printf '{"results":{"instagram.com":["157.240.2.35"]}}';; *) printf '200';; esac
 STUB
 chmod +x "$SB/bin/openssl" "$SB/bin/curl"
-sed 's/^ip host instagram\.com 1\.2\.3\.4$/ip host instagram.com 157.240.2.35/' "$SB/pins" > "$SB/tmp"
+# This fixture exercises a no-change refresh, including current relay pins.
+sed -E -e 's/^ip host instagram\.com 1\.2\.3\.4$/ip host instagram.com 157.240.2.35/' \
+    -e '/^ip host (static|mmg|pps)\.whatsapp\.net 1\.2\.3\.4$/d' \
+    -e 's/85\.192\.60\.175$/109.120.146.246/' "$SB/pins" > "$SB/tmp"
 mv "$SB/tmp" "$SB/pins"
 LOG_FILE="$SB/refresh.log" "${Z2K_TEST_SH:-sh}" "$SB/z2k/z2k-insta-ip-refresh.sh"
 grep -q 'unchanged instagram.com' "$SB/refresh.log"

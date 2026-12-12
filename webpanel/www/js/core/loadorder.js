@@ -13,6 +13,15 @@ export function _newLoad(name) { _loadSeq[name] = (_loadSeq[name] || 0) + 1; ret
 
 export function _stale(name, seq) { return _loadSeq[name] !== seq; }
 
+export function showMediaWarnings(text) {
+  const box = document.getElementById("media-warnings");
+  if (!box) return;
+  box.hidden = !text;
+  box.innerHTML = text ? `<h3>Загрузка ухудшилась две ночи подряд</h3>
+    <div class="media-warning-list">${escapeHtml(text)}</div>
+    <p>Тест пока не подтвердил замену. Замок сохранён. Снять его можно в <a href="#/state">«Авторотации»</a>.</p>` : "";
+}
+
 export async function refreshStatus() {
   const grid = document.getElementById("status-grid");
   if (!grid) return;
@@ -21,6 +30,7 @@ export async function refreshStatus() {
     const s = await apiGet("/status");
     if (_stale("status", seq)) return;
     renderStatusGrid(s);
+    showMediaWarnings(s.mediaWarnings);
   } catch (e) {
     if (_stale("status", seq)) return;
     // ОТКАЗ ЧТЕНИЯ — НЕ ПОВОД ОСТАВИТЬ ЧЕЛОВЕКА БЕЗ ДЕЙСТВИЙ.

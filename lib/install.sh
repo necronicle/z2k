@@ -3968,6 +3968,8 @@ step_finalize() {
     # commit без планировщика.
     deploy_critical_file "files/z2k-scheduler.sh" "${ZAPRET2_DIR}/z2k-scheduler.sh" || return 1
     deploy_critical_file "files/z2k-ytimg-refresh.sh" "${ZAPRET2_DIR}/z2k-ytimg-refresh.sh" || return 1
+    deploy_critical_file "webpanel/cgi/actions.sh" "${ZAPRET2_DIR}/lib/media-actions.sh" 644 || return 1
+    deploy_critical_file "files/z2k-media-test.sh" "${ZAPRET2_DIR}/z2k-media-test.sh" || return 1
     deploy_critical_file "files/init.d/S99z2k-scheduler" "/opt/etc/init.d/S99z2k-scheduler" || return 1
 
     if [ -x "${ZAPRET2_DIR}/z2k-scheduler.sh" ] && [ -x /opt/etc/init.d/S99z2k-scheduler ]; then

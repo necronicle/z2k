@@ -2993,3 +2993,81 @@ input[type="checkbox"] { accent-color: var(--accent); }
 @media (max-width: 600px) {
   .wl-search input, .wl-editor textarea { font-size: 16px; }
 }
+
+/* Testing follows the existing strategy tabs and panel theme. */
+.media-options { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px; }
+.media-options label {
+  display:flex; gap:8px; align-items:center; padding:9px 12px;
+  border:1px solid var(--border); border-radius:var(--radius);
+  font-size:14px; cursor:pointer;
+}
+.media-options label:has(:checked) {
+  border-color:var(--accent); background:color-mix(in srgb,var(--accent) 8%,transparent);
+}
+.media-options input { margin:0; accent-color:var(--accent); }
+#media-field input { width:min(100%,440px); margin-bottom:10px; }
+#media-report .row-between { align-items:baseline; flex-wrap:wrap; gap:4px; margin-bottom:12px; }
+#media-status { margin:0; overflow-wrap:anywhere; }
+#media-time,.media-row small,.media-head { color:var(--text-muted); font-size:13px; }
+#media-progress { height:9px; margin:4px 0 16px; border-radius:9px; background:var(--border); }
+#media-progress i {
+  display:block; width:var(--pct,0%); height:100%; border-radius:inherit; overflow:hidden;
+  background:var(--accent); box-shadow:3px 0 9px var(--accent);
+  transition:width .4s ease,background .4s;
+}
+#media-progress:not([aria-valuenow]) i { width:100%; opacity:.3; box-shadow:none; animation:media-pulse 1.6s ease-in-out infinite alternate; }
+#media-progress[aria-valuenow="100"] i { background:var(--good); box-shadow:none; }
+#media-progress[aria-valuenow]:not([aria-valuenow="100"]) i::after {
+  content:""; display:block; height:100%;
+  background:linear-gradient(105deg,transparent 30%,#fff7,transparent 70%);
+  animation:media-glint 2s ease-in-out infinite;
+}
+@keyframes media-glint { from { transform:translateX(-100%); } 80%,to { transform:translateX(100%); } }
+@keyframes media-pulse { to { opacity:.65; } }
+@media (prefers-reduced-motion:reduce) {
+  #media-progress i,#media-progress i::after { animation:none!important; transition:none; }
+}
+.media-row {
+  display:grid; grid-template-columns:minmax(135px,1.45fr) 1fr 1.25fr .75fr .8fr;
+  gap:12px; align-items:center; border-top:1px solid var(--border);
+  padding:12px 0; font-size:14px; font-variant-numeric:tabular-nums;
+}
+.media-row b { overflow-wrap:anywhere; font-weight:500; }
+.media-row small { display:block; font-size:12px; margin-top:3px; }
+.media-row > :nth-child(n+4) { text-align:right; }
+.media-head { font-size:13px; padding:9px 0; }
+.media-note { grid-column:2/-1; color:var(--text-muted); }
+.media-ratio { display:flex; gap:9px; align-items:center; white-space:nowrap; }
+.media-ratio progress {
+  width:clamp(48px,6vw,92px); height:6px; accent-color:var(--accent);
+  background:var(--border); border:0; border-radius:6px; overflow:hidden;
+}
+.media-ratio progress::-webkit-progress-bar { background:var(--border); }
+.media-ratio progress::-webkit-progress-value { background:var(--accent); border-radius:6px; }
+#media-details { border-top:1px solid var(--border); padding-top:12px; }
+#media-details summary { cursor:pointer; color:var(--accent); font-size:14px; }
+#media-output { margin-bottom:0; }
+@media(max-width:1000px) {
+  .media-row { grid-template-columns:minmax(0,1fr) auto auto; gap:10px; font-size:13px; }
+  .media-head { display:none; }
+  .media-row > :first-child { grid-column:1/3; }
+  .media-row > :nth-child(2) { text-align:right; }
+  .media-row .media-note { grid-column:1/-1; text-align:left; }
+  .media-ratio { gap:5px; }
+  .media-ratio progress { width:42px; }
+}
+@media(max-width:520px) {
+  .media-options label { width:100%; }
+  #media-run { width:100%; }
+  #media-field input { font-size:16px; }
+  .media-row { gap:8px; font-size:12px; }
+  .media-row b { font-size:14px; }
+}
+
+#media-warnings { border-left:3px solid var(--warn); background:var(--warn-alpha-soft); }
+#media-warnings h3 { color:var(--warn); }
+#media-warnings a { color:var(--accent); font-weight:600; text-decoration:underline; text-underline-offset:.18em; }
+:root[data-theme="light"] #media-warnings a { color:#075e56; }
+#media-warnings a:hover, #media-warnings a:focus-visible { text-decoration-thickness:2px; }
+#media-warnings p { margin:8px 0 0; font-size:13px; }
+.media-warning-list { white-space:pre-line; overflow-wrap:anywhere; font-size:14px; }

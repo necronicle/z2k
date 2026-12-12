@@ -1,8 +1,9 @@
+import { strategiesShell } from "./strategies.js";
 import { apiGet, apiGetText, apiPost, apiPostText, errHtml, errMsg, setUnauthorizedHandler, toastErr } from "../core/api.js";
 import { showLoginScreen } from "../core/auth.js";
 import { copyToClipboard } from "../core/clipboard.js";
 import { $app, escapeHtml, skeletonLines } from "../core/dom.js";
-import { _newLoad, _stale } from "../core/loadorder.js";
+import { _newLoad, _stale, showMediaWarnings } from "../core/loadorder.js";
 import { JOB_FAIL, awaitPanelBack, jobOutcome, jobUnresolved, openJobModal, unresolvedMsg } from "../job.js";
 import { toast } from "../core/toast.js";
 
@@ -112,6 +113,204 @@ function wireDomainProbe() {
 
   btn.addEventListener("click", run);
   input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); run(); } });
+}
+
+export function renderTesting() {
+  $app.innerHTML = strategiesShell("testing", `
+    <div id="media-warnings" class="card" role="status" hidden></div>
+    <form id="media-form" class="card">
+      <h3>Что проверить?</h3>
+      <div class="media-options">
+        <label><input type="radio" name="media-mode" id="media-all" checked> YouTube и Instagram</label>
+        <label><input type="radio" name="media-mode" id="media-one"> Один домен</label>
+      </div>
+      <div id="media-field" hidden>
+        <input type="text" id="media-domain" aria-label="Домен" placeholder="meduza.io" maxlength="253" autocapitalize="none" spellcheck="false">
+      </div>
+      <p class="desc" id="media-hint"></p>
+      <button type="submit" class="btn btn-primary" id="media-run" disabled>Запустить тест</button>
+    </form>
+    <div class="card" id="media-report">
+      <div class="row-between">
+        <h3 id="media-status" role="status">Получаем результаты…</h3>
+        <span id="media-time"></span>
+      </div>
+      <div id="media-progress" hidden role="progressbar" aria-label="Общий ход тестирования"><i></i></div>
+      <div id="media-groups"></div>
+      <details id="media-details">
+        <summary>Подробные результаты</summary>
+        <pre class="log" id="media-output"></pre>
+      </details>
+    </div>`);
+  document.querySelector(".strat-tab.active")?.scrollIntoView({block:"nearest",inline:"nearest"});
+  mediaPanel();
+}
+
+function mediaPanel() {
+  const groups = document.getElementById("media-groups");
+  const time = document.getElementById("media-time");
+  const details = document.getElementById("media-details");
+  const output = document.getElementById("media-output");
+  const button = document.getElementById("media-run");
+  const status = document.getElementById("media-status");
+  const bar = document.getElementById("media-progress");
+  const one = document.getElementById("media-one");
+  const all = document.getElementById("media-all");
+  const field = document.getElementById("media-field");
+  const domain = document.getElementById("media-domain");
+  const hint = document.getElementById("media-hint");
+  function explain() {
+    field.hidden = !one.checked;
+    domain.required = one.checked;
+    const base = domain.value.trim().toLowerCase().replace(/[.]$/, "").split(".").slice(-2).join(".");
+    hint.textContent = one.checked
+      ? "Укажите домен из списков обработки. Проверяем только его главную страницу по HTTPS. Для " + (base || "домена") + " и поддоменов действует общий выбор. Замок перейдёт только к лучшей стратегии. В ночное расписание адрес не добавится."
+      : "Тестер закрепит стратегии для сайтов, превью, видео и CDN. Снять замок можно в «Авторотации». Тест заменит стратегию под замком только при подтверждённом улучшении.";
+  }
+  one.onchange = all.onchange = domain.oninput = explain;
+  explain();
+  const names = {site:"YouTube", preview:"Превью", video:"Видео", instagram:"Instagram и i.instagram.com", api:"Мобильный API"};
+  function title(id) {
+    const kind = id.replace(/(-v6)?(-quic)?$/, "");
+    return (names[kind] || kind.replace(/^domain:[^:]+:/, "")) + (id.includes("-v6") ? " IPv6" : " IPv4") + (id.endsWith("-quic") ? " HTTP/3" : " TCP");
+  }
+  const labels = {
+    excluded:"домен в исключениях", unlisted:"домен вне списков обработки. Добавьте его в раздел «Доп. домены»",
+    "pinned-ok":"проверена, замок сохранён", "pinned-retry":"загрузка ухудшилась, повтор следующей ночью",
+    "pinned-alert":"ухудшение две ночи подряд, замок сохранён", "pinned-unknown":"нет данных для оценки, замок сохранён",
+    deferred:"отложено до следующей ночи", healthy:"работает, сохранена стратегия", paused:"пауза из-за нагрузки", resumed:"проверено ранее, стратегия", limited:"ответ мобильного API не подтверждён", "pending-resource":"ожидает контрольный ресурс", "no-confirmed-pair":"нет подтверждённой пары",
+    "skip-ipv6":"пропущено · нет IPv6-адреса", "connect":"не установлено TCP-соединение", bind:"занят локальный порт",
+    "no-address":"нет подходящего адреса", "no-mobile-address":"нет адреса i.instagram.com",
+    unavailable:"нет данных", unconfirmed:"движок не подтвердил стратегию",
+    retained:"стратегия осталась закреплённой", incomplete:"замеры не завершены", frozen:"закреплено, тест пропущен", custom:"свой профиль",
+    disabled:"отключено", applied:"применена стратегия", measured:"только измерение",
+    changed:"настройки изменились", "key-conflict":"разные ключи ротатора",
+    "check-failed":"контрольная загрузка не прошла", "manual-or-unavailable":"ручной адрес или нет кандидатов",
+    "restore-skipped":"откат пропущен, проверьте настройки", "restore-ip-failed":"ошибка возврата IP",
+  };
+  function groupRows(records) {
+    if (!records.size) return "";
+    const head = '<div class="media-row media-head"><span>Адрес</span><span>Стратегия</span><span>Успешные замеры</span><span>Время</span><span>Скорость</span></div>';
+    const body = Array.from(records, ([id, rec]) => {
+      const [host, family, protocol] = title(id).split(" ").slice(-3);
+      const label = {site:"youtube.com",preview:"i.ytimg.com",video:"googlevideo.com",instagram:"instagram.com"}[id.replace(/(-v6)?(-quic)?$/, "")] || host;
+      const detail = escapeHtml(family + " · " + protocol);
+      const first = `<div><b>${escapeHtml(label)}</b><small>${detail}</small></div>`;
+      const state = rec.state;
+      const measured = rec.measure;
+      const strategy = ["applied","retained","frozen","resumed","healthy"].includes(state) || state.startsWith("pinned-") ? "№" + escapeHtml(rec.key) : "—";
+      const desc = ["confirmed","improved"].includes(state) ? "ожидает подтверждения" : labels[state] || state;
+      const selection = `<div><b>${strategy}</b><small>${escapeHtml(state === "applied" ? (rec.pinned ? "закреплена" : "применена") : desc)}</small></div>`;
+      if (!measured || state !== "applied") {
+        return `<div class="media-row">${first}<div class="media-note">${strategy === "—" ? "" : strategy + " · "}${escapeHtml(desc)}</div></div>`;
+      }
+      const [tries, passed, ms, rate] = measured.map(Number);
+      return `<div class="media-row">${first}${selection}
+        <div class="media-ratio"><progress aria-label="Успешные замеры" max="${tries}" value="${passed}"></progress>${passed} из ${tries}</div>
+        <div>${ms} мс</div><div>${rate} КиБ/с</div></div>`;
+    });
+    return head + body.join("");
+  }
+  let running = false;
+  let timer;
+  async function refresh() {
+    if (!output.isConnected) return;
+    try {
+      const data = await apiGet("/diag/media");
+      if (!output.isConnected) return;
+      showMediaWarnings(data.mediaWarnings);
+      running = data.running;
+      button.disabled = false;
+      one.disabled = all.disabled = domain.disabled = running;
+      button.textContent = running ? "Остановить" : "Запустить тест";
+      const lines = [];
+      const records = new Map();
+      time.textContent = "";
+      let percent = running ? data.percent : null;
+      let summary = data.result ? "Проверка прервана" : "Первая проверка пройдёт ночью";
+      if (running) {
+        const [target, strategy, total, round, , done] = data.progress.trim().split(" ");
+        summary = target === "waiting-tcp16" ? "В очереди · ждём завершения проверки 16 КБ" : "Подготовка проверки…";
+        if (target && +total > 0) {
+          if (+round > 0) {
+            summary = title(target) + " · проверяем финалистов · повтор " + round + " из 2";
+          } else if (+done > 0) {
+            summary = title(target) + " · проверено " + done + " из " + total + " · стратегия №" + strategy;
+          } else {
+            summary = title(target) + " · " + (round === "apply" ? "контроль после применения" : "проверяем соединение");
+          }
+        }
+      }
+      for (const line of data.result.split("\n")) {
+        if (!line) continue;
+        const [name, state, key, winner, ip, tries, passed, bytes, ms, rate,, old] = line.split(" ");
+        if (/^[pr]-/.test(name) || name === "end") {
+          time.textContent = (name === "end" ? "Завершено " : "Начало ") + new Date(Number(state)*1000).toLocaleString("ru-RU", {day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});
+          if (name === "end" && !running) {
+            summary = key === "1" ? "Часть проверок отложена" : "Проверка завершена";
+            if (key === "0") percent = 100;
+          }
+          lines.push((name === "end" ? (key === "1" ? "Часть проверок отложена" : "Завершено") : name) + " · " + new Date(Number(state)*1000).toLocaleString());
+        } else if (name === "stopped") {
+          if (!running) summary = "Проверка остановлена";
+          lines.push("Остановлено");
+        }
+        else {
+          if (!/^api(-|$)/.test(name)) {
+            const record = records.get(name) || {};
+            record.state = state;
+            record.key = key;
+            record.pinned = state === "applied" && winner === "frozen";
+            if (["confirmed","improved"].includes(state)) record.measure = [tries, passed, ms, rate];
+            records.set(name, record);
+          }
+          const service = title(name);
+          if (line.includes(" previous ") && line.split(" ")[10]?.includes("=")) {
+            const causes = {connect:"нет соединения",bind:"порт занят",timeout:"таймаут",transport:"сбой передачи",unconfirmed:"нет подтверждения",content:"неожиданный ответ",read:"ошибка чтения",mobile:"мобильный хост",setup:"подготовка",version:"версия протокола"};
+            const reasons = line.split(" ")[10].split(",").map(code => "TLS " + code.replace(/[a-z]+/g,k=>causes[k] || k).replaceAll("/", " · ").replace("+"," + ").replace("="," × "));
+            lines.push(service + " · " + reasons.join(", "));
+          }
+          if (["confirmed","improved"].includes(state)) {
+            lines.push(service + " · №" + (old === "0" || old === "-" ? "нет записи" : old) + " → №" + winner + " · " + ip,
+              (/^(site|preview|video)(-v6)?$/.test(name) || /^domain:(yt|gv)_tcp:/.test(name) ? "TLS 1.2 и 1.3" : "TLS 1.3") + " · до " + ms + " мс · " + rate + " КиБ/с · успешных замеров " + passed + "/" + tries + " · " + Math.round(bytes/1024) + " КиБ");
+          } else lines.push(service + " · " + (state === "applied" && winner === "frozen" ? "закреплена стратегия" : labels[state] || state) + (state.startsWith("pinned-") || state === "healthy" || state === "applied" || state === "resumed" || state === "retained" || state === "frozen" ? " №" + key : ""));
+        }
+      }
+      bar.hidden = !running && percent == null;
+      if (percent == null) bar.removeAttribute("aria-valuenow");
+      else {
+        bar.setAttribute("aria-valuenow", percent);
+        bar.style.setProperty("--pct", percent + "%");
+        if (running) {
+          summary = percent + "% · " + summary;
+          if (data.remaining > 0) time.textContent = "Осталось " + (data.remaining < 60 ? "меньше минуты" : "≈ " + Math.ceil(data.remaining/60) + " мин");
+        }
+      }
+      groups.innerHTML = groupRows(records);
+      details.hidden = !lines.length;
+      status.textContent = summary;
+      output.textContent = lines.join("\n") || "Проверка ещё не запускалась.";
+      clearTimeout(timer);
+      if (running) timer = setTimeout(refresh, 3000);
+    } catch (e) { status.textContent = errMsg(e); }
+  }
+  document.getElementById("media-form").onsubmit = async event => {
+    event.preventDefault();
+    if (button.disabled) return;
+    const host = domain.value.trim().toLowerCase();
+    if (!running && one.checked && !host) {
+      domain.focus();
+      return;
+    }
+    button.disabled = true;
+    try {
+      const action = running ? "stop" : one.checked ? "domain" : "start";
+      await apiPost("/diag/media/" + action, action === "domain" ? {domain:host} : {});
+      clearTimeout(timer);
+      timer = setTimeout(refresh, 800);
+    } catch (e) { button.disabled = false; toastErr("Тестирование. ", e); }
+  };
+  refresh();
 }
 
 export async function renderDiag() {

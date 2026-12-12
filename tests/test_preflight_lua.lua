@@ -1,6 +1,6 @@
 -- tests/test_preflight_lua.lua — проверка DPI отдельным соединением
 -- (files/lua/z2k-preflight.lua): конечный автомат пробы целиком.
--- luacheck: globals DLOG bitand u32 u32add seq_ge bu8 bu32 find_tcp_option deepcopy blob tls_mod resolve_multi_pos delete_pos_1 rawsend_dissect instance_cutoff_shim execution_plan_cancel VERDICT_DROP VERDICT_PASS VERDICT_MODIFY TH_FIN TH_SYN TH_RST TH_PUSH TH_ACK TCP_KIND_NOOP TCP_KIND_MSS TCP_KIND_SCALE TCP_KIND_TS z2k_pf_flows z2k_preflight timer_set timer_del z2k_preflight_syn_timer
+-- luacheck: globals stat clock_getfloattime DLOG bitand u32 u32add seq_ge bu8 bu32 find_tcp_option deepcopy blob tls_mod resolve_multi_pos delete_pos_1 rawsend_dissect instance_cutoff_shim execution_plan_cancel VERDICT_DROP VERDICT_PASS VERDICT_MODIFY TH_FIN TH_SYN TH_RST TH_PUSH TH_ACK TCP_KIND_NOOP TCP_KIND_MSS TCP_KIND_SCALE TCP_KIND_TS z2k_pf_flows z2k_preflight timer_set timer_del z2k_preflight_syn_timer
 -- luacheck: ignore 122
 --
 -- Запуск: lua tests/test_preflight_lua.lua
@@ -644,18 +644,48 @@ do
         z2k_preflight(nil, {dis=syn, outgoing=true, ifout="ppp0", arg={provider_state=path}}))
     is("provider SYN unchanged", 65535, syn.tcp.th_win)
     is("provider SYN has no probe state", nil, next(z2k_pf_flows))
+    local open, reads, inode = io.open, 0, 1
+    stat = function() return {inode=inode, dev=1, size=18, mtime=42} end
+    io.open = function(...)
+        reads = reads + 1
+        return open(...)
+    end
+    out(syn, {provider_state=path})
+    out(syn, {provider_state=path})
+    is("one read for unchanged file", 1, reads)
+    local replacement = path .. ".new"
+    f = assert(open(replacement, "w")); f:write("provider 00000000\n"); f:close()
+    assert(os.rename(replacement, path))
+    inode = 2
+    is("same size replacement visible", VERDICT_MODIFY, out(syn, {provider_state=path}))
+    is("replacement read once", 2, reads)
+    reset_flows()
+    f = assert(open(path, "w")); f:write("provider " .. key .. "\n"); f:close()
+    inode = 3
+    is("provider restored", nil, out(dis_out(TH_SYN, ISN), {provider_state=path}))
     os.remove(path)
+    stat = function() return nil end
+    is("deleted snapshot ignored", VERDICT_MODIFY, out(dis_out(TH_SYN, ISN), {provider_state=path}))
+    reset_flows()
+    io.open, stat = open, nil
 end
 
 -- Task 129: виртуальные таймеры; сетевых замеров здесь нет.
 do
-    local timers = {}
+    local timers, deadlines = {}, {}
+    local now = os.time()
+    clock_getfloattime = function() return now end
     timer_set = function(name, callback, delay, oneshot, data)
+        if oneshot then
+            is("one deadline from the original SYN", data.timeout * 1000, delay)
+            deadlines[name] = {callback=callback, data=data}
+            return
+        end
         is("timer delay is 60 ms", 60, delay)
         is("timer repeats", false, oneshot)
         timers[name] = {callback = callback, data = data, oneshot = oneshot}
     end
-    timer_del = function(name) timers[name] = nil end
+    timer_del = function(name) timers[name], deadlines[name] = nil, nil end
     local function tick()
         local name, event = next(timers)
         if not event then no("pending SYN timer", true, false); return end
@@ -664,13 +694,96 @@ do
         _G[event.callback](name, event.data)
     end
     local function begin(arg)
-        timers = {}
+        timers, deadlines = {}, {}
         start_probe(arg)
         inc(dis_in(TH_SYN + TH_ACK, 5000, ISN + 1), arg)
         reset_calls()
         inc(dis_in(TH_ACK, 5001, ISN + 1, "ab"), arg)
         return select(2, next(z2k_pf_flows))
     end
+    local function expire_timer()
+        local key, event = next(deadlines)
+        assert(event)
+        deadlines[key] = nil
+        event.callback(key, event.data)
+    end
+    local function waiting()
+        timers, deadlines = {}, {}
+        start_probe({timeout=4})
+        inc(dis_in(TH_SYN + TH_ACK, 5000, ISN + 1))
+        local _, flow = next(z2k_pf_flows)
+        inc(dis_in(TH_ACK, 5001, flow.cli_next))
+        reset_calls()
+        return flow
+    end
+
+    local flow = begin({})
+    is("no handover before SYN", VERDICT_DROP, inc(dis_in(TH_SYN + TH_ACK, 7000, ISN + 1)))
+    tick()
+    is("old SYN-ACK after SYN", VERDICT_DROP, inc(dis_in(TH_SYN + TH_ACK, 5000, ISN + 1)))
+    is("still awaiting real reply", "resyn", flow.stage)
+    is("real SYN-ACK", VERDICT_PASS, inc(dis_in(TH_SYN + TH_ACK, 7000, ISN + 1)))
+    is("deadline removed on handover", nil, next(deadlines))
+    is("packet released", nil, flow.orig)
+    is("old reply after handover", VERDICT_DROP, inc(dis_in(TH_SYN + TH_ACK, 5000, ISN + 1)))
+    is("new reply retransmit passes", nil, inc(dis_in(TH_SYN + TH_ACK, 7000, ISN + 1)))
+
+    flow = begin({})
+    now = now + flow.timeout
+    reset_calls()
+    tick()
+    is("deadline wins over simultaneous tick", 0, #sent)
+    is("late tick ends handover", "done", flow.stage)
+    is("late tick cancels deadline", nil, next(deadlines))
+
+    flow = waiting()
+    out(dis_out(TH_RST, ISN + 1))
+    inc(dis_in(TH_ACK, 5001, flow.cli_next, "ab"))
+    is("cancel while awaiting data", 0, #sent)
+    is("cancel before handover", nil, next(timers))
+    is("cancel before timeout", nil, next(deadlines))
+
+    flow = waiting()
+    is("server FIN stays private", VERDICT_DROP, inc(dis_in(TH_FIN + TH_ACK, 5001, flow.cli_next)))
+    is("server FIN ends probe", "resyn", flow.stage)
+    tick()
+    is("FIN starts handover", TH_SYN, sent[2].tcp.th_flags)
+
+    for _, flag in ipairs({TH_RST, TH_FIN + TH_ACK}) do
+        flow = begin({})
+        local key, event = next(timers)
+        local limit, timeout = next(deadlines)
+        out(dis_out(flag, ISN + 1))
+        is("client close stops repeats", nil, next(timers))
+        is("client close cancels deadline", nil, next(deadlines))
+        reset_calls()
+        _G[event.callback](key, flow)
+        timeout.callback(limit, flow)
+        inc(dis_in(TH_ACK, 5001, ISN + 1, "ab"))
+        is("cancelled connection sends nothing", 0, #sent)
+        is("cancelled connection finished", "done", flow.stage)
+    end
+
+    flow = waiting()
+    expire_timer()
+    is("idle probe times out without traffic", "done", flow.stage)
+    is("idle probe closed once", 1, #sent)
+    is("retry unchanged", VERDICT_PASS, out(dis_out(TH_SYN, ISN)))
+    is("no second close", 1, #sent)
+    flow = waiting()
+    now = now + 5
+    is("late data ignored", VERDICT_DROP, inc(dis_in(TH_ACK, 5001, flow.cli_next, "ab")))
+    is("late data cannot schedule SYN", nil, next(timers))
+    flow = begin({})
+    expire_timer()
+    is("deadline stops pending retries", nil, next(timers))
+    flow = waiting()
+    local oldname, old = next(deadlines)
+    out(dis_out(TH_SYN, ISN + 1))
+    old.callback(oldname, flow)
+    is("old deadline leaves new flow alone", "probe_syn", z2k_pf_flows[flow.key].stage)
+    is("new deadline remains", true, next(deadlines) ~= nil)
+
     local st = begin({})
     is("default: teardown after first piece", "resyn", st.stage)
     is("teardown sends only RST immediately", 1, #sent)
@@ -722,7 +835,7 @@ do
         elseif cleanup == "replace" then
             out(dis_out(TH_SYN, ISN + 1))
         else
-            st.t = os.time() - 61
+            now = now + 61
             local other = dis_out(TH_SYN, ISN)
             other.tcp.th_sport = SPORT + 1
             out(other)
@@ -743,7 +856,7 @@ do
     inc(dis_in(TH_ACK, 5011, ISN + 1, "ab"))
     is("pieces=6 tears down at six", "resyn", select(2, next(z2k_pf_flows)).stage)
     is("pieces=6 arms SYN timer", true, next(timers) ~= nil)
-    timer_set, timer_del = nil, nil
+    timer_set, timer_del, clock_getfloattime = nil, nil, nil
     reset_flows()
 end
 

@@ -626,11 +626,17 @@ local function publish_meta_hosts()
   end
 end
 
+local function meta_media(host)
+  return host:match("^scontent[.-]") or host:match("^video[.-]") or host:match("^static[.-]")
+end
+
 local function meta_observed_name(host)
   if type(host) ~= "string" or #host > 253 then return nil end
   host = host:lower()
-  if meta_builtin[host] then return nil end
+  if meta_builtin[host] or host:find("-netseer-ipaddr-assoc.", 1, true) then return nil end
   local zone = "." .. host
+  if (zone:match("%.fbcdn%.net$") or zone:match("%.cdninstagram%.com$"))
+      and not meta_media(host) then return nil end
   if not (zone:match("%.instagram%.com$") or zone:match("%.cdninstagram%.com$")
        or zone:match("%.fbcdn%.net$") or zone:match("%.whatsapp%.com$")
        or zone:match("%.whatsapp%.net$")) then return nil end
@@ -659,6 +665,15 @@ local function add_meta_host(name)
       if host == retained_host then retained = true; break end
     end
     if not retained then
+      if meta_media(host) then
+        local count = 0
+        for i, prior in ipairs(meta_hosts) do
+          if meta_media(prior) then
+            count = count + 1
+            if count == 4 then table.remove(meta_hosts, i); break end
+          end
+        end
+      end
       table.insert(meta_hosts, 1, host)
       -- The VPS accepts 32 names: 18 built-ins, 3 app slots, 11 recent names.
       meta_hosts[12] = nil
@@ -731,9 +746,72 @@ end
 -- wrap circular() — persistence + explicit operator reconciliation.
 -- No automatic success-based override of circular's result.
 -- ---------------------------------------------------------------------------
+-- A trial belongs to one local TCP socket. Do not make a host record for
+-- it: ordinary connections, the failure detector and state.tsv stay live.
+local media_dir = os.getenv("Z2K_MEDIA_DIR")
+local function media_trial(d)
+  local flow = d.track and d.track.lua_state
+  if not flow then return end
+  if flow.z2k_trial then return flow.z2k_trial end
+  if not d.dis or not d.outgoing then return end
+  local tcp,udp = d.dis.tcp,d.dis.udp
+  local sport = tcp and tcp.th_sport or udp and udp.uh_sport
+  local dport = tcp and tcp.th_dport or udp and udp.uh_dport
+  if dport ~= 443 or not sport or sport < 61000 or sport > 61999 then return end
+  local file = io.open(media_dir .. "/request", "r")
+  if not file then return end
+  local line = file:read(512)
+  file:close()
+  if not line then return end
+  local id, expires, src, port, dst, host, pool, n =
+    line:match("^([a-f0-9]+) (%d+) (%S+) (%d+) (%S+) ([a-z0-9.-]+) ([%w_]+) (%d+)%s*$")
+  local now = os.time()
+  if not id or tonumber(expires) < now or tonumber(expires) > now+30 or
+      (pool == "quic") ~= (udp ~= nil) or tonumber(port) ~= sport or ntop(dis_ipsrc(d.dis)) ~= src or
+      ntop(dis_ipdst(d.dis)) ~= dst then return end
+  local trial = {id=id, host=host, pool=pool, strategy=tonumber(n)}
+  flow.z2k_trial = trial
+  return trial
+end
+
+local function run_media_trial(ctx, d, trial)
+  orchestrate(ctx, d)
+  local result = VERDICT_PASS
+  local key = get_askey(d)
+  local host = d.track.hostname
+  if key ~= trial.pool or not host or host:lower():gsub("%.$","") ~= trial.host then return result end
+  local hkf = get_hostkey_func(d)
+  local name = hkf and hkf(d)
+  if not name then return result end
+  local max, executed = 0, false
+  while true do
+    local instance = plan_instance_pop(d)
+    if not instance then break end
+    local n = tonumber(instance.arg.strategy)
+    if n and n > max then max=n end
+    if n == trial.strategy then
+      result = plan_instance_execute(d, result, instance)
+      executed = true
+    end
+  end
+  if executed and not trial.reported and d.outgoing and (d.l7payload == "tls_client_hello" or d.l7payload == "quic_initial") then
+    local f = io.open(media_dir.."/receipt","w")
+    if f then
+      f:write(trial.id," ",key," ",name," ",trial.strategy," ",max,"\n")
+      f:close()
+      trial.reported=true
+    end
+  end
+  return result
+end
+
 if type(circular) == "function" then
   local orig_circular = circular
   circular = function(ctx, desync)
+    if media_dir then
+      local ok, trial = pcall(media_trial, desync)
+      if ok and trial then return run_media_trial(ctx, desync, trial) end
+    end
     if observe_meta_enabled then pcall(observe_meta_host, desync) end
     local askey_before, hostn_before, hrec_before
     local nstrategy_before_circular   -- used for initial seed recovery

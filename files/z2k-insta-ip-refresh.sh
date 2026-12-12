@@ -92,14 +92,24 @@ SECRET=$(awk -F= '/^Z2K_RESOLVE_SECRET=/ {gsub(/[" ]/,"",$2); print $2; exit}' "
 HOSTS="instagram.com www.instagram.com graph.instagram.com api.instagram.com i.instagram.com instagram.c10r.instagram.com static.cdninstagram.com scontent.cdninstagram.com static.xx.fbcdn.net scontent.xx.fbcdn.net web.whatsapp.com www.whatsapp.com scontent.whatsapp.net graph.whatsapp.com v.whatsapp.com static.whatsapp.net mmg.whatsapp.net pps.whatsapp.net"
 BUILTIN_HOSTS=$HOSTS
 
-relay_owned_host() { case "$1" in static.whatsapp.net|mmg.whatsapp.net|pps.whatsapp.net) return 0 ;; *) return 1 ;; esac; }
+WA_RELAY_HOSTS="whatsapp.com whatsapp.net g.whatsapp.net static.whatsapp.net mmg.whatsapp.net pps.whatsapp.net dit.whatsapp.net v.whatsapp.net crashlogs.whatsapp.net"
+relay_owned_host() { case " $WA_RELAY_HOSTS " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 
+# Recheck persisted observations and retries from older clients as well as live DNS.
 observed_names() {
-    awk '/(^|\.)(instagram\.com|cdninstagram\.com|fbcdn\.net|whatsapp\.(com|net))$/ && length<=253 {
-        n=split($0, labels, ".")
-        for(i=1;i<=n;i++) if(length(labels[i])>63 || labels[i]!~/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/) next
-        if(!seen[$0]++) print
-    }'
+    awk -v fixed="$BUILTIN_HOSTS" '
+        BEGIN {n=split(fixed,h," "); for(i=1;i<=n;i++) builtin[h[i]]=1}
+        /(^|\.)(instagram\.com|cdninstagram\.com|fbcdn\.net|whatsapp\.(com|net))$/ && length<=253 {
+            if (/-netseer-ipaddr-assoc\./ || seen[$0]++) next
+            n=split($0, labels, ".")
+            for(i=1;i<=n;i++) if(length(labels[i])>63 || labels[i]!~/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/) next
+            if (!($0 in builtin)) {
+                media=/^(scontent|video|static)[.-]/
+                if (/(^|\.)(fbcdn\.net|cdninstagram\.com)$/ && !media) next
+                if (media && ++cdn>4) next
+            }
+            print
+        }'
 }
 
 dns_capture_filter() {
@@ -124,7 +134,7 @@ dns_capture_records() {
             host=tolower(substr($0,RSTART+RLENGTH))
             sub(/[[:space:]].*$/,"",host)
             sub(/[.]$/,"",host)
-            if ((host in builtin) || length(host)>253 ||
+            if ((host in builtin) || length(host)>253 || host ~ /-netseer-ipaddr-assoc\./ ||
                 host !~ /(^|\.)(instagram\.com|cdninstagram\.com|fbcdn\.net|whatsapp\.(com|net))$/) next
             n=split(host,labels,".")
             for(i=1;i<=n;i++) if(length(labels[i])>63 || labels[i]!~/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/) next
@@ -327,13 +337,14 @@ if [ -z "$response" ]; then
 fi
 
 filter_by_ranges() {
-    awk -v rf="$META_RANGES" -v source="$1" '
+    awk -v rf="$META_RANGES" -v source="$1" -v fixed="$BUILTIN_HOSTS" '
         function ip2n(s, a,i) {
             if (split(s, a, ".") != 4) return -1
             for (i=1; i<=4; i++) if (a[i] !~ /^(0|[1-9][0-9]?[0-9]?)$/ || a[i]>255) return -1
             return ((a[1]*256+a[2])*256+a[3])*256+a[4]
         }
         BEGIN {
+            m=split(fixed,h," "); for(i=1;i<=m;i++) builtin[h[i]]=1
             while ((getline line < rf)>0) {
                 if (split(line,p,"/")!=2 || p[2]!~/^[0-9]+$/ || p[2]>32) continue
                 v=ip2n(p[1]); if (v<0) continue
@@ -345,7 +356,8 @@ filter_by_ranges() {
             v=ip2n($2); if (v<0 || seen[$1 SUBSEP $2]++) next
             if (source=="owned") {print $1,$2; next}
             for(i=1;i<=n;i++) if (int(v/span[i])==int(net[i]/span[i])) {
-                if (count[$1]++<8) print $1,$2
+                limit=(!($1 in builtin) && $1 ~ /^(scontent|video|static)[.-]/) ? 2 : 8
+                if (count[$1]++<limit) print $1,$2
                 break
             }
         }'
@@ -405,12 +417,22 @@ d2k_pins="${Z2K_D2K_PINS:-/opt/d2k/state/instagram-ip-hosts.tsv}"
 if [ -r "$d2k_pins" ]; then
     awk 'NF==2 {print $1,$2}' "$d2k_pins" > "$work_dir/foreign"
 fi
+# Reconcile manual IPv4 overrides too, but never adopt a foreign pair.
+# Validate labels before passing any name from running-config back to ndmc.
+awk '
+    $1=="ip" && $2=="host" && NF==4 && length($3)<=253 &&
+    $3 ~ /(^|\.)(instagram\.com|cdninstagram\.com|facebook\.com|fbcdn\.net|whatsapp\.(com|net))$/ {
+        n=split($3,labels,".")
+        for(i=1;i<=n;i++) if(length(labels[i])>63 || labels[i]!~/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/) next
+        print $3,$4
+    }' "$work_dir/before" > "$work_dir/candidates" || exit 1
+filter_by_ranges owned < "$work_dir/candidates" > "$work_dir/existing" || exit 1
+awk 'FILENAME==ARGV[1] {foreign[$0]=1; next} !($0 in foreign)' \
+    "$work_dir/foreign" "$work_dir/existing" > "$work_dir/managed" || exit 1
 : > "$work_dir/owned"
 if [ -r "$OWNED" ]; then
-    # Intersect the manifest with actual pairs. A deleted pin loses ownership.
-    awk 'FILENAME==ARGV[1] {if(NF==2) owned[$1 SUBSEP $2]=1; next}
-        $1=="ip" && $2=="host" && ($3 SUBSEP $4 in owned) {print $3,$4}
-    ' "$OWNED" "$work_dir/before" | filter_by_ranges owned > "$work_dir/owned"
+    awk 'FILENAME==ARGV[1] {owned[$0]=1; next} $0 in owned' \
+        "$OWNED" "$work_dir/managed" > "$work_dir/owned" || exit 1
 fi
 
 record_exists() {
@@ -424,9 +446,8 @@ mutate() {
     LD_LIBRARY_PATH= ndmc -c "$1" >/dev/null 2>&1
 }
 
-remove_owned_pin() {
+remove_managed_pin() {
     local name="$1" ip="$2"
-    grep -Fxq "$name $ip" "$work_dir/foreign" && return 0
     if mutate "no ip host $name $ip"; then
         printf '%s %s\n' "$name" "$ip" >> "$work_dir/removed"
         log "  - $name $ip"
@@ -437,12 +458,17 @@ remove_owned_pin() {
 }
 
 ndm_error=0
-retire_observed=0
 : > "$work_dir/removed"
-for h in $HOSTS; do
-    new_ips=$(awk -v h="$h" '$1==h {print $2}' "$work_dir/addresses")
-    [ -n "$new_ips" ] || continue
-    relay_owned_host "$h" && continue
+# The WhatsApp relay owns these names even when observed via DNS.
+for h in $(printf '%s\n' $HOSTS $WA_RELAY_HOSTS | awk '!seen[$0]++'); do
+    if relay_owned_host "$h"; then
+        [ "$action" = refresh ] || continue
+        awk -v h="$h" '$1==h {found=1} END {exit !found}' "$work_dir/managed" || continue
+        new_ips=$RELAY_IP
+    else
+        new_ips=$(awk -v h="$h" '$1==h {print $2}' "$work_dir/addresses")
+        [ -n "$new_ips" ] || continue
+    fi
 
     added_ok=1
     wrote=0
@@ -450,7 +476,7 @@ for h in $HOSTS; do
         record_exists "$h" "$ip" "$work_dir/before" && continue
         wrote=1
         if mutate "ip host $h $ip"; then
-            printf '%s %s\n' "$h" "$ip" >> "$work_dir/owned"
+            relay_owned_host "$h" || printf '%s %s\n' "$h" "$ip" >> "$work_dir/owned"
             log "  + $h $ip"
         else
             added_ok=0
@@ -473,30 +499,26 @@ for h in $HOSTS; do
         continue
     fi
 
-    if [ "$action" = refresh ] && printf '%s\n' "$observed_hosts" | grep -Fxq "$h"; then
-        retire_observed=1
-    fi
-    old_ips=$(awk -v h="$h" '$1==h {print $2}' "$work_dir/owned")
+    old_ips=$(awk -v h="$h" '$1==h {print $2}' "$work_dir/managed")
     new_list=$(printf '%s ' $new_ips)
     for ip in $old_ips; do
         case " $new_list" in *" $ip "*) continue ;; esac
-        remove_owned_pin "$h" "$ip"
+        remove_managed_pin "$h" "$ip"
     done
 done
 
-# Expire only owned pins whose names have left the observation window.
+# Return retired Meta names to normal DNS, even if all observations were noise.
 # A failed refresh or a targeted retry cannot expire unrelated names.
-if [ "$retire_observed" = 1 ] && [ "$ndm_error" = 0 ]; then
-    Z2K_RETAINED_NAMES="$observed_hosts" awk -v fixed="$BUILTIN_HOSTS" '
+if [ "$action" = refresh ] && [ "$ndm_error" = 0 ]; then
+    Z2K_RETAINED_NAMES="$observed_hosts" awk -v fixed="$BUILTIN_HOSTS $WA_RELAY_HOSTS" '
         BEGIN {
             n=split(fixed,names," "); for(i=1;i<=n;i++) keep[names[i]]=1
             n=split(ENVIRON["Z2K_RETAINED_NAMES"],names,"\n"); for(i=1;i<=n;i++) keep[names[i]]=1
         }
         NF==2 && !($1 in keep) {print}
-    ' "$work_dir/owned" > "$work_dir/retired"
+    ' "$work_dir/managed" > "$work_dir/retired"
     while read -r h ip; do
-        [ -n "$(printf '%s\n' "$h" | observed_names)" ] || continue
-        remove_owned_pin "$h" "$ip"
+        remove_managed_pin "$h" "$ip"
     done < "$work_dir/retired"
 fi
 
@@ -512,7 +534,9 @@ if [ "$ndm_changed" = 1 ]; then
         while read -r h ip; do
             if record_exists "$h" "$ip" "$work_dir/current"; then ndm_error=1; fi
         done < "$work_dir/removed"
-        awk '{print $2}' "$work_dir/removed" | sort -u | while read -r ip; do
+        # A manual override can point anywhere. Never flush its unrelated traffic.
+        awk 'FILENAME==ARGV[1] {owned[$0]=1; next} $0 in owned {print $2}' \
+            "$work_dir/owned" "$work_dir/removed" | sort -u | while read -r ip; do
             if ! awk -v ip="$ip" '$1=="ip" && $2=="host" && $4==ip {used=1} END {exit !used}' "$work_dir/current"; then
                 conntrack -D -d "$ip" >/dev/null 2>&1 || true
             fi
