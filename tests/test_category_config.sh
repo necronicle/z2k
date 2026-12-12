@@ -117,9 +117,11 @@ for yt in 0 1; do
     assert_contains "RKN on" 'key=rkn_tcp' "$output"
    fi
    if [ "$voice" = 0 ]; then
+    assert_not_contains "voice off: FaceTime" '--filter-udp=3478-3497' "$output"
     assert_not_contains "voice off: STUN" 'stun' "$output"
     assert_not_contains "voice off: Discord UDP" 'key=discord_udp' "$output"
    else
+    assert_contains "voice on: FaceTime" '--filter-udp=3478-3497 --ipset-ip=17.0.0.0/8 --filter-l7=quic --payload=quic_initial' "$output"
     assert_contains "voice on" 'key=discord_udp' "$output"
    fi
    if [ "$yt$rkn" = 00 ]; then
@@ -153,7 +155,11 @@ for pass in 1 2; do
  for key in YOUTUBE RKN DISCORD_VOICE; do
   assert_eq "preserve $key on regeneration $pass" 0 "$(safe_config_read "Z2K_CATEGORY_$key" "$MOCK_ZAPRET2/config" missing)"
  done
+ assert_eq "voice off: original UDP ports" '443,50000-50100,1400,3478-3481,5349,19294-19344' "$(safe_config_read NFQWS2_PORTS_UDP "$MOCK_ZAPRET2/config" missing)"
  assert_eq "stopped service remains stopped" 0 "$(safe_config_read ENABLED "$MOCK_ZAPRET2/config" missing)"
 done
+printf 'ENABLED=0\nDISABLE_IPV6=1\n' > "$MOCK_ZAPRET2/config"
+create_official_config "$MOCK_ZAPRET2/config" >/dev/null 2>&1 || exit 1
+assert_contains "default FaceTime ports" '3478-3497' "$(safe_config_read NFQWS2_PORTS_UDP "$MOCK_ZAPRET2/config" missing)"
 printf '\nPASSED: %s FAILED: %s\n' "$TESTS_PASSED" "$TESTS_FAILED"
 [ "$TESTS_FAILED" = 0 ]
