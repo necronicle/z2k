@@ -38,7 +38,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           # ТОТ ЖЕ ТУЛЧЕЙН, ЧТО У ПРОДА, а не «stable».
           #
@@ -92,7 +92,7 @@ jobs:
       # Аудит самих workflows: незапиненные экшены, инжекции через ${{ }},
       # утечки credentials из checkout, избыточные permissions. Workflows —
       # код с доступом к каналу доставки на роутеры, ревьюится как код.
-      - uses: zizmorcore/zizmor-action@45d7276c9ca790aabd705e31ca99c6185c3e76dd # v0.8.1
+      - uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
 
   gitleaks:
     name: gitleaks (secret scan)
@@ -147,13 +147,13 @@ jobs:
       # CodeQL тянет свой go, и по той же причине, что у govulncheck выше,
       # новый тулчейн спотыкается о наши //go:debug. Ставим нужную версию до
       # init: он подхватывает go из PATH.
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: matrix.language == 'go'
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: false
 
-      - uses: github/codeql-action/init@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
@@ -170,6 +170,6 @@ jobs:
           done
           exit $rc
 
-      - uses: github/codeql-action/analyze@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           category: "/language:${{ matrix.language }}"
