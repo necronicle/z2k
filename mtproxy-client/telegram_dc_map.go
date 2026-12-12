@@ -127,28 +127,33 @@ func saveTelegramDCMap(path string, m *telegramDCMap) error {
 	return os.Rename(f.Name(), path)
 }
 
-func (tc *tunnelClient) telegramDCMapLoop() {
+func (tc *tunnelClient) telegramDCMapLoop(fetch telegramConfigFetcher) {
 	path := tc.identityPath + ".dc-map"
 	if saved := loadTelegramDCMap(path, time.Now()); saved != nil {
 		tc.dcMap.Store(saved)
 	}
-	ticker := time.NewTicker(time.Minute)
-	defer ticker.Stop()
-	for {
+	retry := time.Minute
+	for tc.ctx.Err() == nil {
+		wait := time.Minute
 		saved := tc.dcMap.Load()
 		if tc.ready() && tc.v2.Load() && (saved == nil || time.Until(saved.expires) <= 2*time.Minute) {
-			m, err := updateTelegramDCMap(tc.ctx, path, tc.fetchTelegramConfig)
+			m, err := updateTelegramDCMap(tc.ctx, path, fetch)
 			if err == nil {
 				tc.dcMap.Store(m)
+				retry = time.Minute
 				log.Printf("[tunnel] Telegram DC map refreshed (%d addresses, expires %s)", len(m.addresses), m.expires.UTC().Format(time.RFC3339))
-			} else if *verbose && tc.ctx.Err() == nil {
-				log.Printf("[tunnel] Telegram DC map refresh failed: %v", err)
+			} else {
+				wait = retry
+				retry = min(2*retry, 15*time.Minute)
+				if *verbose && tc.ctx.Err() == nil {
+					log.Printf("[tunnel] Telegram DC map refresh failed: %v", err)
+				}
 			}
 		}
 		select {
 		case <-tc.ctx.Done():
 			return
-		case <-ticker.C:
+		case <-time.After(wait):
 		}
 	}
 }
@@ -184,7 +189,9 @@ func (tc *tunnelClient) fetchTelegramConfig(ctx context.Context) (*tg.Config, er
 }
 
 func requestTelegramConfig(ctx context.Context, dc int, dial func(context.Context) (net.Conn, error)) (*tg.Config, error) {
-	requestCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	// На MIPS проверка параметров DH может занять больше минуты.
+	const configTimeout = 2 * time.Minute
+	requestCtx, cancel := context.WithTimeout(ctx, configTimeout)
 	defer cancel()
 	client := mtproto.New(func(dialCtx context.Context) (transport.Conn, error) {
 		conn, err := dial(dialCtx)
@@ -197,7 +204,7 @@ func requestTelegramConfig(ctx context.Context, dc int, dial func(context.Contex
 			_ = conn.Close()
 		}
 		return session, err
-	}, mtproto.Options{DC: dc})
+	}, mtproto.Options{DC: dc, DialTimeout: configTimeout})
 	var cfg *tg.Config
 	err := client.Run(requestCtx, func(ctx context.Context) error {
 		var response tg.Config
