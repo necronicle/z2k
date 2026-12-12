@@ -70,15 +70,23 @@ func (NetChecker) Check(ctx context.Context, addr netip.Addr) Verdict {
 	}
 	defer c.Close()
 	_ = c.SetDeadline(time.Now().Add(TLSTimeout))
-	tc := tls.Client(c, &tls.Config{ServerName: ProbeSNI, InsecureSkipVerify: true}) // #nosec G402 -- проверяем только факт ответа
-	err = tc.HandshakeContext(ctx)
+	return probeVerdict(probeHandshake(ctx, c))
+}
+
+func probeHandshake(ctx context.Context, c net.Conn) error {
+	return tls.Client(c, &tls.Config{ServerName: ProbeSNI}).HandshakeContext(ctx)
+}
+
+func probeVerdict(err error) Verdict {
 	if err == nil {
 		return Good
 	}
-	// Ответ пришёл, но не понравился (alert, неожиданная запись) — сервер жив.
+	// Сертификат для нейтрального SNI часто не подходит. Рукопожатие
+	// отклонено, но для пробы достаточно самого факта ответа сервера.
+	var certErr *tls.CertificateVerificationError
 	var ae tls.AlertError
 	var re tls.RecordHeaderError
-	if errors.As(err, &ae) || errors.As(err, &re) {
+	if errors.As(err, &certErr) || errors.As(err, &ae) || errors.As(err, &re) {
 		return Good
 	}
 	return Bad
