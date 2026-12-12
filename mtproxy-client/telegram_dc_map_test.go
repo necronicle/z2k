@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gotd/td/tg"
@@ -70,4 +71,42 @@ func TestTelegramDCMapRefreshAndReload(t *testing.T) {
 	if loadTelegramDCMap(path, now.Add(2*time.Hour)) != nil {
 		t.Fatal("reloaded an expired map")
 	}
+}
+
+func TestTelegramDCMapSlowRefresh(t *testing.T) {
+	dir := t.TempDir()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		tc := &tunnelClient{ctx: ctx, identityPath: filepath.Join(dir, "id"), writer: &wsWriter{}}
+		tc.v2.Store(true)
+		wantMinutes := []int{1, 2, 4, 8, 15, 15, 1, 1}
+		var finished time.Time
+		attempt := 0
+		tc.telegramDCMapLoop(func(context.Context) (*tg.Config, error) {
+			if attempt > 0 {
+				want := time.Duration(wantMinutes[attempt-1]) * time.Minute
+				if got := time.Since(finished); got != want {
+					t.Fatalf("after attempt %d: waited %v, want %v", attempt, got, want)
+				}
+			}
+			attempt++
+			defer func() { finished = time.Now() }()
+			switch attempt {
+			case 7:
+				return &tg.Config{
+					Expires:   int(time.Now().Add(3 * time.Minute).Unix()),
+					DCOptions: []tg.DCOption{{ID: 2, IPAddress: "149.154.167.41", Port: 443}},
+				}, nil
+			case len(wantMinutes) + 1:
+				cancel()
+				return nil, context.Canceled
+			}
+			time.Sleep(90 * time.Second)
+			return nil, errors.New("timeout")
+		})
+		if attempt != len(wantMinutes)+1 {
+			t.Fatalf("loop exited after %d attempts", attempt)
+		}
+	})
 }

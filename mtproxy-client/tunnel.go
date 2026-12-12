@@ -1188,7 +1188,7 @@ func runTunnel() error {
 		time.Sleep(100 * time.Millisecond)
 	}
 	if tc.tunnelURL == "wss://"+relayName+"/ws" {
-		go tc.telegramDCMapLoop()
+		go tc.telegramDCMapLoop(tc.fetchTelegramConfig)
 	}
 
 	// Сводка раз в минуту, пока WS лежит. Одной строки при падении мало:
