@@ -1936,10 +1936,10 @@ TMPJUNK
     # it was still pinned to v1.0-z2k-r0 from May, i.e. those users would have installed
     # an engine WITHOUT the contains() fix and kept paying ~17 s of every restart while
     # everyone else got 1.5 s. Bump this together with the fork release.
-    local fallback_url="https://github.com/necronicle/zapret2-z2k/releases/download/v1.0.8-z2k-r0/zapret2-v1.0.8-z2k-r0-openwrt-embedded.tar.gz"
+    local fallback_url="https://github.com/necronicle/zapret2-z2k/releases/download/v1.0.9-z2k-r0/zapret2-v1.0.9-z2k-r0-openwrt-embedded.tar.gz"
     local openwrt_url=""
 
-    # SHA-256 файла install_bin.sh из embedded-архива v1.0.8-z2k-r0.
+    # SHA-256 файла install_bin.sh из embedded-архива v1.0.9-z2k-r0.
     #
     # Этот скрипт исполняется от root сразу после распаковки, а апстримный
     # sha256sum.txt его НЕ покрывает: там 46 записей, и все — на бинарники
