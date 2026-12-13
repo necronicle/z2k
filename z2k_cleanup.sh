@@ -756,7 +756,7 @@ if command -v ndmc >/dev/null 2>&1; then
     fi
     # Запасной список — на случай, когда скрипта уже нет (частичная установка,
     # ручное удаление файлов). Лучше снять по памяти, чем не снять вовсе.
-    [ -n "$_pin_hosts" ] || _pin_hosts="instagram.com www.instagram.com graph.instagram.com api.instagram.com i.instagram.com instagram.c10r.instagram.com static.cdninstagram.com scontent.cdninstagram.com static.xx.fbcdn.net scontent.xx.fbcdn.net web.whatsapp.com www.whatsapp.com scontent.whatsapp.net graph.whatsapp.com v.whatsapp.com"
+    [ -n "$_pin_hosts" ] || _pin_hosts="instagram.com www.instagram.com graph.instagram.com api.instagram.com i.instagram.com instagram.c10r.instagram.com static.cdninstagram.com scontent.cdninstagram.com static.xx.fbcdn.net scontent.xx.fbcdn.net"
     # Функция выключена: мы эти имена не ведём, запись поставил человек.
     [ "$(_z2k_cfg_flag Z2K_INSTA_DNS)" = "0" ] && _pin_hosts=""
     [ "$(_z2k_cfg_flag Z2K_REDIRECTOR_DNS)" = "0" ] || _pin_hosts="$_pin_hosts redirector.googlevideo.com"
@@ -769,7 +769,7 @@ if command -v ndmc >/dev/null 2>&1; then
     _lines=$(printf '%s\n' "$_running" | awk -v hosts="$_pin_hosts" '
         BEGIN {
             n=split(hosts,h," ")
-            for(i=1;i<=n;i++) if(h[i] !~ /^(static|mmg|pps)\.whatsapp\.net$/) builtin[h[i]]=1
+            for(i=1;i<=n;i++) if(h[i] !~ /(^|\.)whatsapp\.(net|com)$/) builtin[h[i]]=1
         }
         FILENAME==ARGV[1] {
             if(NF==2 && length($1)<=253 && $1 ~ /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)*(instagram\.com|cdninstagram\.com|fbcdn\.net|whatsapp\.(com|net))$/)

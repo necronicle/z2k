@@ -103,13 +103,13 @@ export Z2K_META_HOSTS_FILE="$SB/observed" Z2K_STUB_PATH="$SB/bin" LOG_FILE="$SB/
 REFRESH="$ROOT/files/z2k-insta-ip-refresh.sh"
 sh "$REFRESH"
 
-builtins='instagram.com www.instagram.com graph.instagram.com api.instagram.com i.instagram.com instagram.c10r.instagram.com static.cdninstagram.com scontent.cdninstagram.com static.xx.fbcdn.net scontent.xx.fbcdn.net web.whatsapp.com www.whatsapp.com scontent.whatsapp.net graph.whatsapp.com v.whatsapp.com static.whatsapp.net mmg.whatsapp.net pps.whatsapp.net'
+builtins='instagram.com www.instagram.com graph.instagram.com api.instagram.com i.instagram.com instagram.c10r.instagram.com static.cdninstagram.com scontent.cdninstagram.com static.xx.fbcdn.net scontent.xx.fbcdn.net'
 actual=$(sed -n '1p' "$SB/requests" | awk -F'"' '{for(i=4;i<=NF;i+=2) {printf "%s%s",sep,$i;sep=" "}}')
-[ "$actual" = "$builtins scontent-edge1.xx.fbcdn.net video-edge2.cdninstagram.com test-gateway.instagram.com edge.whatsapp.com" ]
-printf '[PASS] All 18 built-ins and valid observed names reached the VPS\n'
+[ "$actual" = "$builtins scontent-edge1.xx.fbcdn.net video-edge2.cdninstagram.com test-gateway.instagram.com" ]
+printf '[PASS] All 10 built-ins and valid observed names reached the VPS\n'
 
-! grep -Eq 'netseer|192[.]0[.]2[.][12]$' "$SB/ndm" || exit 1
-grep -Fxq 'ip host g.whatsapp.net 109.120.146.246' "$SB/ndm"
+! grep -Eq 'netseer|192[.]0[.]2[.]1$' "$SB/ndm" || exit 1
+grep -Fxq 'ip host g.whatsapp.net 192.0.2.2' "$SB/ndm"
 [ "$(grep -c '192[.]0[.]2[.][345]$' "$SB/ndm")" = 3 ]
 pending="$SB/router/.z2k-meta-dns-pending"
 owned="$SB/router/.z2k-meta-media-owned"
@@ -126,7 +126,7 @@ printf '[PASS] Empty Instagram apex did not block the API; relay pins survived a
 
 grep -Fxq 'ip host test-gateway.instagram.com 57.144.248.192' "$SB/ndm"
 grep -Fxq 'test-gateway.instagram.com 57.144.248.192' "$owned"
-grep -Fxq 'ip host edge.whatsapp.com 57.144.248.192' "$SB/ndm"
+if grep -q 'ip host edge.whatsapp.com ' "$SB/ndm"; then exit 1; fi
 ! grep -Fxq 'ip host scontent-retired.xx.fbcdn.net 57.144.244.192' "$SB/ndm" || exit 1
 ! grep -Fxq 'ip host scontent-retired.xx.fbcdn.net 57.144.222.192' "$SB/ndm" || exit 1
 grep -Fxq 'ip host video-shared.xx.fbcdn.net 57.144.248.192' "$SB/ndm"
@@ -134,6 +134,13 @@ grep -Fxq 'ip host video-shared.xx.fbcdn.net 57.144.248.192' "$SB/ndm"
 grep -Fxq 'result=partial' "$status"
 grep -Fxq 'ip host video-edge2.cdninstagram.com 57.144.10.15' "$SB/ndm"
 
+cp "$pending" "$SB/expected-pending"
+printf 'stale.whatsapp.net\n' > "$pending"
+cp "$SB/requests" "$SB/prior-requests"
+sh "$REFRESH" retry
+cmp "$SB/prior-requests" "$SB/requests"
+[ ! -e "$pending" ]
+cp "$SB/expected-pending" "$pending"
 touch "$SB/retry"
 sh "$REFRESH" retry
 [ "$(tail -1 "$SB/requests")" = '{"hosts":["instagram.com","video-edge2.cdninstagram.com"]}' ]
@@ -166,8 +173,8 @@ grep -Fxq 'result=vps_error' "$status"
 rm -f "$SB/malformed"
 touch "$SB/empty"
 
-# Fourteen short observations fill the name limit; long ones hit the byte limit.
-awk 'BEGIN {for(i=1;i<=20;i++) print "service-" i ".instagram.com"}' > "$SB/observed"
+# Twenty-two short observations fill the name limit; long ones hit the byte limit.
+awk 'BEGIN {for(i=1;i<=25;i++) print "service-" i ".instagram.com"}' > "$SB/observed"
 if sh "$REFRESH"; then exit 1; fi
 tail -1 "$SB/requests" | awk -F'"' 'NF==67 && length<=2048 {ok=1} END{exit !ok}'
 awk 'BEGIN {
@@ -232,13 +239,13 @@ sh "$REFRESH" observe-dns "$$" &
 observer=$!
 trap 'kill "$observer" 2>/dev/null || :; wait "$observer" 2>/dev/null || :; rm -rf "$SB"' EXIT
 for check in 1 2 3 4 5; do
-    if grep -q ' 3 i-fallback.instagram.com$' "$SB/dns-events/events.0" 2>/dev/null; then break; fi
+    if grep -q ' 2 i-fallback.instagram.com$' "$SB/dns-events/events.0" 2>/dev/null; then break; fi
     sleep 1
 done
 kill "$observer"
 wait "$observer"
 trap 'rm -rf "$SB"' EXIT
-[ "$(wc -l < "$SB/dns-events/events.0" | tr -d ' ')" = 3 ]
+[ "$(wc -l < "$SB/dns-events/events.0" | tr -d ' ')" = 2 ]
 (
     cd "$ROOT"
     Z2K_STATE_DIR_OVERRIDE="$SB" Z2K_AUTOCIRCULAR_FALLBACK_OVERRIDE="$SB" "$lua_bin" - <<'LUA'
@@ -258,9 +265,9 @@ LUA
 )
 sh "$REFRESH"
 actual=$(tail -1 "$SB/requests" | awk -F'"' '{for(i=4;i<=NF;i+=2) {printf "%s%s",sep,$i;sep=" "}}')
-[ "$actual" = "$builtins test-gateway.instagram.com i-fallback.instagram.com edge-dns.whatsapp.net older.whatsapp.net" ]
+[ "$actual" = "$builtins test-gateway.instagram.com i-fallback.instagram.com" ]
 grep -Fxq 'ip host i-fallback.instagram.com 57.144.248.192' "$SB/ndm"
-grep -Fxq 'ip host edge-dns.whatsapp.net 57.144.248.192' "$SB/ndm"
+if grep -q 'whatsapp' "$SB/requests"; then exit 1; fi
 printf '[PASS] DNS-only Meta names are sent to the VPS and receive their own IPv4\n'
 
 # Old observations and retries must not repopulate random CDN names.

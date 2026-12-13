@@ -614,14 +614,11 @@ print_iptables() {
     : "${nfq_in:=0}"
     : "${tg_redirect_pre:=0}"
     : "${tg_redirect_out:=0}"
-    # r-50+: TG redirect is one ipset match-set rule per chain (the 10 DC
-    # subnets live in ipset z2k_tg_dc), NOT 10 per-CIDR rules. So 1 per chain
-    # is correct; the meaningful count is the ipset entries below.
+    # One rule per port (443 and 5222) in each chain, sharing one DC set.
     local tg_ipset_n
     tg_ipset_n=$( (ipset list z2k_tg_dc 2>/dev/null || true) | grep -cE '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' || true)
     : "${tg_ipset_n:=0}"
-    # v6 fast-reject: skips dead Telegram IPv6 DCs so mobile clients don't stall
-    # ~8s/attempt before falling back to the v4 tunnel (see z2k-tg-redirect.sh).
+    # IPv6 traffic not redirected by NAT falls back to IPv4 via TCP reset.
     local tg_reject6_fwd tg_reject6_out tg_ipset6_n
     tg_reject6_fwd=$( (ip6tables -S FORWARD 2>/dev/null || true) | grep -c 'match-set z2k_tg_dc6 dst' || true)
     tg_reject6_out=$( (ip6tables -S OUTPUT 2>/dev/null || true) | grep -c 'match-set z2k_tg_dc6 dst' || true)
@@ -643,13 +640,13 @@ print_iptables() {
     if tg_user_disabled; then
         _tg_exp='туннель выключен вручную — правил и не должно быть'
     else
-        _tg_exp='expected 1 — ipset match-set, r-50+'
+        _tg_exp='expected 2 — TCP 443 и 5222'
     fi
     printf 'TG REDIR PREROUT  : %s  (%s)\n' "$tg_redirect_pre" "$_tg_exp"
     printf 'TG REDIR OUTPUT   : %s  (%s)\n' "$tg_redirect_out" "$_tg_exp"
     printf 'TG ipset z2k_tg_dc: %s DC subnets (expected 10)\n' "$tg_ipset_n"
-    printf 'TG v6 REJECT FWD  : %s  (expected 1 — fast-reject dead v6 DCs)\n' "$tg_reject6_fwd"
-    printf 'TG v6 REJECT OUT  : %s  (expected 1)\n' "$tg_reject6_out"
+    printf 'TG v6 REJECT FWD  : %s  (запасной режим IPv4)\n' "$tg_reject6_fwd"
+    printf 'TG v6 REJECT OUT  : %s  (запасной режим IPv4)\n' "$tg_reject6_out"
 
     # СКОЛЬКО трафика реально идёт через правила, а не только сколько правил.
     #
@@ -1441,7 +1438,7 @@ print_health() {
         _tgr_pre=$(tg_redirect_counts | cut -d' ' -f1)
         _tgr_out=$(tg_redirect_counts | cut -d' ' -f2)
         if [ "$_tgr_pre" = "0" ] || [ "$_tgr_out" = "0" ]; then
-            _add "правила редиректа телеграма отсутствуют (PREROUTING=$_tgr_pre, OUTPUT=$_tgr_out, ожидается по 1) — трафик идёт мимо туннеля, телеграм не подключится"
+            _add "правила редиректа телеграма отсутствуют (PREROUTING=$_tgr_pre, OUTPUT=$_tgr_out, ожидается по 2) — трафик идёт мимо туннеля, телеграм не подключится"
         fi
     fi
 
@@ -1812,7 +1809,7 @@ print_dns_check_snapshot() {
     printf '\n'
 }
 
-# Наши записи `ip host` — те самые пины Instagram/WhatsApp.
+# Наши записи `ip host` — пины Instagram и fbcdn.
 #
 # ПЕЧАТАЕТСЯ ВСЕГДА, А НЕ ТОЛЬКО ПРИ ADGUARD HOME. Счёт этих записей жил внутри
 # print_agh и выводился лишь на роутерах с AGH — то есть у меньшинства. У всех
@@ -1826,7 +1823,6 @@ insta_pinned() {
     local hosts
     hosts=$(awk -F'"' '/^HOSTS=/ {print $2; exit}' "${ZAPRET2_DIR}/z2k-insta-ip-refresh.sh" 2>/dev/null)
     [ -n "$hosts" ] || return 0
-    hosts="$hosts whatsapp.com whatsapp.net g.whatsapp.net dit.whatsapp.net v.whatsapp.net crashlogs.whatsapp.net"
     command -v ndmc >/dev/null 2>&1 || return 0
     if [ "${_Z2K_NDMC_RC_SET:-0}" != "1" ]; then
         _Z2K_NDMC_RC=$(LD_LIBRARY_PATH= ndmc -c "show running-config" 2>/dev/null)
@@ -1837,35 +1833,30 @@ insta_pinned() {
             BEGIN { n=split(hosts,h," "); for(i=1;i<=n;i++) own[h[i]]=1 }
             $1=="ip" && $2=="host" && $4 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ {
                 if (($3 in own) || (length($3)<=253 &&
-                    $3 ~ /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)*(instagram\.com|cdninstagram\.com|fbcdn\.net|whatsapp\.(com|net))$/))
+                    $3 ~ /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)*(instagram\.com|cdninstagram\.com|fbcdn\.net)$/))
                     print $3 "\t" $4
             }'
 }
 
 print_insta_pins() {
-    local hosts key value counts active_web total_web active_mobile last_success attempt result status
+    local hosts key value counts active_web total_web last_success attempt result status
     hosts=$(awk -F'"' '/^HOSTS=/ {print $2; exit}' "${ZAPRET2_DIR}/z2k-insta-ip-refresh.sh" 2>/dev/null)
     if [ -z "$hosts" ] || ! command -v ndmc >/dev/null 2>&1; then
-        printf 'ip host insta/wa  : сверить не с чем (нет ndmc или списка доменов)\n'
+        printf 'ip host Instagram : сверить не с чем (нет ndmc или списка доменов)\n'
         return 0
     fi
     Z2K_PINNED=$(insta_pinned)
     counts=$(printf '%s\n' "$Z2K_PINNED" | awk -v hosts="$hosts" '
         BEGIN {
             n=split(hosts,h," ")
-            for(i=1;i<=n;i++) if(h[i]!~/^(static|mmg|pps)\.whatsapp\.net$/) web[h[i]]=1
-            n=split("whatsapp.com whatsapp.net g.whatsapp.net static.whatsapp.net mmg.whatsapp.net pps.whatsapp.net dit.whatsapp.net v.whatsapp.net crashlogs.whatsapp.net",h," ")
-            for(i=1;i<=n;i++) mobile[h[i]]=1
+            for(i=1;i<=n;i++) web[h[i]]=1
         }
-        NF>=2 && !seen[$1]++ {
-            if ($1 in web) activeWeb++
-            if ($1 in mobile) activeMobile++
-        }
-        END {for(i in web) totalWeb++; print activeWeb+0,totalWeb+0,activeMobile+0}')
-    read -r active_web total_web active_mobile <<EOF_COUNTS
+        NF>=2 && !seen[$1]++ && ($1 in web) {activeWeb++}
+        END {for(i in web) totalWeb++; print activeWeb+0,totalWeb+0}')
+    read -r active_web total_web <<EOF_COUNTS
 $counts
 EOF_COUNTS
-    printf 'ip host insta/wa  : веб %s/%s, мобильный WA %s/9\n' "$active_web" "$total_web" "$active_mobile"
+    printf 'ip host Instagram : веб %s/%s\n' "$active_web" "$total_web"
     status="${ZAPRET2_DIR}/.z2k-meta-dns-status"
     last_success='нет данных'
     attempt='нет данных'

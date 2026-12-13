@@ -26,9 +26,11 @@ const (
 )
 
 const (
-	rNormal   byte = 0
-	rProtocol byte = 1
-	rShutdown byte = 12
+	rNormal     byte = 0
+	rProtocol   byte = 1
+	rTimeout    byte = 2
+	rDialFailed byte = 5
+	rShutdown   byte = 12
 )
 
 var reasonNames = [...]string{"normal", "protocol", "timeout", "stream_limit", "queue_limit",

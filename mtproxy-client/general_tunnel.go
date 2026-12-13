@@ -7,16 +7,18 @@ import (
 	"net"
 	"net/netip"
 	"strconv"
+	"strings"
 	"time"
 )
 
 type telegramDCMap struct {
 	expires   time.Time
 	addresses map[netip.Addr]struct{}
+	routes    map[netip.Addr]*dcRoute
 }
 
 func parseTelegramDCMap(r io.Reader, now time.Time) *telegramDCMap {
-	const maxBytes = 4096
+	const maxBytes = 32768
 	limited := &io.LimitedReader{R: r, N: maxBytes + 1}
 	scan := bufio.NewScanner(limited)
 	if !scan.Scan() {
@@ -28,9 +30,34 @@ func parseTelegramDCMap(r io.Reader, now time.Time) *telegramDCMap {
 		return nil
 	}
 	addresses := make(map[netip.Addr]struct{})
-	for count := 0; scan.Scan(); count++ {
+	routes := make(map[netip.Addr]*dcRoute)
+	for scan.Scan() {
+		if strings.HasPrefix(scan.Text(), "R ") {
+			parts := strings.Fields(scan.Text())
+			if len(parts) != 4 || len(routes) >= 256 {
+				return nil
+			}
+			ip, err := netip.ParseAddr(parts[1])
+			if err != nil || !validDCAddr(ip) || routes[ip] != nil {
+				return nil
+			}
+			port, err := strconv.Atoi(parts[2])
+			if err != nil || !(port == 443 || port == 0 || (port == 5222 && ip.Is6())) {
+				return nil
+			}
+			route := &dcRoute{port: port}
+			if parts[3] != "-" {
+				b, e := netip.ParseAddr(parts[3])
+				if e != nil || !validDCAddr(b) || b.BitLen() != ip.BitLen() || b == ip || port == 0 {
+					return nil
+				}
+				route.backup = b
+			}
+			routes[ip] = route
+			continue
+		}
 		ip, err := netip.ParseAddr(scan.Text())
-		if err != nil || !ip.Is4() || count >= 128 {
+		if err != nil || !ip.Is4() || len(addresses) >= 128 {
 			return nil
 		}
 		addresses[ip] = struct{}{}
@@ -38,7 +65,7 @@ func parseTelegramDCMap(r io.Reader, now time.Time) *telegramDCMap {
 	if scan.Err() != nil || limited.N == 0 || len(addresses) == 0 {
 		return nil
 	}
-	return &telegramDCMap{expires: expires, addresses: addresses}
+	return &telegramDCMap{expires: expires, addresses: addresses, routes: routes}
 }
 
 func (m *telegramDCMap) matches(ip net.IP, port int, now time.Time) bool {

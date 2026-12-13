@@ -38,6 +38,7 @@ else:
  key=[kind,tab,chain,rule];ck=[kind,tab,chain]
  if op=='-C':rc=0 if key in s['rules'] else 1
  elif op=='-A':s['rules'].append(key)
+ elif op=='-I' and kind=='6' and tab=='nat' and '5222' in rule and os.environ.get('DENY_NAT6')=='1':rc=1
  elif op=='-I':
   at=next((i for i,r in enumerate(s['rules']) if r[:3]==ck),len(s['rules']))
   s['rules'].insert(at,key)
@@ -97,3 +98,29 @@ assert len(s['rules'])==3,s
 assert all('OTHER' in r[3] or '443' in r[3] for r in s['rules']),s
 print('PASS: retired UDP cleaned for both families, duplicates and repeat cleanup; native policies and TCP preserved')
 CHECK
+
+ipset() { return 0; }
+_z2k_tg_listening6() { [ "$READY6" = 1 ]; }
+READY6=0
+z2k_tg_ensure_rules6
+z2k_tg_rule6_present FORWARD
+READY6=1
+export DENY_NAT6=1
+z2k_tg_ensure_rules6
+z2k_tg_rule6_present OUTPUT
+if _z2k_tg_redirect 6 -C PREROUTING 443; then exit 1; fi
+DENY_NAT6=0
+z2k_tg_ensure_rules6
+z2k_tg_ensure_rules6
+z2k_tg_rule6_present OUTPUT
+_z2k_tg_install_redirects 4
+for chain in PREROUTING OUTPUT; do
+    z2k_tg_rule_present "$chain"
+    _z2k_tg_redirect 6 -C "$chain" 443
+    _z2k_tg_redirect 6 -C "$chain" 5222
+    if _z2k_tg_redirect 6 -C "$chain" 80; then exit 1; fi
+done
+_z2k_tg_drop_redirects 4
+z2k_tg_remove_rules6
+if _z2k_tg_redirect 6 -C OUTPUT 5222 || _z2k_tg_redirect 4 -C OUTPUT 5222; then exit 1; fi
+echo 'PASS: TCP 443/5222, IPv6 fallback, partial NAT rollback, repair and removal'

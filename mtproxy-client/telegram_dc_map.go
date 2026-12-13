@@ -32,7 +32,7 @@ func telegramMapFromConfig(cfg *tg.Config, now time.Time) (*telegramDCMap, error
 	primary, alternate := make(map[netip.Addr]map[dcRole]struct{}), make(map[netip.Addr]map[dcRole]struct{})
 	for _, option := range cfg.DCOptions {
 		addr, err := netip.ParseAddr(option.IPAddress)
-		if err != nil || !addr.Is4() || (option.Port != 443 && option.ThisPortOnly) {
+		if err != nil || !addr.Is4() || !validDCAddr(addr) || (option.Port != 443 && option.ThisPortOnly) {
 			continue
 		}
 		group := primary
@@ -70,7 +70,11 @@ func telegramMapFromConfig(cfg *tg.Config, now time.Time) (*telegramDCMap, error
 	if len(addresses) == 0 || len(addresses) > 128 {
 		return nil, fmt.Errorf("invalid general Telegram DC count: %d", len(addresses))
 	}
-	return &telegramDCMap{expires: expires, addresses: addresses}, nil
+	routes := buildDCRoutes(cfg.DCOptions)
+	if len(routes) > 256 {
+		return nil, errors.New("too many Telegram endpoints")
+	}
+	return &telegramDCMap{expires: expires, addresses: addresses, routes: routes}, nil
 }
 
 func loadTelegramDCMap(path string, now time.Time) *telegramDCMap {
@@ -109,6 +113,13 @@ func saveTelegramDCMap(path string, m *telegramDCMap) error {
 	for addr := range m.addresses {
 		addrs = append(addrs, addr.String())
 	}
+	for addr, r := range m.routes {
+		backup := "-"
+		if r.backup.IsValid() {
+			backup = r.backup.String()
+		}
+		addrs = append(addrs, fmt.Sprintf("R %s %d %s", addr, r.port, backup))
+	}
 	slices.Sort(addrs)
 	if _, err := fmt.Fprintln(f, m.expires.Unix()); err != nil {
 		return err
@@ -133,10 +144,12 @@ func (tc *tunnelClient) telegramDCMapLoop(fetch telegramConfigFetcher) {
 		tc.dcMap.Store(saved)
 	}
 	retry := time.Minute
+	force := false
 	for tc.ctx.Err() == nil {
 		wait := time.Minute
 		saved := tc.dcMap.Load()
-		if tc.ready() && tc.v2.Load() && (saved == nil || time.Until(saved.expires) <= 2*time.Minute) {
+		if tc.ready() && tc.v2.Load() && (force || saved == nil || len(saved.routes) == 0 || time.Until(saved.expires) <= 2*time.Minute) {
+			force = false
 			m, err := updateTelegramDCMap(tc.ctx, path, fetch)
 			if err == nil {
 				tc.dcMap.Store(m)
@@ -153,6 +166,8 @@ func (tc *tunnelClient) telegramDCMapLoop(fetch telegramConfigFetcher) {
 		select {
 		case <-tc.ctx.Done():
 			return
+		case <-tc.discover:
+			force = true
 		case <-time.After(wait):
 		}
 	}

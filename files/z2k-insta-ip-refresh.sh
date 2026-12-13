@@ -87,19 +87,15 @@ META_URL="https://${RELAY_IP}.nip.io:9443/resolve"
 SECRET=$(awk -F= '/^Z2K_RESOLVE_SECRET=/ {gsub(/[" ]/,"",$2); print $2; exit}' "$CONFIG" 2>/dev/null)
 [ -z "$SECRET" ] && SECRET="57745177a4b883471a4ddc6124a1df6fec77e790729e074ed34dc434f7cdb6f2"
 
-# Same 18 hostnames as the D2K resolver. The three mobile endpoints remain
-# owned by Z2K's WhatsApp relay; keep requesting their DNS answers.
-HOSTS="instagram.com www.instagram.com graph.instagram.com api.instagram.com i.instagram.com instagram.c10r.instagram.com static.cdninstagram.com scontent.cdninstagram.com static.xx.fbcdn.net scontent.xx.fbcdn.net web.whatsapp.com www.whatsapp.com scontent.whatsapp.net graph.whatsapp.com v.whatsapp.com static.whatsapp.net mmg.whatsapp.net pps.whatsapp.net"
+# The 10 hostnames below cover Instagram and fbcdn. WhatsApp uses local DNS.
+HOSTS="instagram.com www.instagram.com graph.instagram.com api.instagram.com i.instagram.com instagram.c10r.instagram.com static.cdninstagram.com scontent.cdninstagram.com static.xx.fbcdn.net scontent.xx.fbcdn.net"
 BUILTIN_HOSTS=$HOSTS
-
-WA_RELAY_HOSTS="whatsapp.com whatsapp.net g.whatsapp.net static.whatsapp.net mmg.whatsapp.net pps.whatsapp.net dit.whatsapp.net v.whatsapp.net crashlogs.whatsapp.net"
-relay_owned_host() { case " $WA_RELAY_HOSTS " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 
 # Recheck persisted observations and retries from older clients as well as live DNS.
 observed_names() {
     awk -v fixed="$BUILTIN_HOSTS" '
         BEGIN {n=split(fixed,h," "); for(i=1;i<=n;i++) builtin[h[i]]=1}
-        /(^|\.)(instagram\.com|cdninstagram\.com|fbcdn\.net|whatsapp\.(com|net))$/ && length<=253 {
+        /(^|\.)(instagram\.com|cdninstagram\.com|fbcdn\.net)$/ && length<=253 {
             if (/-netseer-ipaddr-assoc\./ || seen[$0]++) next
             n=split($0, labels, ".")
             for(i=1;i<=n;i++) if(length(labels[i])>63 || labels[i]!~/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/) next
@@ -135,7 +131,7 @@ dns_capture_records() {
             sub(/[[:space:]].*$/,"",host)
             sub(/[.]$/,"",host)
             if ((host in builtin) || length(host)>253 || host ~ /-netseer-ipaddr-assoc\./ ||
-                host !~ /(^|\.)(instagram\.com|cdninstagram\.com|fbcdn\.net|whatsapp\.(com|net))$/) next
+                host !~ /(^|\.)(instagram\.com|cdninstagram\.com|fbcdn\.net)$/) next
             n=split(host,labels,".")
             for(i=1;i<=n;i++) if(length(labels[i])>63 || labels[i]!~/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/) next
             if (seq%128==0) {
@@ -282,7 +278,7 @@ refresh_enabled || { result=skipped; exit 0; }
 if [ "$action" = retry ]; then
     [ -s "$PENDING" ] || { result=skipped; exit 0; }
     HOSTS=$(observed_names < "$PENDING" | request_names)
-    [ -n "$HOSTS" ] || { result=skipped; exit 0; }
+    [ -n "$HOSTS" ] || { rm -f "$PENDING" || exit 1; result=skipped; exit 0; }
 else
     observed_hosts=
     if [ -f "$OBSERVED" ] && [ ! -L "$OBSERVED" ]; then
@@ -419,13 +415,17 @@ if [ -r "$d2k_pins" ]; then
 fi
 # Reconcile manual IPv4 overrides too, but never adopt a foreign pair.
 # Validate labels before passing any name from running-config back to ndmc.
+ledger=$OWNED
+[ -r "$ledger" ] || ledger=/dev/null
 awk '
+    FILENAME==ARGV[1] {if (NF==2) ledger[$1 SUBSEP $2]=1; next}
     $1=="ip" && $2=="host" && NF==4 && length($3)<=253 &&
+    ($3 !~ /(^|\.)whatsapp\.(com|net)$/ || ($3 SUBSEP $4 in ledger)) &&
     $3 ~ /(^|\.)(instagram\.com|cdninstagram\.com|facebook\.com|fbcdn\.net|whatsapp\.(com|net))$/ {
         n=split($3,labels,".")
         for(i=1;i<=n;i++) if(length(labels[i])>63 || labels[i]!~/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/) next
         print $3,$4
-    }' "$work_dir/before" > "$work_dir/candidates" || exit 1
+    }' "$ledger" "$work_dir/before" > "$work_dir/candidates" || exit 1
 filter_by_ranges owned < "$work_dir/candidates" > "$work_dir/existing" || exit 1
 awk 'FILENAME==ARGV[1] {foreign[$0]=1; next} !($0 in foreign)' \
     "$work_dir/foreign" "$work_dir/existing" > "$work_dir/managed" || exit 1
@@ -459,24 +459,16 @@ remove_managed_pin() {
 
 ndm_error=0
 : > "$work_dir/removed"
-# The WhatsApp relay owns these names even when observed via DNS.
-for h in $(printf '%s\n' $HOSTS $WA_RELAY_HOSTS | awk '!seen[$0]++'); do
-    if relay_owned_host "$h"; then
-        [ "$action" = refresh ] || continue
-        awk -v h="$h" '$1==h {found=1} END {exit !found}' "$work_dir/managed" || continue
-        new_ips=$RELAY_IP
-    else
-        new_ips=$(awk -v h="$h" '$1==h {print $2}' "$work_dir/addresses")
-        [ -n "$new_ips" ] || continue
-    fi
-
+for h in $HOSTS; do
+    new_ips=$(awk -v h="$h" '$1==h {print $2}' "$work_dir/addresses")
+    [ -n "$new_ips" ] || continue
     added_ok=1
     wrote=0
     for ip in $new_ips; do
         record_exists "$h" "$ip" "$work_dir/before" && continue
         wrote=1
         if mutate "ip host $h $ip"; then
-            relay_owned_host "$h" || printf '%s %s\n' "$h" "$ip" >> "$work_dir/owned"
+            printf '%s %s\n' "$h" "$ip" >> "$work_dir/owned"
             log "  + $h $ip"
         else
             added_ok=0
@@ -510,7 +502,7 @@ done
 # Return retired Meta names to normal DNS, even if all observations were noise.
 # A failed refresh or a targeted retry cannot expire unrelated names.
 if [ "$action" = refresh ] && [ "$ndm_error" = 0 ]; then
-    Z2K_RETAINED_NAMES="$observed_hosts" awk -v fixed="$BUILTIN_HOSTS $WA_RELAY_HOSTS" '
+    Z2K_RETAINED_NAMES="$observed_hosts" awk -v fixed="$BUILTIN_HOSTS" '
         BEGIN {
             n=split(fixed,names," "); for(i=1;i<=n;i++) keep[names[i]]=1
             n=split(ENVIRON["Z2K_RETAINED_NAMES"],names,"\n"); for(i=1;i<=n;i++) keep[names[i]]=1

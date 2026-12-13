@@ -7,7 +7,6 @@ umask 077
 ZAPRET2_DIR=${ZAPRET2_DIR:-/opt/zapret2}
 SELF_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 STATE=${Z2K_AGH_STATE_DIR:-$ZAPRET2_DIR/agh-sync}
-WA_HOSTS="whatsapp.com whatsapp.net g.whatsapp.net static.whatsapp.net mmg.whatsapp.net pps.whatsapp.net dit.whatsapp.net v.whatsapp.net crashlogs.whatsapp.net"
 MODE=${1:-sync}
 mkdir -p "$STATE" || exit 1
 # Single writer for refresh, explicit clear and uninstall.
@@ -117,10 +116,17 @@ if { [ "$was_running" = 1 ] || [ "$MODE" = remove ]; } && { [ -z "$init" ] || [ 
     result 'AGH init not found; refusing to stop'; exit 1
 fi
 : > "$TMP/desired"
-if [ "$MODE" != remove ]; then
+# Retire only the old WhatsApp ledger, even if Instagram refresh is off.
+# Other rewrites must not be recreated from a stale ledger during migration.
+ledger=$TMP/owned
+if [ "$MODE" = retire-whatsapp ]; then
+    schema=cleanup
+    ledger=$TMP/wa-owned
+    awk '$1 ~ /(^|[.])whatsapp[.](com|net)$/' "$TMP/owned" > "$ledger" || exit 1
+    [ -s "$ledger" ] || exit 0
+elif [ "$MODE" != remove ]; then
     hosts=$(awk -F'"' '/^HOSTS=/ {print $2; exit}' "$ZAPRET2_DIR/z2k-insta-ip-refresh.sh" 2>/dev/null)
     [ -n "$hosts" ] || { result 'refresher host list missing'; exit 1; }
-    hosts="$hosts $WA_HOSTS"
     LD_LIBRARY_PATH= ndmc -c 'show running-config' > "$TMP/running" 2>/dev/null || { result 'ndmc failed'; exit 1; }
     media="$ZAPRET2_DIR/.z2k-meta-media-owned"
     [ -r "$media" ] || media=/dev/null
@@ -131,11 +137,11 @@ if [ "$MODE" != remove ]; then
         BEGIN {n=split(hosts,h," ");for(i=1;i<=n;i++)own[h[i]]=1}
         FILENAME==ARGV[1] { if(NF==2) foreign[$1 SUBSEP $2]=1; next }
         FILENAME==ARGV[2] {
-            if(NF==2 && length($1)<=253 && $1 ~ /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)*(instagram\.com|cdninstagram\.com|fbcdn\.net|whatsapp\.(com|net))$/)
+            if(NF==2 && length($1)<=253 && $1 ~ /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)*(instagram\.com|cdninstagram\.com|fbcdn\.net)$/)
                 media[$1 SUBSEP $2]=1
             next
         }
-        $1=="ip" && $2=="host" && ipv4($4) {
+        $1=="ip" && $2=="host" && $3 !~ /(^|\.)whatsapp\.(com|net)$/ && ipv4($4) {
             pair=$3 SUBSEP $4
             if(($3 in own) || ((pair in media) && !(pair in foreign))) print $3 "\t" $4
         }
@@ -254,9 +260,12 @@ else
 fi
 transform() {
     : > "$TMP/new-owned"; : > "$TMP/conflicts"
-    awk -v ledger="$TMP/owned" -v desired="$TMP/desired" \
+    awk -v ledger="$ledger" -v desired="$TMP/desired" \
         -v newledger="$TMP/new-owned" -v conflictfile="$TMP/conflicts" \
         -f "$SELF_DIR/z2k-agh-rewrites.awk" "$yaml" > "$TMP/candidate" || return 1
+    if [ "$MODE" = retire-whatsapp ]; then
+        awk '$1 !~ /(^|[.])whatsapp[.](com|net)$/' "$TMP/owned" >> "$TMP/new-owned" || return 1
+    fi
     sort -u "$TMP/new-owned" > "$TMP/sorted-owned" && mv "$TMP/sorted-owned" "$TMP/new-owned"
 }
 transform || { result 'unsupported/disabled rewrites YAML; no changes'; exit 1; }

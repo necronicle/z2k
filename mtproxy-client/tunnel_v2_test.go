@@ -20,11 +20,12 @@ import (
 // отвергает его, если rejectV2), принимает CONNECT, отвечает CONNECT_OK с
 // окном и складывает пришедшие DATA в recv. mu защищает ws-запись.
 type fakeRelay struct {
-	t            *testing.T
-	srv          *httptest.Server
-	rejectV2     bool
-	window       uint32
-	connectDelay time.Duration
+	manualConnect bool
+	t             *testing.T
+	srv           *httptest.Server
+	rejectV2      bool
+	window        uint32
+	connectDelay  time.Duration
 
 	client   *tunnelClient // кого ждёт waitReady
 	mu       sync.Mutex
@@ -129,7 +130,7 @@ func (fr *fakeRelay) serve(ws *websocket.Conn) {
 		if err != nil {
 			continue
 		}
-		if f.MsgType == muxCONNECT {
+		if f.MsgType == muxCONNECT && !fr.manualConnect {
 			var p []byte
 			if fr.proto.Load() == 2 {
 				p = binary.BigEndian.AppendUint32(nil, fr.window)

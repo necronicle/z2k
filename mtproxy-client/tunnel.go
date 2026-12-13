@@ -176,11 +176,14 @@ type tunnelClient struct {
 
 	general         atomic.Pointer[tunnelClient]
 	dcMap           atomic.Pointer[telegramDCMap]
+	discover        chan struct{}
+	nextDiscovery   atomic.Int64
 	generalPath     relayPath
 	generalIdentity *relayIdentity
 }
 
 type tunnelStream struct {
+	dial        dcDial
 	id          uint16
 	conn        net.Conn
 	client      *tunnelClient
@@ -245,6 +248,7 @@ func (s *tunnelStream) close() {
 func (s *tunnelStream) phoneWriter() {
 	tc := s.client
 	var consumed int64
+	var delivered int
 	// Выход из цикла: очередь закрыта (стрим уже закрывается), хвост после
 	// CLOSE релея дописан (закрываем сами) или контекст отменён.
 	defer s.close()
@@ -265,6 +269,12 @@ func (s *tunnelStream) phoneWriter() {
 			}
 			s.close()
 			return
+		}
+		if s.dial.viaBackup && delivered <= 4 {
+			delivered += len(p)
+			if delivered > 4 {
+				s.dial.route.preferUntil.Store(time.Now().Add(time.Minute).Unix())
+			}
 		}
 		s.lastWrite.Store(int64(time.Since(streamClock)))
 		s.conn.SetDeadline(time.Now().Add(*connTimeout))
@@ -676,6 +686,10 @@ func (tc *tunnelClient) readLoop(ws *websocket.Conn) error {
 
 		switch frame.MsgType {
 		case muxDATA:
+			if !stream.writing.Load() {
+				stream.close()
+				continue
+			}
 			if tc.v2.Load() && stream.recvUnacked.Add(int64(len(frame.Payload))) > tc.window.Load() {
 				log.Printf("[tunnel] stream %d: релей превысил окно — закрываю", frame.StreamID)
 				stream.close()
@@ -702,6 +716,9 @@ func (tc *tunnelClient) readLoop(ws *websocket.Conn) error {
 			}
 
 		case muxCONNECT_OK:
+			if stream.writing.Swap(true) {
+				continue
+			}
 			stream.releaseSem()
 			if tc.v2.Load() {
 				if w := decodeConnectOK(frame.Payload); w > 0 {
@@ -713,11 +730,14 @@ func (tc *tunnelClient) readLoop(ws *websocket.Conn) error {
 			if *verbose {
 				log.Printf("[tunnel] stream %d CONNECT_OK", frame.StreamID)
 			}
-			stream.writing.Store(true)
 			go stream.phoneWriter()
 			go tc.streamReadLoop(stream)
 
 		case muxCONNECT_FAIL:
+			reason, _ := decodeClose(frame.Payload)
+			if tc.v2.Load() && stream.retryMedia(reason, time.Now()) {
+				continue
+			}
 			stream.releaseSem()
 			if r, txt := decodeClose(frame.Payload); tc.v2.Load() && len(frame.Payload) > 0 {
 				log.Printf("[tunnel] stream %d CONNECT_FAIL: %s %s", frame.StreamID, reasonName(r), txt)
@@ -1024,7 +1044,11 @@ func (tc *tunnelClient) openStream(clientConn *net.TCPConn, origIP net.IP, origP
 			return
 		}
 	}
-	if tc.tryOpenStream(clientConn, origIP, origPort, true) {
+	port, route := tc.routeFor(origIP, origPort, time.Now())
+	if route.route != nil {
+		origIP = route.target()
+	}
+	if port != 0 && tc.tryOpenRoute(clientConn, origIP, port, true, route) {
 		return
 	}
 	if !tc.ready() {
@@ -1039,6 +1063,20 @@ func (tc *tunnelClient) openStream(clientConn *net.TCPConn, origIP net.IP, origP
 
 // tryOpenStream returns false before taking ownership if this session is unavailable.
 func (tc *tunnelClient) tryOpenStream(clientConn net.Conn, origIP net.IP, origPort int, waitForSlot bool) bool {
+	return tc.tryOpenRoute(clientConn, origIP, origPort, waitForSlot, dcDial{})
+}
+
+func (tc *tunnelClient) freeStreamID() (uint16, bool) {
+	for i := 0; i < 100; i++ {
+		id := uint16(tc.nextID.Add(1)%65535) + 1
+		if _, ok := tc.streams.Load(id); !ok {
+			return id, true
+		}
+	}
+	return 0, false
+}
+
+func (tc *tunnelClient) tryOpenRoute(clientConn net.Conn, origIP net.IP, origPort int, waitForSlot bool, route dcDial) bool {
 	tc.mu.Lock()
 	w := tc.writer
 	tc.mu.Unlock()
@@ -1070,16 +1108,7 @@ func (tc *tunnelClient) tryOpenStream(clientConn net.Conn, origIP net.IP, origPo
 		return false
 	}
 	// Allocate stream ID — skip IDs still in use (prevents wrap-around collision)
-	var streamID uint16
-	idFound := false
-	for i := 0; i < 100; i++ {
-		rawID := tc.nextID.Add(1)
-		streamID = uint16(rawID%65535) + 1
-		if _, exists := tc.streams.Load(streamID); !exists {
-			idFound = true
-			break
-		}
-	}
+	streamID, idFound := tc.freeStreamID()
 	if !idFound {
 		tc.mu.Unlock()
 		<-tc.connectSem
@@ -1088,6 +1117,7 @@ func (tc *tunnelClient) tryOpenStream(clientConn net.Conn, origIP net.IP, origPo
 	}
 
 	stream := newTunnelStream(streamID, clientConn, tc, w)
+	stream.dial = route
 	stream.semHeld.Store(true)
 	tc.streams.Store(streamID, stream)
 	tc.mu.Unlock()
@@ -1096,26 +1126,25 @@ func (tc *tunnelClient) tryOpenStream(clientConn net.Conn, origIP net.IP, origPo
 		log.Printf("[tunnel] stream %d: %s -> %s:%d", streamID, clientConn.RemoteAddr(), origIP, origPort)
 	}
 
-	// Send CONNECT frame
+	stream.sendConnect(origIP, origPort)
+	return true
+}
+
+func (stream *tunnelStream) sendConnect(origIP net.IP, origPort int) {
+	w, streamID := stream.writer, stream.id
 	connectPayload := encodeConnectPayload(origIP, origPort)
 	frame := encodeMuxFrame(streamID, muxCONNECT, connectPayload)
 	if err := w.WriteMessage(websocket.BinaryMessage, frame); err != nil {
 		log.Printf("[tunnel] stream %d CONNECT write error: %v", streamID, err)
 		stream.remoteClose.Store(true)
 		stream.close()
-		return true
 	}
-
-	// streamReadLoop starts when CONNECT_OK is received in readLoop
-	return true
 }
 
-// newTunnelClient keeps production and integration tests on the same defaults.
-// 32 pending CONNECTs stay below the relay's 64-handler session limit.
 // The relay independently caps simultaneous dials per install/destination at 6.
 // Existing-stream and FD limits still bound all accepted local connections.
 func newTunnelClient(url, secret string) *tunnelClient {
-	return &tunnelClient{tunnelURL: url, tunnelSecret: secret, connectSem: make(chan struct{}, 32)}
+	return &tunnelClient{discover: make(chan struct{}, 1), tunnelURL: url, tunnelSecret: secret, connectSem: make(chan struct{}, 32)}
 }
 
 // runTunnel is the entry point for tunnel mode.

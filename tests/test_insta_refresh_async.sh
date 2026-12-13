@@ -22,7 +22,7 @@ done
 # Проверяем не отдельную строку, а МЕСТО: `&` стоит на строке закрывающей
 # скобки подоболочки, поэтому «строка без амперсанда» ничего не доказывает.
 # Требуем, чтобы ВСЕ запуски скрипта лежали внутри фонового блока.
-_bg_from=$(grep -n 'ОБНОВЛЕНИЕ АДРЕСОВ INSTAGRAM/WHATSAPP' "$INST" | head -1 | cut -d: -f1)
+_bg_from=$(grep -n 'ОБНОВЛЕНИЕ АДРЕСОВ INSTAGRAM/FBCDN' "$INST" | head -1 | cut -d: -f1)
 _bg_to=$(awk -v s="${_bg_from:-0}" 'NR>s && /^    fi$/ {print NR; exit}' "$INST")
 _outside=$(grep -nE 'sh +"\$\{ZAPRET2_DIR\}/z2k-insta-ip-refresh\.sh"' "$INST" \
            | awk -F: -v a="${_bg_from:-0}" -v b="${_bg_to:-0}" '$1<a || $1>b')
@@ -33,7 +33,7 @@ else
 fi
 
 # --- 2. Фоновый запуск есть, и он переживёт конец установки -------------------
-_bg=$(awk '/ОБНОВЛЕНИЕ АДРЕСОВ INSTAGRAM\/WHATSAPP/,/^    fi$/' "$INST")
+_bg=$(awk '/ОБНОВЛЕНИЕ АДРЕСОВ INSTAGRAM\/FBCDN/,/^    fi$/' "$INST")
 if [ -n "$_bg" ]; then
     ok "фоновый запуск объявлен"
 else
@@ -69,7 +69,7 @@ esac
 # ndmc с соседним блоком, который чистит записи Discord и делает
 # «system configuration save».
 _done_line=$(grep -n 'Установка zapret2 завершена!' "$INST" | head -1 | cut -d: -f1)
-_bg_line=$(grep -n 'ОБНОВЛЕНИЕ АДРЕСОВ INSTAGRAM/WHATSAPP' "$INST" | head -1 | cut -d: -f1)
+_bg_line=$(grep -n 'ОБНОВЛЕНИЕ АДРЕСОВ INSTAGRAM/FBCDN' "$INST" | head -1 | cut -d: -f1)
 if [ -n "$_done_line" ] && [ -n "$_bg_line" ] && [ "$_bg_line" -gt "$_done_line" ]; then
     ok "фоновый запуск идёт после объявления о завершении установки"
 else

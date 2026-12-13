@@ -26,6 +26,9 @@ cp "$DIR/lib/auto_update.sh" "$SB/lib/auto_update.sh"
 printf '#!/bin/sh\ncreate_official_config() { return 0; }\n' > "$SB/lib/config_official.sh"
 
 # Подставной ndmc: показывает записи и пишет полученные команды в журнал.
+printf '%s\n' 'web.whatsapp.com 57.144.249.32' 'shared.whatsapp.net 57.144.249.32' > "$SB/.z2k-meta-media-owned"
+export Z2K_D2K_PINS="$SB/foreign"
+printf '%s\n' 'shared.whatsapp.net 57.144.249.32' > "$Z2K_D2K_PINS"
 cat > "$SB/bin/ndmc" <<'NDMC'
 #!/bin/sh
 case "$2" in
@@ -38,6 +41,11 @@ case "$2" in
     echo 'ip host example.com 9.9.9.9'
     echo 'ip host g.whatsapp.net 85.192.60.175'
     echo 'ip host whatsapp.net 203.0.113.5'
+    echo 'ip host static.whatsapp.net 109.120.146.246'
+    echo 'ip host shared.whatsapp.net 57.144.249.32'
+    echo 'ip host web.whatsapp.com 57.144.249.32'
+    echo 'ip host web.whatsapp.com 203.0.113.6'
+    echo 'ip host notwhatsapp.com 109.120.146.246'
     ;;
   "system configuration save") ;;
   *) echo "$2" >> "$NDMC_LOG" ;;
@@ -81,10 +89,13 @@ else
     ok "чужие записи не тронуты"
 fi
 
-grep -Fxq 'ip host g.whatsapp.net 109.120.146.246' "$SB/ndmc.log" &&
+! grep -Fxq 'ip host g.whatsapp.net 109.120.146.246' "$SB/ndmc.log" &&
     grep -Fxq 'no ip host g.whatsapp.net 85.192.60.175' "$SB/ndmc.log" &&
     ! grep -Eq 'ip host (whatsapp\.net|mmg\.whatsapp\.net) ' "$SB/ndmc.log" &&
-    ok "патч переносит только существующий штатный адрес WhatsApp" ||
+    grep -Fxq 'no ip host web.whatsapp.com 57.144.249.32' "$SB/ndmc.log" &&
+    grep -Fxq 'no ip host static.whatsapp.net 109.120.146.246' "$SB/ndmc.log" &&
+    ! grep -Eq '^ip host .*whatsapp|^no ip host (shared[.]whatsapp|notwhatsapp)|^no ip host web.whatsapp.com 203' "$SB/ndmc.log" &&
+    ok "патч снимает только существующий штатный адрес WhatsApp" ||
     bad "ошибка переноса записей WhatsApp"
 
 printf '\nPASSED: %d\nFAILED: %d\n' "$PASS" "$FAIL"

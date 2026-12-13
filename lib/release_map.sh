@@ -195,6 +195,7 @@ z2k_install_paths() {
 # lighttpd ради них не за чем.
 z2k_steps_for() {
     case "$1" in
+        lib/utils.sh) echo cleanup-ip-hosts ;;
         lib/strategies.sh|strats_new2.txt|quic_strats.ini)
             echo regen-strategies; echo regen-config; echo validate-config; echo restart-service ;;
         lib/config_official.sh)

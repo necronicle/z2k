@@ -29,7 +29,7 @@ dns:
 YAML
 export Z2K_AGH_YAML="$SB/agh.yaml"
 out=$("${Z2K_TEST_SH:-sh}" "$SB/functions")
-printf '%s\n' "$out" | grep -q "веб $web_count/$web_count, мобильный WA 9/9"
+printf '%s\n' "$out" | grep -q "веб $web_count/$web_count"
 printf '%s\n' "$out" | grep -q 'активная проверка ещё не выполнялась'
 case "$out" in *'и это норма'*|*'будет работать через раз'*|*'работать не будет'*) exit 1;; esac
 cat > "$SB/agh-sync/last-result" <<'STATE'

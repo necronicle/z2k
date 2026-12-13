@@ -35,26 +35,8 @@ func decodeIPv4Dst(order binary.ByteOrder, raw []byte) (net.IP, int, bool) {
 	return net.IPv4(raw[4], raw[5], raw[6], raw[7]), int(binary.BigEndian.Uint16(raw[2:4])), true
 }
 
-// getOriginalDst — адрес, на который клиент шёл ДО редиректа (SO_ORIGINAL_DST).
-//
-// ТОЛЬКО IPv4, И ЭТО НЕ УПУЩЕНИЕ. Сюда приходят соединения после iptables
-// REDIRECT на наш порт, а редиректим мы только IPv4: v6-подсети Telegram
-// фаервол отрезает REJECT'ом ещё до нас (см. правила «TG v6 REJECT» в
-// диагностике) — их DC по v6 сервис не отдают. Так что IPv6-соединения здесь
-// не появляются в принципе.
-//
-// Раньше тут стояла ветка на IP6T_SO_ORIGINAL_DST «на всякий случай». Она
-// была мертва по построению и вредна вдвойне: во-первых, GetsockoptIPv6Mreq
-// отдаёт 20 байт, а sockaddr_in6 занимает 28 — последние четыре байта
-// адреса терялись, и ветка честно возвращала ОБРЕЗАННЫЙ адрес; во-вторых,
-// именно она подписывала чужую ошибку: на big-endian MIPS сломанный разбор
-// IPv4 проваливался сюда, и в логе стояло «IP6T_SO_ORIGINAL_DST: invalid
-// argument» про IPv6 там, где IPv6 не было и близко (разбор 2026-08-22).
-// Теперь отказ IPv4 остаётся отказом IPv4, с тем именем, что и есть.
-//
-// GetsockoptIPv6Mreq используется как удобный 20-байтовый буфер: для
-// sockaddr_in (16 байт) его хватает с запасом; сам разбор — decodeIPv4Dst,
-// вынесенный в чистую функцию ради тестов на оба порядка байт.
+// IPv4-mapped peers use SOL_IP even on a dual-stack listener. For a native
+// IPv6 peer the kernel writes a full sockaddr_in6 (28 bytes).
 func getOriginalDst(conn *net.TCPConn) (net.IP, int, error) {
 	rawConn, err := conn.SyscallConn()
 	if err != nil {
@@ -66,6 +48,22 @@ func getOriginalDst(conn *net.TCPConn) (net.IP, int, error) {
 	var syscallErr error
 
 	err = rawConn.Control(func(fd uintptr) {
+		if conn.RemoteAddr().(*net.TCPAddr).IP.To4() == nil {
+			info, err := syscall.GetsockoptIPv6MTUInfo(int(fd), syscall.IPPROTO_IPV6, soOriginalDst)
+			if err != nil {
+				syscallErr = err
+				return
+			}
+			if info.Addr.Family != syscall.AF_INET6 {
+				syscallErr = fmt.Errorf("unexpected IPv6 destination family %d", info.Addr.Family)
+				return
+			}
+			origIP = net.IP(info.Addr.Addr[:])
+			var port [2]byte
+			binary.NativeEndian.PutUint16(port[:], info.Addr.Port)
+			origPort = int(binary.BigEndian.Uint16(port[:]))
+			return
+		}
 		addr, gerr := syscall.GetsockoptIPv6Mreq(int(fd), syscall.IPPROTO_IP, soOriginalDst)
 		if gerr != nil {
 			syscallErr = fmt.Errorf("getsockopt SO_ORIGINAL_DST: %w", gerr)

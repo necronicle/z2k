@@ -11,8 +11,7 @@
 #   - NDM rebuilds the iptables nat table on every netfilter event (boot,
 #     WAN/link flap, DHCP renew, hotplug, policy reapply) and WIPES non-NDM
 #     rules. It does NOT touch ipsets. So the DC list (ipset) stays put; only
-#     2 referencing rules need re-adding instead of 20 per-CIDR rules. A
-#     lock race now drops 0-or-2 rules ATOMICALLY instead of "9 of 10".
+#     the two TCP ports in each chain need to be restored and verified.
 #   - iptables -w (xtables lock wait): without it, an insert racing NDM's own
 #     iptables churn returns EBUSY and fails SILENTLY (stderr->/dev/null) —
 #     the documented cause of the missing-rule symptom. We wait for the lock.
@@ -27,19 +26,8 @@ Z2K_TG_CIDRS="149.154.160.0/20 91.108.4.0/22 91.108.8.0/22 91.108.12.0/22 91.108
 # (AS62041/62014/44907/59930/211157, via RIPEstat/BGP), collapsed. These are
 # the authoritative v6 DC blocks, not a guess from one client's log.
 #
-# WHY fast-REJECT (root fix for "mobile TG connects 10-60s, PC is instant"):
-#   The MTProto tunnel is IPv4-only (redirect below → :1443 → v4 relay → DC).
-#   Telegram's IPv6 DCs are RU-blocked, but a mobile client on a cold connect
-#   races v4 AND v6 DC endpoints in parallel. The v6 SYN leaves via FORWARD
-#   (policy DROP has an ACCEPT path for LAN→WAN) and dies SILENTLY upstream at
-#   the ТСПУ → the client waits its full 8s connect timeout, retries v6, and
-#   only then falls back to v4 — stacking ~40s of dead-v6 stalls (proven in the
-#   client's net.txt: repeated "connecting (2001:067c:04e8:f004::a:443)" →
-#   "timeout = 8" → "disconnected reason 2"). PC/warm reuses a known-good v4 DC
-#   so it never pays this. We insert an ip6tables REJECT --reject-with
-#   tcp-reset so the phone's v6 DC SYN gets an INSTANT RST at the router and
-#   immediately uses the working v4 tunnel. (We reject rather than tunnel v6
-#   because the relay path is v4 and the v6 DCs are dead anyway.)
+# Redirect native IPv6 only with a listening socket and working NAT66.
+# Keep the existing fast fallback to IPv4 when either is unavailable.
 Z2K_TG_SET6="z2k_tg_dc6"
 Z2K_TG_CIDRS6="2001:67c:4e8::/48 2001:b28:f23c::/47 2001:b28:f23f::/48 2a0a:f280:203::/48"
 
@@ -52,11 +40,7 @@ _z2k_tg_ipt6() { ip6tables -w "$@" 2>/dev/null || ip6tables "$@" 2>/dev/null; }
 # /resolve) обход не трогает: 10.11.2026 проба движка на SYN рвала новые
 # соединения туннеля. Исключаем их меткой движка 0x40000000 в mangle OUTPUT —
 # правило очереди в POSTROUTING пакеты с ней пропускает, — а НЕ адресом в
-# nozapret, как было с p-87.26 по p-88.2: на этот же адрес роутер уводит домены
-# WhatsApp устройств сети (ip host), и исключение по адресу лишило их обхода —
-# DPI резал их по имени (15.11.2026: static/mmg.whatsapp.net через VPS висели до
-# таймаута, без исключения — ответ за 0,3 с). Пакеты устройств идут через
-# FORWARD и метку не получают.
+# nozapret. Пакеты устройств идут через FORWARD и метку не получают.
 Z2K_OWNED_RELAYS="85.192.60.175 109.120.146.246 45.146.90.136"
 Z2K_OWNED_RELAY_MARK="0x40000000/0x40000000"
 
@@ -109,9 +93,45 @@ z2k_tg_ensure_ipset() {
     return 0
 }
 
-# Is the REDIRECT rule present in chain $1 (PREROUTING|OUTPUT)?
+# Exact rules let older routers without xt_multiport keep working.
+_z2k_tg_redirect() {
+    local family="$1" op="$2" chain="$3" port="$4" ipt=_z2k_tg_ipt setname="$Z2K_TG_SET"
+    if [ "$family" = 6 ]; then ipt=_z2k_tg_ipt6; setname=$Z2K_TG_SET6; fi
+    set -- "$op" "$chain"
+    if [ "$op" = -I ]; then set -- "$@" 1; fi
+    "$ipt" -t nat "$@" -p tcp --dport "$port" -m set --match-set "$setname" dst -j REDIRECT --to-port "$Z2K_TG_PORT"
+}
+
 z2k_tg_rule_present() {
-    _z2k_tg_ipt -t nat -C "$1" -p tcp --dport 443 -m set --match-set "$Z2K_TG_SET" dst -j REDIRECT --to-port "$Z2K_TG_PORT"
+    _z2k_tg_redirect 4 -C "$1" 443 && _z2k_tg_redirect 4 -C "$1" 5222
+}
+
+_z2k_tg_install_redirects() {
+    local chain port
+    for chain in PREROUTING OUTPUT; do
+        for port in 443 5222; do
+            _z2k_tg_redirect "$1" -C "$chain" "$port" ||
+                _z2k_tg_redirect "$1" -I "$chain" "$port" || return 1
+            _z2k_tg_redirect "$1" -C "$chain" "$port" || return 1
+        done
+    done
+}
+
+_z2k_tg_drop_redirects() {
+    local chain port
+    for chain in PREROUTING OUTPUT; do
+        for port in 443 5222; do
+            while _z2k_tg_redirect "$1" -C "$chain" "$port"; do
+                _z2k_tg_redirect "$1" -D "$chain" "$port" || break
+            done
+        done
+    done
+}
+
+_z2k_tg_listening6() {
+    awk -v port="$(printf '%04X' "$Z2K_TG_PORT")" '
+        $2=="00000000000000000000000000000000:" port && $4=="0A" {ok=1}
+        END {exit !ok}' /proc/net/tcp6 2>/dev/null
 }
 
 # --- IPv6 fast-reject of Telegram DC ranges (see Z2K_TG_CIDRS6 rationale) ---
@@ -136,6 +156,11 @@ z2k_tg_rule6_present() {
 # when both are confirmed, but callers ignore the return.
 z2k_tg_ensure_rules6() {
     z2k_tg_ensure_ipset6 || return 1
+    if ! _z2k_tg_listening6 || ! _z2k_tg_install_redirects 6; then
+        _z2k_tg_drop_redirects 6
+    fi
+    # As in d2k, filter only traffic still addressed to a DC after NAT.
+    # Redirected traffic terminates locally and never matches this fallback.
     _retry6=0
     while [ "$_retry6" -lt 3 ]; do
         z2k_tg_rule6_present FORWARD || _z2k_tg_ipt6 -I FORWARD 1 -p tcp -m set --match-set "$Z2K_TG_SET6" dst -j REJECT --reject-with tcp-reset
@@ -151,11 +176,16 @@ z2k_tg_ensure_rules6() {
 
 # Remove both v6 REJECT rules (tunnel stop). Loops in case of duplicates.
 z2k_tg_remove_rules6() {
+    _z2k_tg_drop_redirects 6
+    _z2k_tg_drop_reject6
+}
+
+_z2k_tg_drop_reject6() {
     while z2k_tg_rule6_present FORWARD; do
-        _z2k_tg_ipt6 -D FORWARD -p tcp -m set --match-set "$Z2K_TG_SET6" dst -j REJECT --reject-with tcp-reset
+        _z2k_tg_ipt6 -D FORWARD -p tcp -m set --match-set "$Z2K_TG_SET6" dst -j REJECT --reject-with tcp-reset || break
     done
     while z2k_tg_rule6_present OUTPUT; do
-        _z2k_tg_ipt6 -D OUTPUT -p tcp -m set --match-set "$Z2K_TG_SET6" dst -j REJECT --reject-with tcp-reset
+        _z2k_tg_ipt6 -D OUTPUT -p tcp -m set --match-set "$Z2K_TG_SET6" dst -j REJECT --reject-with tcp-reset || break
     done
 }
 
@@ -164,12 +194,10 @@ z2k_tg_remove_rules6() {
 z2k_tg_ensure_rules() {
     z2k_tg_udp_down
     z2k_tg_ensure_ipset || return 1
-    z2k_tg_ensure_rules6   # best-effort v6 fast-reject; does not gate v4 success
+    z2k_tg_ensure_rules6   # best-effort v6 setup; does not gate v4 success
     _retry=0
     while [ "$_retry" -lt 3 ]; do
-        z2k_tg_rule_present PREROUTING || _z2k_tg_ipt -t nat -I PREROUTING 1 -p tcp --dport 443 -m set --match-set "$Z2K_TG_SET" dst -j REDIRECT --to-port "$Z2K_TG_PORT"
-        z2k_tg_rule_present OUTPUT     || _z2k_tg_ipt -t nat -I OUTPUT 1 -p tcp --dport 443 -m set --match-set "$Z2K_TG_SET" dst -j REDIRECT --to-port "$Z2K_TG_PORT"
-        if z2k_tg_rule_present PREROUTING && z2k_tg_rule_present OUTPUT; then
+        if _z2k_tg_install_redirects 4; then
             z2k_tg_remove_retired_tcp_rules
             return 0
         fi
@@ -179,23 +207,18 @@ z2k_tg_ensure_rules() {
     return 1
 }
 
-# Remove both REDIRECT rules (tunnel stop). Loops in case duplicates exist.
+# Remove TCP REDIRECT rules (tunnel stop). Loops in case duplicates exist.
 # Leaves the ipset in place (cheap, reused on next start).
 z2k_tg_remove_rules() {
     z2k_tg_remove_retired_tcp_rules
     z2k_tg_udp_down
     z2k_tg_remove_rules6
-    while z2k_tg_rule_present PREROUTING; do
-        _z2k_tg_ipt -t nat -D PREROUTING -p tcp --dport 443 -m set --match-set "$Z2K_TG_SET" dst -j REDIRECT --to-port "$Z2K_TG_PORT"
-    done
-    while z2k_tg_rule_present OUTPUT; do
-        _z2k_tg_ipt -t nat -D OUTPUT -p tcp --dport 443 -m set --match-set "$Z2K_TG_SET" dst -j REDIRECT --to-port "$Z2K_TG_PORT"
-    done
+    _z2k_tg_drop_redirects 4
 }
 
 # Remove LEGACY per-CIDR REDIRECT rules from the pre-ipset implementation, so
 # an in-place upgrade migrates cleanly instead of leaving 10 stale rules
-# alongside the 2 new ipset rules. Cheap after migration (-C fails fast).
+# alongside the current ipset rules. Cheap after migration (-C fails fast).
 z2k_tg_remove_legacy_rules() {
     for _c in $Z2K_TG_CIDRS; do
         while _z2k_tg_ipt -t nat -C PREROUTING -d "$_c" -p tcp --dport 443 -j REDIRECT --to-port "$Z2K_TG_PORT"; do

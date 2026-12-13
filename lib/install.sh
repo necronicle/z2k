@@ -3819,12 +3819,6 @@ HOOK
 # CDN CIDR list fetch (Cloudflare AS13335 + Google AS15169) moved into
 # step_install_extra_lists so the lists still refresh on install.
 
-# Instagram/cdninstagram/fbcdn/WhatsApp static `ip host` fallback set — one edge
-# IP per host, 15 записей: 8 Instagram, 2 fbcdn, 5 WhatsApp. Ровно те имена, что
-# ведёт z2k-insta-ip-refresh.sh (HOSTS), иначе роутер без связи с VPS живёт с
-# неполным набором: 09.12.2026 поле — у человека стояли только семь Instagram
-# записей, без fbcdn и i.instagram.com, и приложение не грузило ни вход, ни
-# картинки.
 # Seeds the Keenetic DNS overrides so Instagram works even if the VPS resolver
 # is unreachable; z2k-insta-ip-refresh.sh layers live IPs on top afterwards.
 # SINGLE source of truth for these records — shared by step_finalize (fresh
@@ -3858,11 +3852,6 @@ static.cdninstagram.com 57.144.112.192
 scontent.cdninstagram.com 57.144.112.192
 static.xx.fbcdn.net 57.144.244.128
 scontent.xx.fbcdn.net 57.144.244.128
-web.whatsapp.com 57.144.249.32
-www.whatsapp.com 57.144.249.32
-scontent.whatsapp.net 57.144.245.32
-graph.whatsapp.com 57.144.249.32
-v.whatsapp.com 57.144.249.32
 META_SEEDS
     if [ "$changed" = 1 ]; then
         LD_LIBRARY_PATH= ndmc -c "system configuration save" 2>/dev/null || failed=1
@@ -4140,16 +4129,7 @@ step_finalize() {
     # безвреден, но и возить мёртвый груз незачем.
     rm -f "${ZAPRET2_DIR}/files/fake/tls_clienthello_www_onetrust_com.bin" 2>/dev/null || true
 
-    # WhatsApp + Ticketmaster relay (Keenetic static DNS → EU-egress VPS).
-    # Their real backends are unreachable on RU ISPs: WhatsApp's servers are
-    # IP-blocked (SYN black-holed — never reaches a ClientHello, so NO desync/
-    # rotation can help), Ticketmaster's WAF 403s RU IPs. We pin the hostnames
-    # to the VPS, which SNI-passthrough-proxies them to the real backend from a
-    # clean EU IP (TLS end-to-end, certs stay valid; the VPS nginx SNI map is
-    # shared infra). Fixed VPS IP → NO refresh needed (unlike rotating Meta
-    # edges). cleanup_legacy_ip_hosts() exempts these hostnames so the pins
-    # survive reinstalls; this block also re-asserts them idempotently and
-    # moves previous project pins to the current service address.
+    # Retire legacy relay pins without changing unrelated hosts.
     if command -v ndmc >/dev/null 2>&1; then
         local relay_vps="109.120.146.246"
         # RELAY ONLY the geo-WAF'd app endpoints. The CDN/asset hosts (ticketm.net,
@@ -4169,14 +4149,6 @@ step_finalize() {
         # CDN/asset hosts r-51/r-52 wrongly pinned — un-pin so they go DIRECT (Fastly).
         # Un-pin (→ go DIRECT): TM CDN/asset hosts (Fastly, not geo-blocked).
         #
-        # web/www.whatsapp.com отсюда УБРАНЫ 2026-08-05. Прежнее обоснование
-        # («РФ блокирует web.whatsapp.com по SNI, проброс его не тащит») замером
-        # не подтвердилось: блокировка идёт по диапазону адресов, а не по имени.
-        # Всё, что резолвится в 157.240.x, из РФ глухо, а 57.144/57.145 отвечают,
-        # и Мета отдаёт то один диапазон, то другой. Эти два хоста теперь ведёт
-        # z2k-insta-ip-refresh.sh: он берёт свежие адреса из зарубежного резолва
-        # и принимает только IPv4 из диапазонов Meta.
-        # Мобильные точки (g/mmg/static/…whatsapp.net) как шли через релей, так и идут.
         local relay_unpin="static.ticketmaster.com js.ticketmaster.com media.ticketmaster.com s1.ticketm.net media.ticketm.net spon.ticketmaster.net prismic-images.tmol.io mapsapi.tmol.io venue.tmol.co ticketmaster.com www.ticketmaster.com app.ticketmaster.com api.ticketmaster.com auth.ticketmaster.com identity.ticketmaster.com checkout.ticketmaster.com checkout.prod.ticketmaster.com secure-entry.ticketmaster.com my.ticketmaster.com pubapi.ticketmaster.com help.ticketmaster.com blog.ticketmaster.com legal.ticketmaster.com travel.ticketmaster.com privacy.ticketmaster.com business.ticketmaster.com offeradapter.ticketmaster.com rsvp.ticketmaster.com fan-wallet.ticketmaster.com developer.ticketmaster.com"
         z2k_whatsapp_pins install || return 1
         if LD_LIBRARY_PATH= ndmc -c "show running-config" 2>/dev/null | grep -qE "ip host ([a-z0-9.-]*ticketmaster[a-z.]*|[a-z0-9.-]*ticketm\.net|[a-z0-9.-]*tmol\.(io|co)) ($relay_vps|85\.192\.60\.175|213\.176\.74\.63)$"; then
@@ -4187,9 +4159,9 @@ step_finalize() {
                 done
             done
             LD_LIBRARY_PATH= ndmc -c "system configuration save" >/dev/null 2>&1
-            print_success "Релей WhatsApp/Ticketmaster настроен"
+            print_success "Устаревшие записи Ticketmaster удалены"
         else
-            print_info "Релей WhatsApp/Ticketmaster уже настроен"
+            print_info "Устаревших записей Ticketmaster нет"
         fi
     fi
 
@@ -4587,7 +4559,7 @@ step_finalize() {
     printf "  %-25s: %s\n" "Стратегии" "$STRATEGIES_CONF"
     printf "  %-25s: %s\n" "Tools" "${ZAPRET2_DIR}/ip2net, ${ZAPRET2_DIR}/mdig"
 
-    # ОБНОВЛЕНИЕ АДРЕСОВ INSTAGRAM/WHATSAPP — ФОНОМ, УСТАНОВКА ЕГО НЕ ЖДЁТ.
+    # ОБНОВЛЕНИЕ АДРЕСОВ INSTAGRAM/FBCDN — ФОНОМ, УСТАНОВКА ЕГО НЕ ЖДЁТ.
     #
     # trap '' HUP обязателен: установщик вот-вот завершится, а busybox ash шлёт
     # фоновым детям SIGHUP при выходе родителя — без него задача умрёт на
@@ -4601,7 +4573,7 @@ step_finalize() {
             trap "" HUP
             sh "${ZAPRET2_DIR}/z2k-insta-ip-refresh.sh"
         ) </dev/null >/dev/null 2>&1 &
-        print_info "Адреса Instagram/WhatsApp обновляются в фоне (журнал: /tmp/z2k-log/z2k-insta-refresh.log)"
+        print_info "Адреса Instagram/fbcdn обновляются в фоне (журнал: /tmp/z2k-log/z2k-insta-refresh.log)"
     fi
 
     # Historical script now only removes the retired redirector DNS overrides.
@@ -5855,7 +5827,7 @@ uninstall_zapret2() {
         if [ -r "${ZAPRET2_DIR:-/opt/zapret2}/z2k-insta-ip-refresh.sh" ]; then
             _pin_hosts=$(sed -n 's/^HOSTS="\(.*\)"$/\1/p' "${ZAPRET2_DIR:-/opt/zapret2}/z2k-insta-ip-refresh.sh" | head -1)
         fi
-        [ -n "$_pin_hosts" ] || _pin_hosts="instagram.com www.instagram.com graph.instagram.com api.instagram.com i.instagram.com instagram.c10r.instagram.com static.cdninstagram.com scontent.cdninstagram.com static.xx.fbcdn.net scontent.xx.fbcdn.net web.whatsapp.com www.whatsapp.com scontent.whatsapp.net graph.whatsapp.com v.whatsapp.com"
+        [ -n "$_pin_hosts" ] || _pin_hosts="instagram.com www.instagram.com graph.instagram.com api.instagram.com i.instagram.com instagram.c10r.instagram.com static.cdninstagram.com scontent.cdninstagram.com static.xx.fbcdn.net scontent.xx.fbcdn.net"
         # Функция выключена: мы эти имена не ведём, запись поставил человек.
         [ "$(_z2k_cfg_flag Z2K_INSTA_DNS)" = "0" ] && _pin_hosts=""
         [ "$(_z2k_cfg_flag Z2K_REDIRECTOR_DNS)" = "0" ] || _pin_hosts="$_pin_hosts redirector.googlevideo.com"
@@ -5866,7 +5838,7 @@ uninstall_zapret2() {
         printf '%s\n' "$_running" | awk -v hosts="$_pin_hosts" '
             BEGIN {
                 n=split(hosts,h," ")
-                for(i=1;i<=n;i++) if(h[i] !~ /^(static|mmg|pps)\.whatsapp\.net$/) builtin[h[i]]=1
+                for(i=1;i<=n;i++) if(h[i] !~ /(^|\.)whatsapp\.(net|com)$/) builtin[h[i]]=1
             }
             FILENAME==ARGV[1] {
                 if(NF==2 && length($1)<=253 && $1 ~ /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)*(instagram\.com|cdninstagram\.com|fbcdn\.net|whatsapp\.(com|net))$/)

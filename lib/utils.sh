@@ -1464,35 +1464,53 @@ migrate_vps_endpoints() {
     if cmp -s "$tmp" "$cfg"; then rm -f "$tmp"; else mv -f "$tmp" "$cfg"; fi
 }
 
-# During a patch, move only existing stock pins. Installation also fills missing hosts.
+# p-89's updater calls this entry point too. Stock relay names predate the
+# ownership ledger. All other WhatsApp overrides require an exact owned pair.
 z2k_whatsapp_pins() {
     command -v ndmc >/dev/null 2>&1 || return 0
-    local cfg host ips ip custom current changed=0
-    local relay=109.120.146.246
+    local cfg pairs h ip foreign owned removed="" failed=0
+    local dir="${ZAPRET2_DIR:-/opt/zapret2}"
+    if [ -s "$dir/agh-sync/owned" ] && [ -r "$dir/z2k-agh-sync.sh" ] &&
+       awk '$1 ~ /(^|[.])whatsapp[.](com|net)$/ {found=1} END{exit !found}' "$dir/agh-sync/owned"; then
+        ZAPRET2_DIR="$dir" sh "$dir/z2k-agh-sync.sh" retire-whatsapp || return 1
+    fi
+    foreign=${Z2K_D2K_PINS:-/opt/d2k/state/instagram-ip-hosts.tsv}
+    owned=${ZAPRET2_DIR:-/opt/zapret2}/.z2k-meta-media-owned
+    [ -e "$foreign" ] || foreign=/dev/null
+    [ -e "$owned" ] || owned=/dev/null
     cfg=$(LD_LIBRARY_PATH= ndmc -c "show running-config" 2>/dev/null) || return 1
-    for host in whatsapp.com whatsapp.net g.whatsapp.net static.whatsapp.net mmg.whatsapp.net pps.whatsapp.net dit.whatsapp.net v.whatsapp.net crashlogs.whatsapp.net; do
-        ips=$(printf '%s\n' "$cfg" | awk -v h="$host" '$1=="ip" && $2=="host" && $3==h {print $4}')
-        [ -n "$ips" ] || [ "$1" = install ] || continue
-        custom=0; current=0
-        for ip in $ips; do
-            case "$ip" in
-                "$relay") current=1 ;;
-                85.192.60.175|213.176.74.63) ;;
-                *) custom=1 ;;
-            esac
-        done
-        [ "$custom" = 0 ] || continue
-        if [ "$current" = 0 ]; then
-            LD_LIBRARY_PATH= ndmc -c "ip host $host $relay" >/dev/null || return 1
-            changed=1
+    pairs=$(printf '%s\n' "$cfg" | awk '
+        BEGIN {n=split("whatsapp.com whatsapp.net g.whatsapp.net static.whatsapp.net mmg.whatsapp.net pps.whatsapp.net dit.whatsapp.net v.whatsapp.net crashlogs.whatsapp.net",h," ")
+               for(i=1;i<=n;i++) stock[h[i]]=1}
+        FILENAME==ARGV[1] {foreign[$1 SUBSEP $2]=1;next}
+        FILENAME==ARGV[2] {owned[$1 SUBSEP $2]=1;next}
+        NF==4 && $1=="ip" && $2=="host" && length($3)<=253 &&
+        $3 ~ /^([a-z0-9-]+[.])*whatsapp[.](com|net)$/ && $4 ~ /^[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+$/ {
+            k=$3 SUBSEP $4
+            if(k in foreign || seen[k]++)next
+            if(k in owned || (($3 in stock) && ($4=="109.120.146.246" || $4=="85.192.60.175" || $4=="213.176.74.63")))print $3,$4
+        }' "$foreign" "$owned" -) || return 1
+    [ -n "$pairs" ] || return 0
+    while read -r h ip; do
+        if ! LD_LIBRARY_PATH= ndmc -c "no ip host $h $ip" >/dev/null; then
+            failed=1
+            break
         fi
-        for ip in $ips; do
-            [ "$ip" != "$relay" ] || continue
-            LD_LIBRARY_PATH= ndmc -c "no ip host $host $ip" >/dev/null || return 1
-            changed=1
-        done
-    done
-    [ "$changed" = 0 ] || LD_LIBRARY_PATH= ndmc -c "system configuration save" >/dev/null
+        removed="$removed
+$h $ip"
+    done <<EOF_WA
+$pairs
+EOF_WA
+    if [ "$failed" = 0 ] && LD_LIBRARY_PATH= ndmc -c "system configuration save" >/dev/null; then
+        return 0
+    fi
+    while read -r h ip; do
+        [ -n "$h" ] || continue
+        LD_LIBRARY_PATH= ndmc -c "ip host $h $ip" >/dev/null || return 1
+    done <<EOF_WA_RESTORE
+$removed
+EOF_WA_RESTORE
+    return 1
 }
 
 # Force-push снёс код, но записи в running-config persistent (system save).
@@ -1525,9 +1543,7 @@ cleanup_legacy_ip_hosts() {
             /^ip host/ {
                 host = $3; ip = $4
                 if (ip == "213.176.74.63" || ip == "79.137.196.7") {
-                    # Пины релея WhatsApp указывают на VPS законно — это
-                    # рабочий обход, а не наследие DNS-проекта. Их сохраняем.
-                    #
+                    # WhatsApp обрабатывает z2k_whatsapp_pins по точным парам.
                     # Ticketmaster отсюда УБРАН 31.08.2026 по просьбе
                     # пользователей: он занимал 22 записи статического DNS из
                     # 256 доступных, ради одного сайта. Теперь эти записи

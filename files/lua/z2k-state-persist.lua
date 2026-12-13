@@ -594,9 +594,7 @@ local meta_hosts, meta_app_seen = {}, {}
 local meta_builtin = {}
 for host in ([[instagram.com www.instagram.com graph.instagram.com api.instagram.com
   i.instagram.com instagram.c10r.instagram.com static.cdninstagram.com scontent.cdninstagram.com
-  static.xx.fbcdn.net scontent.xx.fbcdn.net web.whatsapp.com www.whatsapp.com
-  scontent.whatsapp.net graph.whatsapp.com v.whatsapp.com static.whatsapp.net
-  mmg.whatsapp.net pps.whatsapp.net]]):gmatch("%S+") do
+  static.xx.fbcdn.net scontent.xx.fbcdn.net]]):gmatch("%S+") do
   meta_builtin[host] = true
 end
 local meta_app_slots = {
@@ -638,8 +636,7 @@ local function meta_observed_name(host)
   if (zone:match("%.fbcdn%.net$") or zone:match("%.cdninstagram%.com$"))
       and not meta_media(host) then return nil end
   if not (zone:match("%.instagram%.com$") or zone:match("%.cdninstagram%.com$")
-       or zone:match("%.fbcdn%.net$") or zone:match("%.whatsapp%.com$")
-       or zone:match("%.whatsapp%.net$")) then return nil end
+       or zone:match("%.fbcdn%.net$")) then return nil end
   if host:find("[^a-z0-9.%-]") or host:find("..", 1, true) or host:sub(1, 1) == "." then return nil end
   for label in host:gmatch("[^.]+") do
     if #label > 63 or label:sub(1, 1) == "-" or label:sub(-1) == "-" then return nil end

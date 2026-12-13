@@ -69,7 +69,7 @@ observe("scontent-three.whatsapp.net")
 observe("SContent-one.CdnInstagram.Com")
 assert(not read_output(), "the batch wrote before the flush timer")
 publish()
-assert(read_output() == "scontent-three.whatsapp.net\nvideo-two.edge.fbcdn.net\nscontent-one.cdninstagram.com\n")
+assert(read_output() == "video-two.edge.fbcdn.net\nscontent-one.cdninstagram.com\n")
 
 observe("video-two.edge.fbcdn.net", "quic_initial")
 assert(not pending, "retained retransmission caused another write")
@@ -88,7 +88,7 @@ publish()
 local expected = {"test-gateway.instagram.com", "i-fallback.instagram.com", "graph-fallback.instagram.com"}
 for i = 9, 1, -1 do expected[#expected + 1] = "service-" .. i .. ".instagram.com" end
 expected[#expected + 1] = long_name
-expected[#expected + 1] = "api-edge.whatsapp.com"
+expected[#expected + 1] = "video-two.edge.fbcdn.net"
 assert(read_output() == table.concat(expected, "\n") .. "\n", "app slots and eleven recent names")
 
 local dns_dir = assert(os.getenv("Z2K_META_DNS_EVENTS_DIR"))

@@ -68,7 +68,7 @@ reset_case() {
     rm -f "$ZAPRET2_DIR/.z2k-meta-media-owned" "$Z2K_D2K_PINS"
     : > "$CONFIG_FILE"
     awk -F'"' '/^HOSTS=/ {n=split($2,h," "); for(i=1;i<=n;i++) print "ip host "h[i]" 1.2.3.4"}' "$SB/z2k/z2k-insta-ip-refresh.sh" > "$SB/pins"
-    for h in whatsapp.com whatsapp.net g.whatsapp.net static.whatsapp.net mmg.whatsapp.net pps.whatsapp.net dit.whatsapp.net v.whatsapp.net crashlogs.whatsapp.net; do
+    for h in web.whatsapp.com whatsapp.com whatsapp.net g.whatsapp.net static.whatsapp.net mmg.whatsapp.net pps.whatsapp.net dit.whatsapp.net v.whatsapp.net crashlogs.whatsapp.net; do
         echo "ip host $h 85.192.60.175" >> "$SB/pins"
     done
     cat > "$SB/agh.yaml" <<'YAML'
@@ -94,7 +94,7 @@ assert_same "$SB/original" "$SB/agh.yaml" 'passthrough changed yaml'
 echo 'PASS: active passthrough does not write'
 reset_case
 run
-grep -q 'domain: crashlogs.whatsapp.net' "$SB/agh.yaml"
+if grep -q "domain: .*whatsapp[.]" "$SB/agh.yaml"; then echo "unexpected WhatsApp rewrite"; exit 1; fi
 grep -q 'domain: instagram.com' "$SB/agh.yaml"
 grep -q 'domain: user.test' "$SB/agh.yaml"
 [ "$(wc -l < "$SB/service.log" | tr -d ' ')" = 2 ]
@@ -156,7 +156,7 @@ run
 assert_same "$SB/after" "$SB/agh.yaml" 'DNS flag removed actual pins'
 run
 assert_same "$SB/after" "$SB/agh.yaml" 'DNS flag changed rewrites'
-echo 'PASS: DNS flag preserves actual pins including WA'
+echo 'PASS: DNS flag preserves existing Instagram pins'
 reset_case
 printf 'user_setting: exit-saved\n' > "$SB/exit-save"
 run
@@ -199,7 +199,7 @@ cp "$SB/agh.yaml" "$SB/after"
 printf 'Z2K_INSTA_IP_REFRESH=0\n' > "$CONFIG_FILE"
 run
 assert_same "$SB/after" "$SB/agh.yaml" 'refresh flag removed actual pins'
-echo 'PASS: refresh flag preserves actual pins including WA'
+echo 'PASS: refresh flag leaves WhatsApp on ordinary DNS'
 reset_case
 # Existing empty rewrites list must round-trip.
 sed '/    - domain:/d;/      answer:/d;s/rewrites:/rewrites: []/' "$SB/agh.yaml" > "$SB/tmp"; mv "$SB/tmp" "$SB/agh.yaml"
@@ -230,7 +230,7 @@ sed -E -e 's/^ip host instagram\.com 1\.2\.3\.4$/ip host instagram.com 157.240.2
 mv "$SB/tmp" "$SB/pins"
 LOG_FILE="$SB/refresh.log" "${Z2K_TEST_SH:-sh}" "$SB/z2k/z2k-insta-ip-refresh.sh"
 grep -q 'unchanged instagram.com' "$SB/refresh.log"
-grep -q 'domain: crashlogs.whatsapp.net' "$SB/agh.yaml"
+if grep -q "domain: .*whatsapp[.]" "$SB/agh.yaml"; then echo "unexpected WhatsApp rewrite"; exit 1; fi
 [ ! -d "$SB/state/lock" ]
 cp "$SB/service.log" "$SB/service-before"
 LOG_FILE="$SB/refresh.log" "${Z2K_TEST_SH:-sh}" "$SB/z2k/z2k-insta-ip-refresh.sh"
@@ -268,8 +268,8 @@ menu_instagram_dns
 MENU
 env PATH="$SB/bin:$PATH" "${Z2K_TEST_SH:-sh}" "$SB/menu-run" > /dev/null
 ! grep -q 'domain: instagram.com$' "$SB/agh.yaml"
-grep -q 'domain: web.whatsapp.com$' "$SB/agh.yaml"
-grep -q 'domain: crashlogs.whatsapp.net$' "$SB/agh.yaml"
+if grep -q "domain: .*whatsapp[.]" "$SB/agh.yaml"; then echo "unexpected WhatsApp rewrite"; exit 1; fi
+if grep -q "domain: .*whatsapp[.]" "$SB/agh.yaml"; then echo "unexpected WhatsApp rewrite"; exit 1; fi
 if grep -q '^no ip host [^ ]*whatsapp\.com ' "$SB/ndmc.log"; then echo 'FAIL: unexpected record: ^no ip host [^ ]*whatsapp\.com '; exit 1; fi
 if grep -q '^no ip host static.whatsapp.net ' "$SB/ndmc.log"; then echo 'FAIL: unexpected record: ^no ip host static.whatsapp.net '; exit 1; fi
 if grep -q 'domain: edge-meta.cdninstagram.com$' "$SB/agh.yaml"; then echo 'FAIL: unexpected record: domain: edge-meta.cdninstagram.com$'; exit 1; fi
@@ -360,11 +360,11 @@ assert_same "$SB/disabled-original" "$SB/agh.yaml" 'disabled rewrites changed'
 echo 'PASS: disabled rewrites remain disabled without restart'
 
 reset_case
-sed '/^ip host crashlogs.whatsapp.net /d' "$SB/pins" > "$SB/tmp"
+sed '/^ip host graph.instagram.com /d' "$SB/pins" > "$SB/tmp"
 mv "$SB/tmp" "$SB/pins"
 touch "$SB/match"
 run
-active=$(awk '!seen[$3]++ {n++} END {print n+0}' "$SB/pins")
+active=$(awk '$3 !~ /whatsapp[.]/ && !seen[$3]++ {n++} END {print n+0}' "$SB/pins")
 grep -Fxq "match=$active/$active" "$SB/state/last-result"
 grep -q '^schema=AGH-before-dns-proxy$' "$SB/state/last-result"
 assert_same "$SB/original" "$SB/agh.yaml" 'unpinned name caused writes'
@@ -406,12 +406,12 @@ echo 'PASS: standalone cleanup continues after broken AGH'
 
 reset_case
 run
-sed '/^ip host crashlogs.whatsapp.net /d' "$SB/pins" > "$SB/tmp"
+sed '/^ip host graph.instagram.com /d' "$SB/pins" > "$SB/tmp"
 mv "$SB/tmp" "$SB/pins"
 touch "$SB/match"
 run
-! grep -q 'domain: crashlogs.whatsapp.net$' "$SB/agh.yaml"
-grep -q 'domain: whatsapp.com$' "$SB/agh.yaml"
+! grep -q 'domain: graph.instagram.com$' "$SB/agh.yaml"
+grep -q 'domain: instagram.com$' "$SB/agh.yaml"
 cp "$SB/service.log" "$SB/service-before"
 run
 assert_same "$SB/service-before" "$SB/service.log" 'one absent pin caused restart cycle'
@@ -445,7 +445,7 @@ exec "$Z2K_TEST_BUSYBOX" awk "$@"
 STUB
     chmod +x "$SB/bin/awk"
     run
-    grep -q 'domain: crashlogs.whatsapp.net$' "$SB/agh.yaml"
+if grep -q "domain: .*whatsapp[.]" "$SB/agh.yaml"; then echo "unexpected WhatsApp rewrite"; exit 1; fi
     run remove
     assert_same "$SB/original" "$SB/agh.yaml" 'BusyBox rewrite round trip'
     rm "$SB/bin/awk"
@@ -472,3 +472,17 @@ if run; then echo 'FAIL: malformed passthrough YAML accepted'; exit 1; fi
 assert_same "$SB/malformed-original" "$SB/agh.yaml" 'malformed passthrough YAML changed'
 [ ! -e "$SB/service.log" ]
 echo 'PASS: malformed passthrough YAML also rejected without restart'
+
+reset_case
+run
+cp "$SB/agh.yaml" "$SB/without-wa"
+cp "$SB/state/owned" "$SB/ledger-before-wa"
+printf 'g.whatsapp.net\t109.120.146.246\n' >> "$SB/state/owned"
+awk '/^  rewrites:/{print;print "    - domain: g.whatsapp.net\n      answer: 109.120.146.246\n      enabled: true";next}1' "$SB/without-wa" > "$SB/agh.yaml"
+run retire-whatsapp
+assert_same "$SB/without-wa" "$SB/agh.yaml" 'failed to retire old WhatsApp rewrite'
+assert_same "$SB/ledger-before-wa" "$SB/state/owned" 'changed unrelated ownership'
+cp "$SB/service.log" "$SB/after-wa"
+run retire-whatsapp
+assert_same "$SB/after-wa" "$SB/service.log" 'repeated WhatsApp cleanup restarted AGH'
+echo 'PASS: WhatsApp migration is independent of Instagram refresh and idempotent'

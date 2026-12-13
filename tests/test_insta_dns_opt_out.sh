@@ -25,8 +25,8 @@ I="$ROOT/lib/install.sh"
 assert_eq "install: прошивка гейтится флагом" "yes" \
     "$(grep -B6 'z2k_instagram_dns_add_fallback$' "$I" | grep -q 'Z2K_INSTA_DNS' && echo yes || echo no)"
 
-# The independent VPS WhatsApp block must still run with Instagram disabled.
-block=$(awk '/    # moves previous project pins/ {relay=1}
+# An Instagram opt-out must not recreate WhatsApp relay pins.
+block=$(awk '/    # Retire legacy relay pins/ {relay=1}
     relay && /    # Telegram transparent proxy/ {relay=0}
     relay {print}' "$I")
 mkdir -p "$SB/relay-bin"
@@ -35,8 +35,9 @@ chmod +x "$SB/relay-bin/ndmc"
 export SB
 PATH="$SB/relay-bin:$PATH" sh -c ". '$ROOT/lib/utils.sh'; safe_config_read() { echo 0; }; print_success() { :; }; print_info() { :; }; relay_test() { $block
 }; relay_test"
-assert_eq "install: Instagram opt-out сохраняет мобильный WA" "9" \
-    "$(grep -c -- '-c ip host .* 109.120.146.246$' "$SB/relay.log" || true)"
+assert_eq "install: проверка запустила миграцию" "yes" "$(grep -q 'show running-config' "$SB/relay.log" && echo yes || echo no)"
+assert_eq "install: Instagram opt-out не создаёт пины WhatsApp" "0" \
+    "$(grep -c -- '-c ip host .*whatsapp[.]' "$SB/relay.log" || true)"
 
 # --- 3. refresh: при Z2K_INSTA_DNS=0 выходит до ndmc ---
 R="$ROOT/files/z2k-insta-ip-refresh.sh"
