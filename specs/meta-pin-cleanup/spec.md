@@ -12,3 +12,8 @@
 - Задача 1 выполнена. test_meta_host_observation и test_meta_dns_collection проверяют исключение netseer, четыре имени и два адреса на динамическое имя.
 - Задача 2 выполнена. test_meta_dns_collection проверяет ручные записи, сохранение d2k и соседних зон, повтор без сохранения. Для facebook.com статические IPv4 удаляются, так как текущий резолвер их не обслуживает.
 - Задача 3 выполнена на имитации. Также прошли test_meta_ip_fallback, test_instagram_dns_parity, test_meta_dns_scheduler_retry, test_insta_dns_opt_out, test_insta_refresh_async, test_agh_sync, test_cleanup_removes_dns_pins. На реальном Keenetic изменения кода ещё не проверены.
+
+## Уточнение 14.12.2026
+Для каждого имени Instagram и CDN оставлять первый допустимый IPv4 Meta в порядке ответа VPS. Это заменяет прежние лимиты числа адресов на имя. Сначала проверить замену, затем убрать лишние управляемые адреса. Сохранить пары D2K. Проверить переход с нескольких адресов, повтор, отказы и имена без ответа.
+
+Проверка на изолированной копии 56 привязок для 23 имён дала 23 записи после обновления и после повтора. При смене первого адреса набор обновился. Защищённая пара D2K сохранилась отдельно. Проверки test_meta_dns_collection, test_meta_dns_scheduler_retry, test_meta_host_observation и test_meta_ip_fallback прошли.

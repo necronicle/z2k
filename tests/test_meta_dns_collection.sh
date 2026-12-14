@@ -34,6 +34,7 @@ ip host static.whatsapp.net 109.120.146.246
 ip host instagram.com 57.144.10.10
 ip host i.instagram.com 57.144.10.11
 ip host i.instagram.com 57.144.10.12
+ip host i.instagram.com 57.144.248.192
 ip host scontent-retired.xx.fbcdn.net 57.144.244.192
 ip host scontent-retired.xx.fbcdn.net 57.144.222.192
 ip host video-shared.xx.fbcdn.net 57.144.248.192
@@ -66,7 +67,7 @@ printf '%s\n' "$body" | awk -F'"' -v ready="$ready" '
     { for(i=4;i<=NF;i+=2) {
         printf "%s\"%s\":[",sep,$i;sep=","
         if($i ~ /^scontent-[0-9]/) printf "\"57.144.10.2\",\"57.144.10.3\","
-        if($i=="i.instagram.com") printf "\"57.144.222.192\",\"1.2.3.4\",\"57.144.700.1\",\"057.144.1.1\","
+        if($i=="i.instagram.com") printf "\"1.2.3.4\",\"57.144.700.1\",\"057.144.1.1\",\"57.144.222.192\","
         if(($i!="video-edge2.cdninstagram.com" && $i!="instagram.com") || ready) printf "\"57.144.248.192\""
         printf "]"
     } }
@@ -116,6 +117,9 @@ owned="$SB/router/.z2k-meta-media-owned"
 status="$SB/router/.z2k-meta-dns-status"
 grep -Fxq 'ip host instagram.com 57.144.10.10' "$SB/ndm"
 grep -Fxq 'ip host i.instagram.com 57.144.222.192' "$SB/ndm"
+[ "$(grep -Fc 'ip host i.instagram.com ' "$SB/ndm")" = 1 ]
+grep -Fxq 'i.instagram.com 57.144.222.192' "$owned"
+! grep -Fxq 'i.instagram.com 57.144.248.192' "$owned" || exit 1
 ! grep -Fxq 'ip host i.instagram.com 57.144.10.12' "$SB/ndm" || exit 1
 ! grep -Fxq 'ip host i.instagram.com 57.144.10.11' "$SB/ndm" || exit 1
 awk '/^ip host i.instagram.com 57.144.222.192$/{added=1} /^no ip host i.instagram.com 57.144.10.11$/{if(!added)exit 1; removed=1} END{if(!removed)exit 1}' "$SB/ndm-commands"
@@ -291,6 +295,7 @@ printf '[PASS] Noise-only refresh cleaned old records once, retry did not retire
 awk 'BEGIN {for(i=1;i<=7;i++) print "scontent-" i ".xx.fbcdn.net"}' > "$SB/observed"
 echo 'ip host scontent-7.xx.fbcdn.net 192.0.2.7' >> "$SB/ndm"
 sh "$REFRESH"
-[ "$(grep -c '^ip host scontent-[0-9]' "$SB/ndm")" = 8 ]
+[ "$(grep -c '^ip host scontent-[0-9]' "$SB/ndm")" = 4 ]
+[ "$(grep -Ec '^ip host scontent-[1-4][.]xx[.]fbcdn[.]net 57[.]144[.]10[.]2$' "$SB/ndm")" = 4 ]
 ! grep -Eq '^ip host scontent-[567]' "$SB/ndm" || exit 1
-printf '[PASS] Four dynamic CDN names with two addresses each\n'
+printf '[PASS] Four dynamic CDN names with one address each\n'

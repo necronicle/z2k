@@ -333,14 +333,13 @@ if [ -z "$response" ]; then
 fi
 
 filter_by_ranges() {
-    awk -v rf="$META_RANGES" -v source="$1" -v fixed="$BUILTIN_HOSTS" '
+    awk -v rf="$META_RANGES" -v source="$1" '
         function ip2n(s, a,i) {
             if (split(s, a, ".") != 4) return -1
             for (i=1; i<=4; i++) if (a[i] !~ /^(0|[1-9][0-9]?[0-9]?)$/ || a[i]>255) return -1
             return ((a[1]*256+a[2])*256+a[3])*256+a[4]
         }
         BEGIN {
-            m=split(fixed,h," "); for(i=1;i<=m;i++) builtin[h[i]]=1
             while ((getline line < rf)>0) {
                 if (split(line,p,"/")!=2 || p[2]!~/^[0-9]+$/ || p[2]>32) continue
                 v=ip2n(p[1]); if (v<0) continue
@@ -352,8 +351,9 @@ filter_by_ranges() {
             v=ip2n($2); if (v<0 || seen[$1 SUBSEP $2]++) next
             if (source=="owned") {print $1,$2; next}
             for(i=1;i<=n;i++) if (int(v/span[i])==int(net[i]/span[i])) {
-                limit=(!($1 in builtin) && $1 ~ /^(scontent|video|static)[.-]/) ? 2 : 8
-                if (count[$1]++<limit) print $1,$2
+                # Keep the first valid VPS answer per name. The owned branch
+                # above must retain every old address for reconciliation.
+                if (!picked[$1]++) print $1,$2
                 break
             }
         }'
