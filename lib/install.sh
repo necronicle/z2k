@@ -986,12 +986,6 @@ kmod_ndms
         print_success "openssl-util уже установлен"
     fi
 
-    if command -v ndmc >/dev/null 2>&1 && ! command -v tcpdump >/dev/null 2>&1; then
-        print_info "Ставим tcpdump для наблюдения за локальными DNS-запросами Meta..."
-        z2k_opkg install tcpdump >/dev/null 2>&1 ||
-            print_warning "tcpdump недоступен; имена Meta будут собираться из TLS/QUIC"
-    fi
-
     print_separator
     print_info "ПРИМЕЧАНИЕ: На Keenetic модули iptables (xt_NFQUEUE, xt_connbytes,"
     print_info "xt_multiport) встроены в ядро и не требуют отдельной установки."
@@ -3851,7 +3845,6 @@ www.instagram.com 157.240.9.174
 graph.instagram.com 157.240.0.63
 api.instagram.com 57.144.248.192
 i.instagram.com 57.144.248.192
-instagram.c10r.instagram.com 57.144.248.192
 static.cdninstagram.com 57.144.112.192
 scontent.cdninstagram.com 57.144.112.192
 static.xx.fbcdn.net 57.144.244.128
@@ -5839,7 +5832,7 @@ uninstall_zapret2() {
         if [ -r "${ZAPRET2_DIR:-/opt/zapret2}/z2k-insta-ip-refresh.sh" ]; then
             _pin_hosts=$(sed -n 's/^HOSTS="\(.*\)"$/\1/p' "${ZAPRET2_DIR:-/opt/zapret2}/z2k-insta-ip-refresh.sh" | head -1)
         fi
-        [ -n "$_pin_hosts" ] || _pin_hosts="instagram.com www.instagram.com graph.instagram.com api.instagram.com i.instagram.com instagram.c10r.instagram.com static.cdninstagram.com scontent.cdninstagram.com static.xx.fbcdn.net scontent.xx.fbcdn.net"
+        [ -n "$_pin_hosts" ] || _pin_hosts="instagram.com www.instagram.com graph.instagram.com api.instagram.com i.instagram.com static.cdninstagram.com scontent.cdninstagram.com static.xx.fbcdn.net scontent.xx.fbcdn.net"
         # Функция выключена: мы эти имена не ведём, запись поставил человек.
         [ "$(_z2k_cfg_flag Z2K_INSTA_DNS)" = "0" ] && _pin_hosts=""
         [ "$(_z2k_cfg_flag Z2K_REDIRECTOR_DNS)" = "0" ] || _pin_hosts="$_pin_hosts redirector.googlevideo.com"

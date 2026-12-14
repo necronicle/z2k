@@ -295,7 +295,7 @@ menu_instagram_dns_entries() {
     [ -r "$media" ] || media=/dev/null
     [ -r "$d2k" ] || d2k=/dev/null
     hosts=$(awk -F'"' '/^HOSTS=/ {print $2; exit}' "$ZAPRET2_DIR/z2k-insta-ip-refresh.sh" 2>/dev/null)
-    [ -n "$hosts" ] || hosts="instagram.com www.instagram.com graph.instagram.com api.instagram.com i.instagram.com instagram.c10r.instagram.com static.cdninstagram.com scontent.cdninstagram.com static.xx.fbcdn.net scontent.xx.fbcdn.net"
+    [ -n "$hosts" ] || hosts="instagram.com www.instagram.com graph.instagram.com api.instagram.com i.instagram.com static.cdninstagram.com scontent.cdninstagram.com static.xx.fbcdn.net scontent.xx.fbcdn.net"
     running=$(LD_LIBRARY_PATH= ndmc -c "show running-config" 2>/dev/null) || return 1
     printf '%s\n' "$running" | awk -v hosts="$hosts" '
         BEGIN {
