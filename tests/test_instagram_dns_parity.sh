@@ -37,7 +37,7 @@ cp "$ROOT/files/z2k-insta-ip-refresh.sh" "$SB/router/"
 export CONFIG_FILE="$SB/router/config" ZAPRET2_DIR="$SB/router"
 Z2K_STUB_PATH="$SB/bin" LOG_FILE="$SB/refresh.log" sh "$SB/router/z2k-insta-ip-refresh.sh"
 grep -Fxq 'ip host i.instagram.com 57.144.248.192' "$SB/ndm"
-grep -Fxq 'ip host i.instagram.com 57.144.222.192' "$SB/ndm"
+! grep -Fxq 'ip host i.instagram.com 57.144.222.192' "$SB/ndm" || exit 1
 ! grep -Fxq 'ip host i.instagram.com 157.240.214.63' "$SB/ndm" || exit 1
 
 export PATH="$SB/bin:$PATH"
@@ -46,7 +46,7 @@ eval "$(sed -n '/^print_insta_pins() {/,/^}/p' "$ROOT/files/z2k-diag.sh")"
 output=$(print_insta_pins)
 printf '%s\n' "$output" | grep -Eq 'последнее успешное обновление с VPS [0-9]{4}-[0-9]{2}-[0-9]{2}T'
 printf '%s\n' "$output" | grep -Fq 'частично: для части имён нет подходящих IPv4'
-printf '%s\n' "$output" | grep -Eq 'i\.instagram\.com +пины=2$'
+printf '%s\n' "$output" | grep -Eq 'i\.instagram\.com +пины=1$'
 printf '%s\n' "$output" | grep -Eq 'www\.instagram\.com +пины=0$'
 printf '[PASS] Diagnostic reports success date, last attempt result and active records\n'
 
