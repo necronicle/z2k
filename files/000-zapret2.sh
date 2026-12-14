@@ -114,9 +114,13 @@ fi
 # nat по отдельности) гонял бы start_fw впустую, а если NDM реагирует на наши
 # же iptables -I — зациклил бы хук. Нет iptables (стенд) — считаем, что пропали.
 nfq_rules_present() {
-    local _n
+    local _n _q _dump
     command -v iptables >/dev/null 2>&1 || return 1
-    _n="$(iptables -w -t mangle -S 2>/dev/null | grep -c NFQUEUE)" || return 1
+    _q=$(sed -n 's/^QNUM=//p' "$ZAPRET_CONFIG" | tail -n 1 | tr -d "\"'")
+    case "$_q" in ''|*[!0-9]*) _q=200 ;; esac
+    _dump=$(iptables -w -t mangle -S 2>/dev/null) || return 1
+    # gvsub can restore all six DNS rules while the engine has none.
+    _n=$(printf '%s\n' "$_dump" | grep -Ec "^-A (POSTROUTING|INPUT|FORWARD) .* -j NFQUEUE --queue-num $_q( |$)") || return 1
     case "$_n" in ''|*[!0-9]*) return 1 ;; esac
     nfq_rules_count="$_n"
     [ "$_n" -ge "$NFQ_FLOOR" ]

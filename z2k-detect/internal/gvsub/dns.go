@@ -133,8 +133,16 @@ func parseDNS(msg []byte) (Answer, bool) {
 	}
 	off += 4
 	a := Answer{Name: name}
+	// A response can contain records for other hosts. Follow only aliases
+	// reachable from the question, regardless of answer order.
+	aliases := make(map[string]string)
+	type record struct {
+		owner string
+		addr  netip.Addr
+	}
+	var records []record
 	for i := 0; i < an; i++ {
-		_, o, err := readName(msg, off)
+		owner, o, err := readName(msg, off)
 		if err != nil || o+10 > len(msg) {
 			break
 		}
@@ -144,13 +152,30 @@ func parseDNS(msg []byte) (Answer, bool) {
 		if rd+rdlen > len(msg) {
 			break
 		}
-		switch {
-		case typ == 1 && rdlen == 4:
-			a.Addrs = append(a.Addrs, netip.AddrFrom4([4]byte(msg[rd:rd+4])))
-		case typ == 28 && rdlen == 16:
-			a.Addrs = append(a.Addrs, netip.AddrFrom16([16]byte(msg[rd:rd+16])))
-		}
 		off = rd + rdlen
+		if binary.BigEndian.Uint16(msg[o+2:o+4]) != 1 {
+			continue
+		}
+		switch {
+		case typ == 5:
+			target, end, err := readName(msg, rd)
+			if err == nil && end == off {
+				aliases[owner] = target
+			}
+		case typ == 1 && rdlen == 4:
+			records = append(records, record{owner, netip.AddrFrom4([4]byte(msg[rd:off]))})
+		case typ == 28 && rdlen == 16:
+			records = append(records, record{owner, netip.AddrFrom16([16]byte(msg[rd:off]))})
+		}
+	}
+	reachable := map[string]bool{}
+	for n := name; n != "" && !reachable[n]; n = aliases[n] {
+		reachable[n] = true
+	}
+	for _, r := range records {
+		if reachable[r.owner] {
+			a.Addrs = append(a.Addrs, r.addr)
+		}
 	}
 	return a, len(a.Addrs) > 0
 }

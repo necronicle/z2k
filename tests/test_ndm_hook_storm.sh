@@ -38,7 +38,12 @@ BIN="$TMP/bin"; mkdir -p "$BIN"
 printf '#!/bin/sh\necho 12345\nexit 0\n' > "$BIN/pidof"
 cat > "$BIN/iptables" <<'EOF2'
 #!/bin/sh
-i=0; while [ "$i" -lt "${FAKE_NFQ:-0}" ]; do echo "-A PREROUTING -p tcp -j NFQUEUE --queue-num 200"; i=$((i+1)); done
+for c in OUTPUT FORWARD; do
+    for kind in googlevideo youtube gvt1; do
+        echo "-A $c -p udp --sport 53 -m string --string $kind -j NFQUEUE --queue-num 210 --queue-bypass"
+    done
+done
+i=0; while [ "$i" -lt "${FAKE_NFQ:-0}" ]; do echo "-A POSTROUTING -p tcp -j NFQUEUE --queue-num 200"; i=$((i+1)); done
 exit 0
 EOF2
 chmod +x "$BIN/pidof" "$BIN/iptables"

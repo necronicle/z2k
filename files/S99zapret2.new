@@ -3105,7 +3105,7 @@ z2k_udp_masquerade_fix_stop()
 # ==============================================================================
 # Наблюдаем DNS видеокэшей и Google Play. Адреса из ответов c.youtube.com
 # сами по себе не включают preflight.
-# Узлы вне сетей Google исключаются из preflight.
+# Адреса GGC могут принадлежать сети оператора и тоже участвуют в preflight.
 # --queue-bypass сохраняет DNS при остановленной службе.
 Z2K_GVSUB_BIN="${Z2K_GVSUB_BIN:-/opt/sbin/z2k-detect}"
 Z2K_GVSUB_QUEUE=210
@@ -3418,6 +3418,52 @@ z2k_fw_snapshot()
             logger -t z2k "$item: чтение не удалось, ремонт отложен"
             exit 1
         }
+        # DNS (210), other queues and firmware rules can reappear before
+        # nfqws2. A saved table is not proof that the engine has its hooks.
+        # Check both families before planning any positional repairs.
+        if [ "$table" = mangle ] && [ "${NFQWS2_ENABLE:-0}" = 1 ]; then
+            wan=$wan4
+            [ "$tool" != ip6tables ] || wan=$wan6
+            if [ -n "$wan" ] && ! awk -v wan="$wan" -v q="${QNUM:-200}" \
+                -v tcp="$NFQWS2_PORTS_TCP" -v udp="$NFQWS2_PORTS_UDP" \
+                -v tx="$NFQWS2_TCP_PKT_OUT" -v rx="${NFQWS2_TCP_PKT_IN:-$NFQWS2_TCP_PKT_OUT}" \
+                -v utx="$NFQWS2_UDP_PKT_OUT" -v urx="${NFQWS2_UDP_PKT_IN:-$NFQWS2_UDP_PKT_OUT}" '
+                function expect(p,ports,out,inc) {
+                    if (ports=="") return
+                    if (out!="" && out!=0) required["POSTROUTING",p]=1
+                    if (inc!="" && inc!=0) required["INPUT",p]=required["FORWARD",p]=1
+                }
+                BEGIN {
+                    expect("tcp",tcp,tx,rx); expect("udp",udp,utx,urx)
+                    split(wan,devs," ")
+                }
+                $1=="-A" && / -j NFQUEUE / && / --match-set nozapret6? / {
+                    dev=proto=num=""
+                    for(i=3;i<NF;i++) {
+                        if ($i==($2=="POSTROUTING" ? "-o" : "-i")) dev=$(i+1)
+                        if ($i=="-p") proto=$(i+1)
+                        if ($i=="--queue-num") num=$(i+1)
+                    }
+                    if(num==q) seen[$2,proto,dev]=1
+                }
+                END {
+                    for(k in required) for(j in devs)
+                        if(!seen[k,devs[j]]) exit 1
+                }' "$base.live"; then
+                if [ "$1" = save ]; then
+                    logger -t z2k "$item: не все правила nfqws2 установлены, снимок не сохранён"
+                    exit 1
+                fi
+                # Use the same configuration-driven start_fw as r-89.1.
+                # Do not wait for unrelated NDM rows to match the snapshot.
+                logger -t z2k "$item: не хватает правил nfqws2, применяю из конфигурации"
+                exit 2
+            fi
+        fi
+    done
+    for item in $tables; do
+        table=${item#*.}
+        base="$dir/$item"
         if [ "$1" = save ]; then
             # A failed initial installation must not become the reference.
             if [ "$table" = nat ] && [ -n "$wan4" ]; then

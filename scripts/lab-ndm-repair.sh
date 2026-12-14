@@ -32,6 +32,10 @@ for t in iptables ip6tables; do
     "$t" -t mangle -A D2K_IN -j RETURN
     "$t" -t mangle -A OUTPUT -m comment --comment z2k-other -j ACCEPT
     "$t" -t mangle -A OUTPUT -j NFQUEUE --queue-num 210 --queue-bypass
+    # The NDM coalescing check requires a live engine queue, DNS alone is insufficient.
+    for proto in tcp udp; do
+        "$t" -t mangle -A POSTROUTING -p "$proto" -j NFQUEUE --queue-num 200 --queue-bypass
+    done
 done
 dump >/tmp/before
 ./nfqws2 --qnum=200 >/tmp/engine.log 2>&1 &

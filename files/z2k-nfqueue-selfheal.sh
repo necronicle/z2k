@@ -228,7 +228,10 @@ nfq_missing() {   # $1 = iptables|ip6tables ; $2 = -4|-6
             return 0
         fi
     fi
-    _n="$(printf '%s\n' "$_dump" | grep -c NFQUEUE)"
+    local _q
+    _q=$(cfg_val QNUM)
+    case "$_q" in ''|*[!0-9]*) _q=200 ;; esac
+    _n=$(printf '%s\n' "$_dump" | grep -Ec "^-A (POSTROUTING|INPUT|FORWARD) .*NFQUEUE --queue-num $_q( |$)")
     case "$_n" in ''|*[!0-9]*) _n=0 ;; esac
     # Пропало == НИЖЕ порога активного family. Было `-eq 0`, что было слепо к
     # ЧАСТИЧНОМУ вайпу (issue #23: счётчик залипает на 1) — то самое stuck-состояние,
@@ -257,13 +260,13 @@ nfq_missing() {   # $1 = iptables|ip6tables ; $2 = -4|-6
         for _p in tcp udp; do
             for _c in $(nfq_expected_chains "$_p"); do
                 case "$_c" in POSTROUTING) _dir=-o ;; *) _dir=-i ;; esac
-                if printf '%s\n' "$_dump" | awk -v c="$_c" -v p="$_p" -v d="$_dir" -v iface="$_iface" '
+                if printf '%s\n' "$_dump" | awk -v c="$_c" -v p="$_p" -v d="$_dir" -v iface="$_iface" -v q="$_q" '
                     $1=="-A" && $2==c {
                         proto=0; dev=0; queue=0
                         for(i=3;i<NF;i++) {
                             if($i=="-p" && $(i+1)==p) proto=1
                             if($i==d && $(i+1)==iface) dev=1
-                            if($i=="-j" && $(i+1)=="NFQUEUE") queue=1
+                            if($i=="--queue-num" && $(i+1)==q) queue=1
                         }
                         if(proto && dev && queue) found=1
                     }
