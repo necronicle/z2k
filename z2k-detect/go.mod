@@ -1,11 +1,11 @@
 module github.com/necronicle/z2k/z2k-detect
 
-go 1.25.12
+go 1.26.0
 
 require golang.org/x/net v0.58.0
 
 require (
-	github.com/quic-go/quic-go v0.61.0
+	github.com/quic-go/quic-go v0.66.0
 	golang.org/x/sys v0.47.0
 )
 
