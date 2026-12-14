@@ -8,7 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"net"
-	"net/url"
+
 	"os"
 	"path/filepath"
 	"testing"
@@ -149,54 +149,14 @@ func TestLiveAutomaticReserve(t *testing.T) {
 	checkTelegramReply(t, ws)
 }
 
-// TestLiveTelegramLocalDCMap fetches Telegram's public config through a
-// locally launched vps-relay and verifies the on-disk cache.
+// Verify the published map independently of the Telegram tunnel.
 func TestLiveTelegramLocalDCMap(t *testing.T) {
-	endpoint, secret := os.Getenv("Z2K_TEST_LOCAL_RELAY_URL"), os.Getenv("Z2K_TEST_LOCAL_RELAY_SECRET")
-	if endpoint == "" || secret == "" {
-		t.Skip("requires a loopback vps-relay and an ephemeral test secret")
+	if os.Getenv("Z2K_MAP_LIVE") != "1" {
+		t.Skip("online")
 	}
-	u, err := url.Parse(endpoint)
-	if err != nil || u.Scheme != "ws" || u.Hostname() != "127.0.0.1" || u.Path != "/ws" {
-		t.Fatal("expected a loopback test relay URL")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
-	defer cancel()
-	tc := newTunnelClient(endpoint, secret)
-	tc.ctx = ctx
-	tc.identityPath = filepath.Join(t.TempDir(), "relay-id")
-	identity, err := loadOrMintIdentity(tc.identityPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := identity.register(deriveRegisterURL(endpoint), secret); err != nil {
-		t.Fatal(err)
-	}
-	if connSemaphore == nil {
-		connSemaphore = make(chan struct{}, 4096)
-	}
-	ws, err := tc.connectEndpoint(endpoint, identity)
-	if err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		tc.serveSession(ws)
-	}()
-	defer func() {
-		cancel()
-		<-done
-	}()
-	for !tc.ready() {
-		select {
-		case <-ctx.Done():
-			t.Fatal("test relay did not open")
-		case <-time.After(time.Millisecond):
-		}
-	}
-	cache := tc.identityPath + ".dc-map"
-	m, err := updateTelegramDCMap(ctx, cache, tc.fetchTelegramConfig)
+	ctx := t.Context()
+	cache := filepath.Join(t.TempDir(), "map")
+	m, err := updateTelegramDCMap(ctx, cache, fetchTelegramConfig)
 	if err != nil {
 		t.Fatal(err)
 	}

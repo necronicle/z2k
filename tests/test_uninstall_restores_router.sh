@@ -159,7 +159,7 @@ echo "$*" >> "$W_LOG"
 case "$*" in
   *"-S PREROUTING"*) echo '-A PREROUTING -m set --match-set z2k_warp dst -j Z2K_WARP'; echo '-A PREROUTING ! -i z2ktun0 -m conntrack --ctstate RELATED,ESTABLISHED --ctrepldst 172.16.0.2 -j Z2K_WARP'; echo '-A PREROUTING -p tcp -j NOT_OURS' ;;
   *"-t filter -S FORWARD"*) echo '-A FORWARD -o z2ktun0 -j ACCEPT'; echo '-A FORWARD -o eth3 -j ACCEPT'; echo '-A FORWARD -p udp -j NFQUEUE --queue-num 200 --queue-bypass' ;;
-  *"-t filter -S OUTPUT"*) echo '-A OUTPUT -j NFLOG --nflog-group 189'; echo '-A OUTPUT -j NFLOG --nflog-group 1890'; echo '-A OUTPUT -o br+ -p udp -m udp --sport 53 -j NFQUEUE --queue-num 189 --queue-bypass' ;;
+  *"-t filter -S OUTPUT"*) echo '-A OUTPUT -o br+ -p udp -m udp --sport 53 -j NFLOG --nflog-group 189'; echo '-A OUTPUT -j NFLOG --nflog-group 1890'; echo '-A OUTPUT -o br+ -p udp -m udp --sport 53 -j NFQUEUE --queue-num 189 --queue-bypass' ;;
 esac
 exit 0
 EOF
@@ -179,7 +179,7 @@ printf '#!/bin/sh\necho "ip $*" >> "$W_LOG"\nexit 0\n' > "$tmp/w/ip"; chmod +x "
 PATH="$tmp/w:$PATH" W_LOG="$tmp/w.log" sh -c "$WFN
 _z2k_warp_routing_sweep" >/dev/null 2>&1
 for _w in 'ip rule del fwmark 0x989/0x989 table 989' 'ip route flush table 989' '-D PREROUTING -m set --match-set z2k_warp dst -j Z2K_WARP' \
-          '-D FORWARD -o z2ktun0 -j ACCEPT' '-D OUTPUT -j NFLOG --nflog-group 189' '-t mangle -X Z2K_WARP' \
+          '-D FORWARD -o z2ktun0 -j ACCEPT' '-D OUTPUT -o br+ -p udp -m udp --sport 53 -j NFLOG --nflog-group 189' '-t mangle -X Z2K_WARP' \
           '-D PREROUTING ! -i z2ktun0 -m conntrack --ctstate RELATED,ESTABLISHED --ctrepldst 172.16.0.2/32 -j Z2K_WARP' \
           '-D OUTPUT -o br+ -p udp -m udp --sport 53 -j NFQUEUE --queue-num 189 --queue-bypass'; do
     grep -qF -- "$_w" "$tmp/w.log" && ok "WARP: $_w" || bad "WARP: нет [$_w]"
@@ -208,7 +208,10 @@ mkdir -p "$tmp/r"
 cat > "$tmp/r/iptables" <<'EOF'
 #!/bin/sh
 case "$*" in
-  *"-t mangle -S POSTROUTING"*) echo '-A POSTROUTING -p tcp -j NFQUEUE --queue-num 200 --queue-bypass'; echo '-A POSTROUTING -p tcp -j NFQUEUE --queue-num 300 --queue-bypass'; echo '-A POSTROUTING -m set --match-set z2k_x dst -j ACCEPT' ;;
+  *"-t mangle -S POSTROUTING"*) echo '-A POSTROUTING -p tcp -m set ! --match-set nozapret dst -j NFQUEUE --queue-num 200 --queue-bypass'; echo '-A POSTROUTING -p tcp -j NFQUEUE --queue-num 300 --queue-bypass'; echo '-A POSTROUTING -m set --match-set z2k_tg_dc dst -j ACCEPT'
+    echo '-A POSTROUTING -m set --match-set z2k_tg_dc_other dst -j ACCEPT'
+    echo '-A POSTROUTING -m comment --comment z2k-inbound-mss-copy -j ACCEPT'
+    echo '-A POSTROUTING -p udp -j NFQUEUE --queue-num 200 --queue-bypass' ;;
   *-D*) echo "$*" >> "$R_LOG" ;;
 esac
 exit 0
@@ -220,13 +223,19 @@ chmod +x "$tmp/r/iptables" "$tmp/r/ip6tables" "$tmp/r/pidof"
 PATH="$tmp/r:$PATH" R_LOG="$tmp/r.log" ZAPRET2_DIR="$tmp/none" sh -c "$RFN
 _z2k_sweep_our_rules" >/dev/null 2>&1
 grep -q 'queue-num 200' "$tmp/r.log" && bad "при живом чужом движке снята очередь 200" || ok "при живом чужом движке очередь 200 цела"
-grep -q z2k_x "$tmp/r.log" && ok "своё снято при живом чужом движке" || bad "своё не снято"
+grep -q z2k_tg_dc "$tmp/r.log" && ok "своё снято при живом чужом движке" || bad "своё не снято"
 printf '#!/bin/sh\nexit 1\n' > "$tmp/r/pidof"
 : > "$tmp/r.log"
 PATH="$tmp/r:$PATH" R_LOG="$tmp/r.log" ZAPRET2_DIR="$tmp/none" sh -c "$RFN
 _z2k_sweep_our_rules" >/dev/null 2>&1
 grep -q 'queue-num 200' "$tmp/r.log" && ok "наша очередь 200 снята" || bad "наша очередь 200 осталась"
 grep -q 'queue-num 300' "$tmp/r.log" && bad "снята чужая очередь 300" || ok "чужая очередь 300 цела"
+
+if grep -Eq 'z2k_tg_dc_other|z2k-inbound-mss-copy|udp -j NFQUEUE --queue-num 200' "$tmp/r.log"; then
+    bad "удалено чужое правило с похожим именем, меткой или номером очереди"
+else
+    ok "похожие чужие правила сохранены"
+fi
 
 # Цепочка mangle/Z2K_MSS (прыжок ставится без комментария z2k) и служебные файлы gvsub.
 mkdir -p "$tmp/mss"

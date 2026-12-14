@@ -4,77 +4,86 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
+	"math/rand/v2"
 	"net"
-	"net/netip"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"time"
-
-	"github.com/gotd/td/mtproto"
-	"github.com/gotd/td/tg"
-	"github.com/gotd/td/transport"
 )
 
-type telegramConfigFetcher func(context.Context) (*tg.Config, error)
+type telegramConfigFetcher func(context.Context) (*telegramDCMap, error)
 
-type dcRole struct {
-	id    int
-	media bool
+const mapHost = "109.120.146.246.nip.io:9443"
+
+func fetchTelegramConfig(ctx context.Context) (*telegramDCMap, error) {
+	return fetchFromMirrors(ctx, []string{"109.120.146.246", "85.192.60.175"}, downloadMap)
 }
 
-func telegramMapFromConfig(cfg *tg.Config, now time.Time) (*telegramDCMap, error) {
-	expires := time.Unix(int64(cfg.Expires), 0)
-	if !expires.After(now) || expires.After(now.Add(24*time.Hour)) {
-		return nil, errors.New("invalid Telegram config expiry")
-	}
-	primary, alternate := make(map[netip.Addr]map[dcRole]struct{}), make(map[netip.Addr]map[dcRole]struct{})
-	for _, option := range cfg.DCOptions {
-		addr, err := netip.ParseAddr(option.IPAddress)
-		if err != nil || !addr.Is4() || !validDCAddr(addr) || (option.Port != 443 && option.ThisPortOnly) {
-			continue
+func fetchFromMirrors(ctx context.Context, ips []string, get func(context.Context, string) (*telegramDCMap, error)) (*telegramDCMap, error) {
+	var last error
+	for _, ip := range ips {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
 		}
-		group := primary
-		if option.Port != 443 {
-			group = alternate
+		m, err := get(ctx, ip)
+		if err == nil {
+			return m, nil
 		}
-		if group[addr] == nil {
-			group[addr] = make(map[dcRole]struct{})
-		}
-		group[addr][dcRole{option.ID, option.MediaOnly || option.CDN}] = struct{}{}
+		last = err
 	}
-	if len(primary)+len(alternate) == 0 {
-		return nil, errors.New("Telegram config contains no eligible IPv4 endpoints")
+	return nil, last
+}
+
+func downloadMap(ctx context.Context, ip string) (*telegramDCMap, error) {
+	// Override only the TCP destination. TLS and Host use the original name.
+	tr := &http.Transport{DisableKeepAlives: true, Protocols: new(http.Protocols),
+		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, net.JoinHostPort(ip, "9443"))
+		}}
+	tr.Protocols.SetHTTP1(true)
+	c := &http.Client{Transport: tr, Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+mapHost+"/telegram-map/v1", nil)
+	if err != nil {
+		return nil, err
 	}
-	for addr, roles := range alternate {
-		if _, ok := primary[addr]; !ok {
-			primary[addr] = roles
-		}
+	resp, err := c.Do(req)
+	if err != nil {
+		return nil, err
 	}
-	fallback := netip.AddrFrom4([4]byte{149, 154, 167, 50})
-	addresses := make(map[netip.Addr]struct{})
-	if _, ok := primary[fallback]; !ok {
-		addresses[fallback] = struct{}{}
+	defer resp.Body.Close()
+	return decodeMapResponse(resp)
+}
+
+func decodeMapResponse(resp *http.Response) (*telegramDCMap, error) {
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("DC map HTTP %d", resp.StatusCode)
 	}
-	for addr, roles := range primary {
-		if len(roles) != 1 {
-			continue
-		}
-		for role := range roles {
-			if !role.media {
-				addresses[addr] = struct{}{}
-			}
-		}
+	// Stage the bounded response in tmpfs, never overwrite the working cache.
+	f, err := os.CreateTemp("/tmp", ".z2k-map-*")
+	if err != nil {
+		return nil, err
 	}
-	if len(addresses) == 0 || len(addresses) > 128 {
-		return nil, fmt.Errorf("invalid general Telegram DC count: %d", len(addresses))
+	defer os.Remove(f.Name())
+	defer f.Close()
+	n, err := io.Copy(f, io.LimitReader(resp.Body, maxBytes+1))
+	if err != nil {
+		return nil, err
 	}
-	routes := buildDCRoutes(cfg.DCOptions)
-	if len(routes) > 256 {
-		return nil, errors.New("too many Telegram endpoints")
+	if n > maxBytes {
+		return nil, errors.New("oversized DC map")
 	}
-	return &telegramDCMap{expires: expires, addresses: addresses, routes: routes}, nil
+	if _, err = f.Seek(0, 0); err != nil {
+		return nil, err
+	}
+	m := readDCMap(f, time.Now(), true)
+	if m == nil {
+		return nil, errors.New("invalid DC map")
+	}
+	return m, nil
 }
 
 func loadTelegramDCMap(path string, now time.Time) *telegramDCMap {
@@ -87,11 +96,7 @@ func loadTelegramDCMap(path string, now time.Time) *telegramDCMap {
 }
 
 func updateTelegramDCMap(ctx context.Context, path string, fetch telegramConfigFetcher) (*telegramDCMap, error) {
-	cfg, err := fetch(ctx)
-	if err != nil {
-		return nil, err
-	}
-	m, err := telegramMapFromConfig(cfg, time.Now())
+	m, err := fetch(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -145,14 +150,20 @@ func (tc *tunnelClient) telegramDCMapLoop(fetch telegramConfigFetcher) {
 	}
 	retry := time.Minute
 	force := false
+	lead := 2*time.Minute + time.Duration(rand.IntN(300))*time.Second
 	for tc.ctx.Err() == nil {
 		wait := time.Minute
 		saved := tc.dcMap.Load()
-		if tc.ready() && tc.v2.Load() && (force || saved == nil || len(saved.routes) == 0 || time.Until(saved.expires) <= 2*time.Minute) {
+		if tc.ready() && tc.v2.Load() && (force || saved == nil || time.Until(saved.expires) <= lead) {
 			force = false
 			m, err := updateTelegramDCMap(tc.ctx, path, fetch)
 			if err == nil {
 				tc.dcMap.Store(m)
+				if time.Until(m.expires) <= lead {
+					lead = time.Minute
+				} else {
+					lead = 2*time.Minute + time.Duration(rand.IntN(300))*time.Second
+				}
 				retry = time.Minute
 				log.Printf("[tunnel] Telegram DC map refreshed (%d addresses, expires %s)", len(m.addresses), m.expires.UTC().Format(time.RFC3339))
 			} else {
@@ -171,77 +182,4 @@ func (tc *tunnelClient) telegramDCMapLoop(fetch telegramConfigFetcher) {
 		case <-time.After(wait):
 		}
 	}
-}
-
-func (tc *tunnelClient) fetchTelegramConfig(ctx context.Context) (*tg.Config, error) {
-	var lastErr error
-	for _, bootstrap := range []struct {
-		ip string
-		dc int
-	}{{"149.154.167.50", 2}, {"149.154.167.91", 4}} {
-		cfg, err := requestTelegramConfig(ctx, bootstrap.dc, func(ctx context.Context) (net.Conn, error) {
-			if ctx.Err() != nil || !tc.acquireConnection() {
-				return nil, errors.New("Telegram config stream unavailable")
-			}
-			local, remote := net.Pipe()
-			if !tc.tryOpenStream(remote, net.ParseIP(bootstrap.ip), 443, false) {
-				local.Close()
-				remote.Close()
-				<-connSemaphore
-				return nil, errors.New("primary tunnel unavailable")
-			}
-			return local, nil
-		})
-		if err == nil {
-			return cfg, nil
-		}
-		lastErr = err
-		if ctx.Err() != nil {
-			break
-		}
-	}
-	return nil, lastErr
-}
-
-func requestTelegramConfig(ctx context.Context, dc int, dial func(context.Context) (net.Conn, error)) (*tg.Config, error) {
-	// На MIPS проверка параметров DH может занять больше минуты.
-	const configTimeout = 2 * time.Minute
-	requestCtx, cancel := context.WithTimeout(ctx, configTimeout)
-	defer cancel()
-	client := mtproto.New(func(dialCtx context.Context) (transport.Conn, error) {
-		conn, err := dial(dialCtx)
-		if err != nil {
-			return nil, err
-		}
-		context.AfterFunc(requestCtx, func() { _ = conn.Close() })
-		session, err := transport.Abridged.Handshake(conn)
-		if err != nil {
-			_ = conn.Close()
-		}
-		return session, err
-	}, mtproto.Options{DC: dc, DialTimeout: configTimeout})
-	var cfg *tg.Config
-	err := client.Run(requestCtx, func(ctx context.Context) error {
-		var response tg.Config
-		query := &tg.InvokeWithLayerRequest{
-			Layer: tg.Layer,
-			Query: &tg.InitConnectionRequest{
-				APIID: 4, DeviceModel: "Z2K", SystemVersion: "1", AppVersion: "1",
-				SystemLangCode: "en", LangCode: "en", Query: &tg.HelpGetConfigRequest{},
-			},
-		}
-		if err := client.Invoke(ctx, query, &response); err != nil {
-			return err
-		}
-		cfg = &response
-		cancel()
-		return nil
-	})
-	if cfg != nil {
-		return cfg, nil
-	}
-	if err == nil {
-		err = errors.New("Telegram config request returned no response")
-	}
-	return nil, err
 }

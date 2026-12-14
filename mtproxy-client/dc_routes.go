@@ -5,8 +5,6 @@ import (
 	"net/netip"
 	"sync/atomic"
 	"time"
-
-	"github.com/gotd/td/tg"
 )
 
 // Each published snapshot owns its preferences. A replacement map cannot
@@ -24,64 +22,8 @@ type dcDial struct {
 	retryUntil time.Time
 }
 
-var legacyDC2 = netip.MustParseAddr("149.154.162.123")
-
 func validDCAddr(ip netip.Addr) bool {
 	return ip.IsGlobalUnicast() && !ip.IsPrivate() && !ip.Is4In6() && ip.Zone() == ""
-}
-
-func buildDCRoutes(options []tg.DCOption) map[netip.Addr]*dcRoute {
-	routes := make(map[netip.Addr]*dcRoute)
-	candidates := make(map[netip.Addr]dcRole)
-	for _, o := range options {
-		ip, err := netip.ParseAddr(o.IPAddress)
-		if err != nil || !validDCAddr(ip) {
-			continue
-		}
-		if routes[ip] == nil {
-			routes[ip] = &dcRoute{}
-		}
-		if ip.Is6() && o.Port == 5222 {
-			routes[ip].port = 5222
-		}
-		if o.Port != 443 {
-			continue
-		}
-		role := dcRole{o.ID, o.MediaOnly}
-		old, seen := candidates[ip]
-		if o.ID <= 0 || o.CDN || o.ThisPortOnly || o.TCPObfuscatedOnly || len(o.Secret) > 0 || (seen && old != role) {
-			role = dcRole{}
-		}
-		candidates[ip] = role
-	}
-	var dc2 netip.Addr
-	count := 0
-	for ip, r := range candidates {
-		if r.id == 0 {
-			continue
-		}
-		if routes[ip].port == 0 {
-			routes[ip].port = 443
-		}
-		if !r.media {
-			continue
-		}
-		for _, o := range options {
-			other, _ := netip.ParseAddr(o.IPAddress)
-			if o.Port == 443 && other.BitLen() == ip.BitLen() && candidates[other] == (dcRole{r.id, false}) {
-				routes[ip].backup = other
-				if ip.Is4() && r.id == 2 {
-					count++
-					dc2 = ip
-				}
-				break
-			}
-		}
-	}
-	if count == 1 && routes[legacyDC2] == nil {
-		routes[legacyDC2] = &dcRoute{port: 443, backup: dc2}
-	}
-	return routes
 }
 
 // Refresh unknown destinations asynchronously. Never block the accept loop

@@ -3755,7 +3755,7 @@ nfq_rules_present() {
 run_start_fw() {   # $1 — метка для журнала
     local _t0 _t1
     _t0="$(date +%s 2>/dev/null || echo 0)"
-    "$INIT_SCRIPT" start_fw >/dev/null 2>&1
+    Z2K_NDM_REPAIR=1 "$INIT_SCRIPT" start_fw >/dev/null 2>&1
     _t1="$(date +%s 2>/dev/null || echo 0)"
     [ "$_t1" -gt 0 ] && echo "$_t1" > "$LAST_RUN" 2>/dev/null
     hook_log "$1 dur=$((_t1 - _t0))s"
@@ -5452,10 +5452,10 @@ _z2k_foreign_engine() {
     [ -n "$(pidof nfqws 2>/dev/null)$(pidof nfqws2 2>/dev/null)" ]
 }
 
-# Подметание оставшихся правил: то, где в правиле есть z2k, и наша очередь NFQUEUE, если
+# Снимаем известные переходы, правила с нашими наборами и очередь NFQUEUE, если
 # она не может быть чужой. Вызывать, пока конфиг на месте: в нём номер очереди.
 _z2k_sweep_our_rules() {
-    local _q _tool _t _ch _r _pat _p
+    local _q _tool _t _ch _r _p
     # Служба DNS-наблюдения YouTube/Play (z2k-detect gvsub) — до правил: она
     # держит очередь ответов DNS (210) и при живом процессе вернула бы каркас.
     _p=$(cat /var/run/z2k-gvsub.pid 2>/dev/null)
@@ -5463,16 +5463,24 @@ _z2k_sweep_our_rules() {
     rm -f /var/run/z2k-gvsub.pid /tmp/z2k-gvsub.json /tmp/z2k-gvsub.json.neutral /tmp/z2k-gv-ips.txt
     _q=$(sed -n 's/^QNUM=//p' "${ZAPRET2_DIR:-/opt/zapret2}/config" 2>/dev/null | tail -n 1 | tr -d "\"'")
     case "$_q" in ''|*[!0-9]*) _q=200 ;; esac
-    # Z2K_GVSUB — цепочки подмены; Z2K_MSS — ограничение входящего MSS (p-88.1,
-    # прыжок ставится без комментария z2k); очередь 210 — ответы DNS для gvsub.
-    _pat="z2k|Z2K_GVSUB|Z2K_MSS|--queue-num 210( |\$)"
-    _z2k_foreign_engine || _pat="--queue-num $_q( |\$)|$_pat"
+    _z2k_foreign_engine && _q=disabled
+    rm -f /var/run/z2k-fw-static/key
     for _tool in iptables ip6tables; do
         command -v "$_tool" >/dev/null 2>&1 || continue
         for _t in mangle nat raw filter; do
             for _ch in PREROUTING INPUT FORWARD OUTPUT POSTROUTING; do
                 "$_tool" -w -t "$_t" -S "$_ch" 2>/dev/null \
-                    | grep -E -- "$_pat" | sed 's/^-A /-D /' \
+                    | awk -v q="$_q" '
+                        $1!="-A" {next}
+                        / --comment / && !/ --comment "?z2k-inbound-mss"? -j TCPMSS / {next}
+                        / -j (Z2K_GVSUB_Q|Z2K_GVSUB|Z2K_MSS)$/ ||
+                        / --comment "?z2k-inbound-mss"? -j TCPMSS / ||
+                        / --match-set z2k_(tg_dc6?|tpws6?|lan4|warp6?|warp_(src|excl|xdns)6?|warp_lan6) / ||
+                        ($2=="POSTROUTING" && / -j CONNMARK --set-xmark 0x20000000\/0x20000000$/) ||
+                        (/ --sport 53 / && / -m string / && /googlevideo|016307796f757475626503636f6d00|046776743103636f6d00/ && / -j NFQUEUE --queue-num 210 --queue-bypass$/) ||
+                        (/ --match-set nozapret6? / && $0 ~ (" -j NFQUEUE --queue-num " q " --queue-bypass$")) {
+                            sub(/^-A /,"-D "); gsub(/"/,""); print
+                        }' \
                     | while IFS= read -r _r; do
                         # shellcheck disable=SC2086  # строка правила: разбиение намеренно
                         "$_tool" -w -t "$_t" $_r 2>/dev/null
@@ -5626,7 +5634,7 @@ _z2k_warp_routing_sweep() {
                      filter:FORWARD filter:OUTPUT filter:INPUT nat:POSTROUTING; do
             _t="${_spec%%:*}"; _ch="${_spec##*:}"
             "$_ipt" -w -t "$_t" -S "$_ch" 2>/dev/null \
-                | grep -E -- '-j Z2K_WARP|z2ktun[0-9]|--nflog-group 189( |$)|--queue-num 189( |$)|--mark 0x989(/|$| )' \
+                | grep -v -- ' --comment ' | grep -E -- ' -j Z2K_WARP$| -[io] z2ktun[0-9]+ |--sport 53 .*--(nflog-group|queue-num) 189( |$)|--mark 0x989(/0x989)?( |$)' \
                 | sed -e 's/^-A /-D /' -e 's#--ctrepldst \([0-9.]*\) #--ctrepldst \1/32 #' \
                       -e 's#--ctrepldst \([0-9a-f:]*:[0-9a-f:]*\) #--ctrepldst \1/128 #' \
                 | while IFS= read -r _r; do

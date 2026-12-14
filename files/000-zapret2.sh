@@ -125,7 +125,7 @@ nfq_rules_present() {
 run_start_fw() {   # $1 — метка для журнала
     local _t0 _t1
     _t0="$(date +%s 2>/dev/null || echo 0)"
-    "$INIT_SCRIPT" start_fw >/dev/null 2>&1
+    Z2K_NDM_REPAIR=1 "$INIT_SCRIPT" start_fw >/dev/null 2>&1
     _t1="$(date +%s 2>/dev/null || echo 0)"
     [ "$_t1" -gt 0 ] && echo "$_t1" > "$LAST_RUN" 2>/dev/null
     hook_log "$1 dur=$((_t1 - _t0))s"

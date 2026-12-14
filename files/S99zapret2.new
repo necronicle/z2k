@@ -3386,6 +3386,117 @@ z2k_conntrack_tune_stop()
     return 0
 }
 
+# NDM and the scheduler already hold the shared firewall mutex. Keep a
+# canonical -S listing for this configuration and WAN selection only.
+z2k_fw_snapshot()
+(
+    umask 077
+    dir=${Z2K_FW_STATE:-/var/run/z2k-fw-static}
+    cfg=${ZAPRET2_DIR:-/opt/zapret2}/config
+    [ "$FWTYPE" = iptables ] || exit 2
+    mkdir -p "$dir" || exit 2
+    hash=$(md5sum "$cfg") || exit 2
+    wan4=$(get_wan_ifaces4) || { logger -t z2k "WAN IPv4 недоступен, ремонт отложен"; exit 1; }
+    wan6=""
+    if [ "${DISABLE_IPV6:-0}" != 1 ] && command -v ip6tables >/dev/null; then
+        wan6=$(get_wan_ifaces6) || { logger -t z2k "WAN IPv6 недоступен, ремонт отложен"; exit 1; }
+    fi
+    key="$hash|$wan4|$wan6"
+    tables="iptables.nat"
+    [ "$DISABLE_IPV4" = 1 ] || tables="$tables iptables.mangle"
+    [ "$DISABLE_IPV6" = 1 ] || ! command -v ip6tables >/dev/null || tables="$tables ip6tables.mangle"
+    if [ "$1" = save ]; then
+        rm -f "$dir/key"
+    else
+        [ "$(cat "$dir/key" 2>/dev/null)" = "$key" ] || exit 2
+    fi
+    for item in $tables; do
+        tool=${item%.*}
+        table=${item#*.}
+        base="$dir/$item"
+        "$tool" -w -t "$table" -S > "$base.live" || {
+            logger -t z2k "$item: чтение не удалось, ремонт отложен"
+            exit 1
+        }
+        if [ "$1" = save ]; then
+            # A failed initial installation must not become the reference.
+            if [ "$table" = nat ] && [ -n "$wan4" ]; then
+                grep -qx -- '-A POSTROUTING -j zapret2_nat' "$base.live" || exit 1
+                grep -q '^-A zapret2_nat .* -p udp .*MASQUERADE$' "$base.live" || exit 1
+                case "${NFQWS2_OPT:-}" in
+                    *--lua-desync=z2k_preflight*)
+                        grep -q '^-A zapret2_nat .*--dport 443 .*MASQUERADE$' "$base.live" || exit 1 ;;
+                esac
+            fi
+            mv "$base.live" "$base" || exit 1
+            continue
+        fi
+        # A missing rule can be inserted only when every remaining row
+        # in that chain agrees with its old position. Never replay neighbours.
+        awk -v q="${QNUM:-200}" -v table="$table" '
+        function owned() {
+            if (table=="nat")
+                return ($2=="zapret2_nat" && / -j MASQUERADE$/) || $0=="-A POSTROUTING -j zapret2_nat"
+            if ($2=="Z2K_MSS") return / -j TCPMSS --clamp-mss-to-pmtu$/
+            if ($2=="FORWARD" && / -j Z2K_MSS$/) return 1
+            if ($2 !~ /^(INPUT|FORWARD|POSTROUTING|OUTPUT)$/ || / --comment /) return 0
+            if ($2=="POSTROUTING" && / -j CONNMARK --set-xmark 0x20000000\/0x20000000$/) return 1
+            if (/ --sport 53 / && / -m string / && /googlevideo|016307796f757475626503636f6d00|046776743103636f6d00/)
+                return / -j NFQUEUE --queue-num 210 --queue-bypass$/
+            return / --match-set nozapret6? / && $0 ~ (" -j NFQUEUE --queue-num " q " --queue-bypass$")
+        }
+        { old=(FILENAME==ARGV[1]); c=$2 }
+        $1=="-N" && c==(table=="nat" ? "zapret2_nat" : "Z2K_MSS") {
+            if(old) need[c]=1; else have[c]=1
+        }
+        $1=="-A" {
+            if(old) {
+                row[c,++n[c]]=$0
+                if(owned()) { ours[c,n[c]]=1; chains[c]=1; expected[c,++a[c]]=$0 }
+            } else {
+                live[c,++m[c]]=$0
+                if(owned() && expected[c,++b[c]]!=$0) changed[c]=1
+            }
+        }
+        END {
+            for(c in need) if(!have[c]) print "-N " c
+            for(c in chains) {
+                if(!changed[c] && a[c]==b[c]) continue
+                j=1; pos=0
+                for(i=1;i<=n[c];i++) {
+                    r=row[c,i]
+                    if(j<=m[c] && live[c,j]==r) {j++; pos++; continue}
+                    if(!ours[c,i]) {if(m[c]) exit 1; continue}
+                    sub(/^-A [^ ]+ /,"",r)
+                    print "-I " c " " ++pos " " r
+                }
+                if(j<=m[c]) exit 1
+            }
+        }' "$base" "$base.live" > "$base.patch" || {
+            logger -t z2k "$item: неоднозначный порядок, ремонт отложен"
+            exit 1
+        }
+    done
+    if [ "$1" = save ]; then
+        printf '%s\n' "$key" > "$dir/key"
+        exit $?
+    fi
+    for item in $tables; do
+        base="$dir/$item"
+        [ -s "$base.patch" ] || continue
+        tool=${item%.*}
+        table=${item#*.}
+        # Recheck the listing after planning both families.
+        "$tool" -w -t "$table" -S > "$base.check" &&
+            cmp -s "$base.live" "$base.check" &&
+            { echo "*$table"; cat "$base.patch"; echo COMMIT; } |
+                "$tool-restore" --noflush && continue
+        logger -t z2k "$item: таблица изменилась или запись не удалась, ремонт отложен"
+        exit 1
+    done
+    exit 0
+)
+
 start_fw()
 {
     echo "Applying zapret2 firewall rules"
@@ -3404,17 +3515,27 @@ start_fw()
     # Использовать официальную функцию из common/linux_fw.sh
     z2k_connmark_init
     z2k_conntrack_tune_start
-    z2k_sweep_stale_wan_nfqueue
-    zapret_apply_firewall
+    local repaired=0
+    if [ "${Z2K_NDM_REPAIR:-0}" = 1 ]; then
+        if z2k_fw_snapshot repair; then repaired=1
+        elif [ "$?" != 2 ]; then return 1
+        fi
+    fi
+    if [ "$repaired" = 0 ]; then
+        z2k_sweep_stale_wan_nfqueue
+        zapret_apply_firewall
+    fi
     # Локалка — мимо десинка всегда (см. коммент у z2k_seed_local_exclusions).
     # После apply_firewall: сеты к этому моменту созданы апстримом, а `-exist`
     # делает вызов безопасным и когда их ещё нет.
     z2k_ensure_user_exclude_file
     z2k_seed_local_exclusions
     z2k_seed_user_exclusions
-    z2k_policy_connmark_start
-    z2k_udp_masquerade_fix_start
-    z2k_rst_filter_purge
+    if [ "$repaired" = 0 ]; then
+        z2k_policy_connmark_start
+        z2k_udp_masquerade_fix_start
+        z2k_rst_filter_purge
+    fi
 
     # Game WARP mode — bring up the usque (MASQUE) tunnel + game-ipset split-tunnel
     # when enabled. Backgrounded so a slow usque registration never stalls the
@@ -3433,13 +3554,17 @@ start_fw()
 
     # Последним: цепочки подмены обязаны стоять ПЕРВЫМИ в PREROUTING, а
     # PPE-разгрузка выше вставляет свои правила в начало mangle.
-    z2k_gvsub_fw_start
+    if [ "$repaired" = 0 ]; then
+        z2k_gvsub_fw_start
+        z2k_fw_snapshot save || :
+    fi
 
     return 0
 }
 
 stop_fw()
 {
+    rm -f "${Z2K_FW_STATE:-/var/run/z2k-fw-static}/key"
     echo "Removing zapret2 firewall rules"
 
     # Определить тип firewall

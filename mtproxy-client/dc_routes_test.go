@@ -2,30 +2,29 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"net"
 	"net/netip"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
-
-	"github.com/gotd/td/tg"
 )
 
 func fixtureRoutes(t *testing.T) *telegramDCMap {
 	t.Helper()
-	opts := []tg.DCOption{
-		{ID: 2, IPAddress: "149.154.167.41", Port: 443},
-		{ID: 2, IPAddress: "149.154.167.92", Port: 443, MediaOnly: true},
-		{ID: 2, IPAddress: "2001:67c:4e8::1", Port: 443},
-		{ID: 2, IPAddress: "2001:67c:4e8::2", Port: 443, MediaOnly: true},
-		{ID: 2, IPAddress: "2001:67c:4e8::3", Port: 443},
-		{ID: 2, IPAddress: "2001:67c:4e8::3", Port: 5222, ThisPortOnly: true},
-		{ID: 2, IPAddress: "2001:67c:4e8::4", Port: 443, TCPObfuscatedOnly: true},
-	}
-	m, err := telegramMapFromConfig(&tg.Config{Expires: int(time.Now().Add(time.Hour).Unix()), DCOptions: opts}, time.Now())
-	if err != nil {
-		t.Fatal(err)
+	m := readDCMap(strings.NewReader(fmt.Sprint(time.Now().Add(time.Hour).Unix(), `
+149.154.167.41
+M 149.154.167.92 149.154.167.41
+M 149.154.162.123 149.154.167.92
+V 2001:67c:4e8::1 -
+V 2001:67c:4e8::2 2001:67c:4e8::1
+V 2001:67c:4e8::3 -
+P 2001:67c:4e8::3 -
+`)), time.Now(), true)
+	if m == nil {
+		t.Fatal("v1")
 	}
 	path := filepath.Join(t.TempDir(), "dc-map")
 	if err := saveTelegramDCMap(path, m); err != nil {
@@ -62,7 +61,7 @@ func TestDCSelection(t *testing.T) {
 	if n, _ := tc.routeFor(net.ParseIP("2001:67c:4e8::3"), 5222, m.expires); n != 0 {
 		t.Fatal("expired")
 	}
-	if m.routes[legacyDC2].backup.String() != "149.154.167.92" {
+	if m.routes[netip.MustParseAddr("149.154.162.123")].backup.String() != "149.154.167.92" {
 		t.Fatal("retired DC2")
 	}
 	if len(tc.discover) != 1 {
@@ -72,22 +71,6 @@ func TestDCSelection(t *testing.T) {
 	tc.routeFor(net.ParseIP("2001:67c:4e8::6"), 5222, now.Add(time.Minute))
 	if len(tc.discover) != 0 {
 		t.Fatal("discovery storm")
-	}
-}
-
-func TestRestrictedMedia(t *testing.T) {
-	for _, bad := range []tg.DCOption{
-		{CDN: true}, {TCPObfuscatedOnly: true}, {ThisPortOnly: true}, {Secret: []byte{1}}, {ID: 3}, {ID: 2, MediaOnly: true},
-	} {
-		bad.IPAddress = "149.154.167.41"
-		bad.Port = 443
-		if bad.ID == 0 {
-			bad.ID = 2
-		}
-		opts := []tg.DCOption{{ID: 2, IPAddress: bad.IPAddress, Port: 443}, {ID: 2, IPAddress: "149.154.167.92", Port: 443, MediaOnly: true}, bad}
-		if buildDCRoutes(opts)[netip.MustParseAddr("149.154.167.92")].backup.IsValid() {
-			t.Fatal("ambiguous or restricted backup")
-		}
 	}
 }
 

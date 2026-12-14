@@ -203,6 +203,31 @@ nfq_missing() {   # $1 = iptables|ip6tables ; $2 = -4|-6
         log "WARN: $1 -w -t mangle -S failed — can't verify NFQUEUE this tick (broken iptables / -w unsupported?), skipping"
         return 1
     }
+    # A partial loss of the static MSS chain or preflight NAT does not
+    # necessarily change the NFQUEUE count. Compare only our own entries.
+    local state="${Z2K_FW_STATE:-/var/run/z2k-fw-static}" nat
+    if [ -s "$state/key" ] && [ -r "$state/$1.mangle" ]; then
+        if ! printf '%s\n' "$_dump" | awk '
+            /^-N Z2K_MSS$/ || /^-A Z2K_MSS / || /^-A FORWARD .* -j Z2K_MSS$/ {
+                if(FILENAME==ARGV[1]) need[$0]++; else need[$0]--
+            }
+            END{for(i in need) if(need[i]>0) exit 1}
+        ' "$state/$1.mangle" -; then
+            nfq_why="$2: неполная цепочка Z2K_MSS"
+            return 0
+        fi
+        if [ "$1" = iptables ] && [ -r "$state/iptables.nat" ] &&
+           nat=$(iptables -w -t nat -S 2>/dev/null) &&
+           ! printf '%s\n' "$nat" | awk '
+            /^-N zapret2_nat$/ || /^-A zapret2_nat / || /^-A POSTROUTING -j zapret2_nat$/ {
+                if(FILENAME==ARGV[1]) need[$0]++; else need[$0]--
+            }
+            END{for(i in need) if(need[i]>0) exit 1}
+        ' "$state/iptables.nat" -; then
+            nfq_why="IPv4: неполная цепочка zapret2_nat"
+            return 0
+        fi
+    fi
     _n="$(printf '%s\n' "$_dump" | grep -c NFQUEUE)"
     case "$_n" in ''|*[!0-9]*) _n=0 ;; esac
     # Пропало == НИЖЕ порога активного family. Было `-eq 0`, что было слепо к
@@ -328,7 +353,7 @@ mkdir "$RESTART_FW_LOCK" 2>/dev/null || exit 0
 # ONLY the missing rules with NO teardown, NO conntrack-sysctl flip, NO gap —
 # and still WAN-gated per-family via fw_nfqws_post4/6 (no silent bypass death).
 log "nfqws2 up, WAN present, ${nfq_why:-NFQUEUE-правила пропали} -> start_fw (re-apply)"
-"$INIT_SCRIPT" start_fw >/dev/null 2>&1
+Z2K_NDM_REPAIR=1 "$INIT_SCRIPT" start_fw >/dev/null 2>&1
 rmdir "$RESTART_FW_LOCK" 2>/dev/null
 
 exit 0

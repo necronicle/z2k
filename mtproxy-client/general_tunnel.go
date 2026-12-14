@@ -18,7 +18,14 @@ type telegramDCMap struct {
 }
 
 func parseTelegramDCMap(r io.Reader, now time.Time) *telegramDCMap {
-	const maxBytes = 32768
+	return readDCMap(r, now, false)
+}
+
+const maxBytes = 32768
+
+// v1 supplies general IPv4 addresses, media pairs and IPv6 port overrides.
+// Keep the local R format readable across upgrades.
+func readDCMap(r io.Reader, now time.Time, v1 bool) *telegramDCMap {
 	limited := &io.LimitedReader{R: r, N: maxBytes + 1}
 	scan := bufio.NewScanner(limited)
 	if !scan.Scan() {
@@ -31,8 +38,49 @@ func parseTelegramDCMap(r io.Reader, now time.Time) *telegramDCMap {
 	}
 	addresses := make(map[netip.Addr]struct{})
 	routes := make(map[netip.Addr]*dcRoute)
+	seen := make(map[netip.Addr]bool)
+	records := 0
 	for scan.Scan() {
-		if strings.HasPrefix(scan.Text(), "R ") {
+		if v1 && strings.Contains(scan.Text(), " ") {
+			fields := strings.Fields(scan.Text())
+			records++
+			if len(fields) != 3 || records > 128 {
+				return nil
+			}
+			kind := fields[0]
+			ip, e := netip.ParseAddr(fields[1])
+			if e != nil || !validDCAddr(ip) || (kind == "M") != ip.Is4() {
+				return nil
+			}
+			route := routes[ip]
+			if route == nil {
+				route = &dcRoute{port: 443}
+				routes[ip] = route
+			}
+			switch kind {
+			case "P":
+				if fields[2] != "-" || route.port == 5222 {
+					return nil
+				}
+				route.port = 5222
+			case "V", "M":
+				if seen[ip] || kind == "M" && fields[2] == "-" {
+					return nil
+				}
+				seen[ip] = true
+				if fields[2] != "-" {
+					b, e := netip.ParseAddr(fields[2])
+					if e != nil || !validDCAddr(b) || b.BitLen() != ip.BitLen() || b == ip {
+						return nil
+					}
+					route.backup = b
+				}
+			default:
+				return nil
+			}
+			continue
+		}
+		if !v1 && strings.HasPrefix(scan.Text(), "R ") {
 			parts := strings.Fields(scan.Text())
 			if len(parts) != 4 || len(routes) >= 256 {
 				return nil
@@ -57,13 +105,23 @@ func parseTelegramDCMap(r io.Reader, now time.Time) *telegramDCMap {
 			continue
 		}
 		ip, err := netip.ParseAddr(scan.Text())
-		if err != nil || !ip.Is4() || len(addresses) >= 128 {
+		if err != nil || !ip.Is4() || !validDCAddr(ip) || len(addresses) >= 128 {
+			return nil
+		}
+		if _, ok := addresses[ip]; ok {
 			return nil
 		}
 		addresses[ip] = struct{}{}
 	}
 	if scan.Err() != nil || limited.N == 0 || len(addresses) == 0 {
 		return nil
+	}
+	if v1 {
+		for ip := range routes {
+			if _, general := addresses[ip]; general {
+				return nil
+			}
+		}
 	}
 	return &telegramDCMap{expires: expires, addresses: addresses, routes: routes}
 }

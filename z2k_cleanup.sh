@@ -288,7 +288,7 @@ _z2k_warp_routing_sweep() {
                      filter:FORWARD filter:OUTPUT filter:INPUT nat:POSTROUTING; do
             _t="${_spec%%:*}"; _ch="${_spec##*:}"
             "$_ipt" -w -t "$_t" -S "$_ch" 2>/dev/null \
-                | grep -E -- '-j Z2K_WARP|z2ktun[0-9]|--nflog-group 189( |$)|--queue-num 189( |$)|--mark 0x989(/|$| )' \
+                | grep -v -- ' --comment ' | grep -E -- ' -j Z2K_WARP$| -[io] z2ktun[0-9]+ |--sport 53 .*--(nflog-group|queue-num) 189( |$)|--mark 0x989(/0x989)?( |$)' \
                 | sed -e 's/^-A /-D /' -e 's#--ctrepldst \([0-9.]*\) #--ctrepldst \1/32 #' \
                       -e 's#--ctrepldst \([0-9a-f:]*:[0-9a-f:]*\) #--ctrepldst \1/128 #' \
                 | while IFS= read -r _r; do
@@ -502,14 +502,26 @@ _gvsub_pid=$(cat /var/run/z2k-gvsub.pid 2>/dev/null)
 [ -n "$_gvsub_pid" ] && kill "$_gvsub_pid" 2>/dev/null && log_info "  Остановлена служба подмены адресов"
 rm -f /var/run/z2k-gvsub.pid /tmp/z2k-gvsub.json /tmp/z2k-gvsub.json.neutral /tmp/z2k-gv-ips.txt
 
-# Поиск и удаление любых оставшихся правил с упоминанием nfqws/zapret в базовых цепочках.
-# Через -S: так правило снимается целиком и не зависит от номеров строк.
+# Снимаем только точные переходы, наборы и очереди Z2K.
+_q=$(sed -n 's/^QNUM=//p' /opt/zapret2/config 2>/dev/null | tail -n 1 | tr -d "\"'")
+case "$_q" in ''|*[!0-9]*) _q=200 ;; esac
+rm -f /var/run/z2k-fw-static/key
 for fw_tool in iptables ip6tables; do
     command -v "$fw_tool" >/dev/null 2>&1 || continue
     for table in mangle nat raw filter; do
         for parent in PREROUTING INPUT FORWARD OUTPUT POSTROUTING; do
             "$fw_tool" -w -t "$table" -S "$parent" 2>/dev/null \
-                | grep -iE "NFQUEUE|zapret|nfqws|z2k" | sed 's/^-A /-D /' \
+                | awk -v q="${_q:-200}" '
+                        $1!="-A" {next}
+                        / --comment / && !/ --comment "?z2k-inbound-mss"? -j TCPMSS / {next}
+                        / -j (Z2K_GVSUB_Q|Z2K_GVSUB|Z2K_MSS)$/ ||
+                        / --comment "?z2k-inbound-mss"? -j TCPMSS / ||
+                        / --match-set z2k_(tg_dc6?|tpws6?|lan4|warp6?|warp_(src|excl|xdns)6?|warp_lan6) / ||
+                        ($2=="POSTROUTING" && / -j CONNMARK --set-xmark 0x20000000\/0x20000000$/) ||
+                        (/ --sport 53 / && / -m string / && /googlevideo|016307796f757475626503636f6d00|046776743103636f6d00/ && / -j NFQUEUE --queue-num 210 --queue-bypass$/) ||
+                        (/ --match-set nozapret6? / && $0 ~ (" -j NFQUEUE --queue-num " q " --queue-bypass$")) {
+                            sub(/^-A /,"-D "); gsub(/"/,""); print
+                        }' \
                 | while IFS= read -r _rule; do
                     # shellcheck disable=SC2086  # строка правила: разбиение намеренно
                     "$fw_tool" -w -t "$table" $_rule 2>/dev/null \

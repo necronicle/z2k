@@ -102,7 +102,7 @@ LOCK="$TMP/lock"; LAST="$TMP/last"; LOG="$TMP/log"
 # PATH includes /opt/sbin so the script skips its own PATH-prepend and our $BIN
 # mocks win over any real iptables/ip on the CI host.
 run() {  # env: NFQ, NFQ6 (def NFQ), PIDOF_OK, ROUTE_OK (v4 def 1), ROUTE6_OK (v6 def 0)
-    env NFQ="${NFQ:-0}" NFQ6="${NFQ6:-${NFQ:-0}}" RULES="${RULES:-}" PIDOF_OK="${PIDOF_OK:-1}" \
+    env Z2K_FW_STATE="$TMP/state" NFQ="${NFQ:-0}" NFQ6="${NFQ6:-${NFQ:-0}}" RULES="${RULES:-}" PIDOF_OK="${PIDOF_OK:-1}" \
         ROUTE_OK="${ROUTE_OK:-1}" ROUTE6_OK="${ROUTE6_OK:-0}" IPT_FAIL="${IPT_FAIL:-0}" RULES6="${RULES6:-}" \
         ROUTE4_FAIL="${ROUTE4_FAIL:-0}" ROUTE6_FAIL="${ROUTE6_FAIL:-0}" \
         ROUTE4_MAIN_FILE="${ROUTE4_MAIN_FILE:-}" ROUTE4_DEFAULT_FILE="${ROUTE4_DEFAULT_FILE:-}" \
@@ -132,6 +132,18 @@ n=$(count); [ "$n" = "1" ] && ok "0 rules + nfqws2 up + WAN -> restart_fw" || no
 # --- 2) rules present -> no-op --------------------------------------------
 reset; NFQ=6 PIDOF_OK=1 ROUTE_OK=1 run
 n=$(count); [ "$n" = "0" ] && ok "rules present -> no restart_fw" || no "rules present noop" "0" "$n"
+
+# A healthy queue count must not hide a missing MSS or NAT rule.
+mkdir "$TMP/state"
+echo saved >"$TMP/state/key"
+echo "-N Z2K_MSS" >"$TMP/state/iptables.mangle"
+reset; NFQ=6 run
+n=$(count); [ "$n" = 1 ] && ok "MSS loss only" || no "MSS repair" 1 "$n"
+: >"$TMP/state/iptables.mangle"
+echo "-A POSTROUTING -j zapret2_nat" >"$TMP/state/iptables.nat"
+reset; NFQ=6 run
+n=$(count); [ "$n" = 1 ] && ok "NAT loss only" || no "NAT repair" 1 "$n"
+rm -f "$TMP/state/key"
 
 # --- 3) nfqws2 down -> no-op (never queue to a dead consumer) --------------
 reset; NFQ=0 PIDOF_OK=0 ROUTE_OK=1 run
