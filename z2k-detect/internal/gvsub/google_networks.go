@@ -48,6 +48,13 @@ func isGoogle(a netip.Addr) bool {
 	return false
 }
 
+// Only a DNS-observed cache name qualifies; other googlevideo services and
+// arbitrary non-Google destinations must not be classified as cache nodes.
+func providerCache(name string, a netip.Addr) bool {
+	_, _, cache := ParseCluster(name)
+	return cache && a.IsValid() && a.IsGlobalUnicast() && !isGoogle(a)
+}
+
 func serverReplyConfigured(path string) bool { return configured(path, "Z2K_GV_SERVER_REPLY2", "1") }
 func configured(path, key, def string) bool {
 	b, err := os.ReadFile(path)

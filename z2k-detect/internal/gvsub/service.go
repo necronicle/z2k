@@ -65,19 +65,6 @@ func youtubeCacheName(name string) bool {
 	return strings.HasSuffix(strings.TrimSuffix(strings.ToLower(name), "."), ".c.youtube.com")
 }
 
-// GGC can use ISP addresses. Outside Google's prefixes require a cache
-// hostname from a DNS answer, never just an address from the old IP file.
-func preflightTarget(name string, a netip.Addr) bool {
-	if !a.IsGlobalUnicast() || a.IsPrivate() || youtubeCacheName(name) || !IsTarget(name) {
-		return false
-	}
-	if isGoogle(a) {
-		return true
-	}
-	_, _, cache := ParseCluster(name)
-	return cache
-}
-
 func (s *Service) OnDNS(name string, addrs []netip.Addr) <-chan struct{} {
 	done := make(chan struct{})
 	if !IsTarget(name) || s.whitelisted(name) {
@@ -98,8 +85,9 @@ func (s *Service) OnDNS(name string, addrs []netip.Addr) <-chan struct{} {
 		if !a.IsValid() || !a.IsGlobalUnicast() {
 			continue
 		}
-		publish := preflightTarget(name, a)
-		if publish {
+		if providerCache(name, a) {
+			delete(s.published, a)
+		} else if isGoogle(a) && !youtubeCacheName(name) {
 			s.published[a] = struct{}{}
 		}
 		e := s.known[a]
@@ -108,11 +96,11 @@ func (s *Service) OnDNS(name string, addrs []netip.Addr) <-chan struct{} {
 			s.known[a] = e
 		}
 		e.seen = now
-		// A shared address may later appear in a c.youtube.com response.
-		// Retain the cache name that justified including it on restart.
-		if publish || e.name == "" {
+		// Keep the provider exclusion when a shared IP appears under another name.
+		if providerCache(name, a) || !providerCache(e.name, a) {
 			e.name = name
 		}
+		// Provider answers themselves: neither preflight nor readiness probes.
 		if isGoogle(a) && (e.checked.IsZero() || now.Sub(e.checked) >= CacheTTL) {
 			waits = append(waits, s.startLocked(a))
 		}
@@ -191,6 +179,9 @@ func (s *Service) writeNeutral() {
 	var rows []string
 	if !s.closed {
 		for a, e := range s.known {
+			if providerCache(e.name, a) {
+				rows = append(rows, "provider "+hex.EncodeToString(a.AsSlice()))
+			}
 			if e.verdict == Bad {
 				rows = append(rows, "bad "+hex.EncodeToString(a.AsSlice()))
 			}
@@ -225,14 +216,14 @@ type knownAddr struct {
 }
 
 func (s *Service) Restore() int {
-	// Сохраняем ранее опубликованные адреса сетей Google при рестарте,
+	// Движок может жить дольше службы: не сужаем его набор при рестарте,
 	// даже если status отсутствует или повреждён. Заглушки не входят в published.
 	s.mu.Lock()
 	s.init()
 	if f, err := os.Open(s.IPFile); err == nil {
 		sc := bufio.NewScanner(f)
 		for sc.Scan() {
-			if a, err := netip.ParseAddr(strings.TrimSpace(sc.Text())); err == nil && isGoogle(a) {
+			if a, err := netip.ParseAddr(strings.TrimSpace(sc.Text())); err == nil && !a.IsUnspecified() && isGoogle(a) {
 				s.published[a] = struct{}{}
 			}
 		}
@@ -265,7 +256,7 @@ func (s *Service) Restore() int {
 		}
 		if s.known[a] == nil {
 			s.known[a] = &entry{seen: k.Seen, name: k.Name}
-			if preflightTarget(k.Name, a.Unmap()) && !s.whitelisted(k.Name) {
+			if isGoogle(a) && !youtubeCacheName(k.Name) && IsTarget(k.Name) && !s.whitelisted(k.Name) {
 				s.published[a] = struct{}{}
 			}
 			n++

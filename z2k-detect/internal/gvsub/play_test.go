@@ -37,7 +37,7 @@ func TestPlayDNSAndPreflight(t *testing.T) {
 	}
 }
 
-func TestGGCPreflightOutsideGoogleNetworks(t *testing.T) {
+func TestProviderNeverInPreflight(t *testing.T) {
 	for _, host := range []string{"rr2---sn-example-node.googlevideo.com", "r2.sn-example-node.gvt1.com"} {
 		t.Run(host, func(t *testing.T) {
 			s, _, _, _ := newSvc()
@@ -47,7 +47,7 @@ func TestGGCPreflightOutsideGoogleNetworks(t *testing.T) {
 			check := func() {
 				t.Helper()
 				b, err := os.ReadFile(s.IPFile)
-				if err != nil || string(b) != ipFileSentinels+"192.0.2.141\n2001:db8::d\n" {
+				if err != nil || string(b) != ipFileSentinels {
 					t.Fatalf("GGC addresses: %q %v", b, err)
 				}
 			}
@@ -56,7 +56,7 @@ func TestGGCPreflightOutsideGoogleNetworks(t *testing.T) {
 			s.OnDNS("r2.sn-example-node.c.youtube.com", ips)
 			check()
 			s.writeStatus()
-			if err := os.Remove(s.IPFile); err != nil {
+			if err := os.WriteFile(s.IPFile, []byte(ipFileSentinels+"192.0.2.141\n2001:db8::d\n"), 0600); err != nil {
 				t.Fatal(err)
 			}
 			restored, _, _, _ := newSvc()
@@ -109,14 +109,14 @@ func TestServerReplyProbesDNSAddress(t *testing.T) {
 	}
 }
 
-func TestGGCNoProviderExclusion(t *testing.T) {
+func TestProviderObservationPublishedBeforeDNSRelease(t *testing.T) {
 	s, _, _, _ := newSvc()
 	s.StatusPath = t.TempDir() + "/status"
 	s.IPFile = t.TempDir() + "/ips"
 	s.OnDNS("rr2---sn-cache.gvt1.com", []netip.Addr{netip.MustParseAddr("192.0.2.141")})
 	b, e := os.ReadFile(s.StatusPath + ".neutral")
-	if e != nil || strings.Contains(string(b), "provider ") {
-		t.Fatalf("unexpected provider exclusion: %q %v", b, e)
+	if e != nil || !strings.Contains(string(b), "provider c000028d") {
+		t.Fatalf("provider observation not synchronous: %q %v", b, e)
 	}
 }
 
@@ -137,7 +137,6 @@ func TestTeardownRemovesLegacyDNSRules(t *testing.T) {
 		}
 	}
 }
-
 func TestGGCExcludesOtherAddresses(t *testing.T) {
 	s, _, _, _ := newSvc()
 	s.IPFile = t.TempDir() + "/ips"
