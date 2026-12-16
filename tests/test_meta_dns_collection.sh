@@ -48,6 +48,17 @@ export Z2K_D2K_PINS="$SB/d2k"
 
 cat > "$SB/bin/curl" <<'STUB'
 #!/bin/sh
+if [ "$1" = -q ]; then
+    case "$*" in
+        *:443:57.144.10.11\ *) exit 28 ;;
+        *instagram.com:443:57.144.*)
+            if [ -f "$SB/many" ]; then
+                case "$*" in *" instagram.com:443:"*) case "$*" in *:443:57.144.10.8\ *) :;; *) exit 28;; esac;; esac
+            fi ;;
+    esac
+    printf '0.120 0.000 0'
+    exit 35
+fi
 case "$*" in
     *':9443/resolve'*) ;;
     *) exit 1 ;;
@@ -110,8 +121,8 @@ sh "$REFRESH"
 
 builtins='instagram.com www.instagram.com graph.instagram.com api.instagram.com i.instagram.com static.cdninstagram.com scontent.cdninstagram.com static.xx.fbcdn.net scontent.xx.fbcdn.net'
 actual=$(sed -n '1p' "$SB/requests" | awk -F'"' '{for(i=4;i<=NF;i+=2) {printf "%s%s",sep,$i;sep=" "}}')
-[ "$actual" = "$builtins" ]
-printf '[PASS] Only the nine fixed names reached the VPS\n'
+[ "$actual" = "$builtins scontent-edge1.xx.fbcdn.net video-edge2.cdninstagram.com scontent-fra9-1.cdninstagram.com scontent-arn2-1.cdninstagram.com scontent-hel3-1.cdninstagram.com" ]
+printf '[PASS] Fixed and observed names plus regional reserves reached the VPS\n'
 
 ! grep -Eq 'netseer|192[.]0[.]2[.]1$' "$SB/ndm" || exit 1
 grep -Fxq 'ip host g.whatsapp.net 192.0.2.2' "$SB/ndm"
@@ -120,7 +131,7 @@ pending="$SB/router/.z2k-meta-dns-pending"
 owned="$SB/router/.z2k-meta-media-owned"
 status="$SB/router/.z2k-meta-dns-status"
 grep -Fxq 'ip host instagram.com 57.144.10.10' "$SB/ndm"
-grep -Fxq 'ip host i.instagram.com 57.144.248.192' "$SB/ndm"
+! grep -Fxq 'ip host i.instagram.com 57.144.248.192' "$SB/ndm" || exit 1
 grep -Fxq 'ip host i.instagram.com 57.144.222.192' "$SB/ndm"
 ! grep -Fxq 'ip host i.instagram.com 57.144.10.12' "$SB/ndm" || exit 1
 ! grep -Fxq 'ip host i.instagram.com 57.144.10.11' "$SB/ndm" || exit 1
@@ -131,14 +142,14 @@ grep -Fxq 'ip host static.whatsapp.net 109.120.146.246' "$SB/ndm"
 printf '[PASS] Empty Instagram apex did not block the API; relay pins survived and invalid IPs were rejected\n'
 
 ! grep -Eq 'ip host (test-gateway|instagram[.]c10r)[.]instagram[.]com ' "$SB/ndm" || exit 1
-! grep -Fq 'video-edge2.cdninstagram.com' "$owned" || exit 1
+grep -Fxq 'video-edge2.cdninstagram.com 57.144.10.15' "$owned"
 if grep -q 'ip host edge.whatsapp.com ' "$SB/ndm"; then exit 1; fi
 ! grep -Fxq 'ip host scontent-retired.xx.fbcdn.net 57.144.244.192' "$SB/ndm" || exit 1
 ! grep -Fxq 'ip host scontent-retired.xx.fbcdn.net 57.144.222.192' "$SB/ndm" || exit 1
 grep -Fxq 'ip host video-shared.xx.fbcdn.net 57.144.248.192' "$SB/ndm"
-[ "$(tr '\n' ' ' < "$pending")" = 'instagram.com ' ]
+[ "$(tr '\n' ' ' < "$pending")" = 'instagram.com video-edge2.cdninstagram.com ' ]
 grep -Fxq 'result=partial' "$status"
-! grep -Fq 'video-edge2.cdninstagram.com' "$SB/ndm" || exit 1
+grep -Fxq 'ip host video-edge2.cdninstagram.com 57.144.10.15' "$SB/ndm"
 
 cp "$pending" "$SB/expected-pending"
 printf 'stale.whatsapp.net\n' > "$pending"
@@ -150,11 +161,11 @@ cp "$SB/expected-pending" "$pending"
 printf '%s\n' instagram.c10r.instagram.com video-edge2.cdninstagram.com instagram.com >> "$pending"
 touch "$SB/retry"
 sh "$REFRESH" retry
-[ "$(tail -1 "$SB/requests")" = '{"hosts":["instagram.com"]}' ]
+[ "$(tail -1 "$SB/requests")" = '{"hosts":["instagram.com","video-edge2.cdninstagram.com","scontent-fra9-1.cdninstagram.com","scontent-arn2-1.cdninstagram.com","scontent-hel3-1.cdninstagram.com"]}' ]
 [ ! -e "$pending" ]
 grep -Fxq 'ip host instagram.com 57.144.248.192' "$SB/ndm"
 grep -Fxq 'result=ok' "$status"
-! grep -Fxq 'ip host video-edge2.cdninstagram.com 57.144.10.15' "$SB/ndm" || exit 1
+grep -Fxq 'ip host video-edge2.cdninstagram.com 57.144.10.15' "$SB/ndm"
 printf '[PASS] Retry requested just the missing names\n'
 
 last=$(grep '^last_success=' "$status")
@@ -200,7 +211,23 @@ printf '[PASS] Noise-only refresh cleaned old records once, retry did not retire
 printf '%s\n' scontent-1.xx.fbcdn.net instagram.c10r.instagram.com > "$SB/observed"
 touch "$SB/many"
 sh "$REFRESH"
-[ "$(grep -Fc 'ip host instagram.com ' "$SB/ndm")" = 8 ]
+[ "$(grep -Fc 'ip host instagram.com ' "$SB/ndm")" = 1 ]
 grep -Fxq 'ip host instagram.com 57.144.10.8' "$SB/ndm"
 ! grep -Eq 'ip host (scontent-1.xx.fbcdn.net|instagram.c10r.instagram.com) |ip host instagram.com 57.144.10.9$' "$SB/ndm" || exit 1
-printf '[PASS] Eight distinct valid IPv4 per fixed name at most, no dynamic pins\n'
+printf '[PASS] One reachable IPv4, with up to eight native candidates\n'
+
+rm -f "$SB/many"
+for round in 1 2 3; do
+    for index in 1 2 3 4 5; do
+        echo "scontent-$index-$round.xx.fbcdn.net"
+    done > "$SB/observed"
+    sh "$REFRESH"
+    [ "$(grep -Ec '^ip host scontent-[0-9]+-[0-9]+[.]xx[.]fbcdn[.]net ' "$SB/ndm")" = 4 ]
+    for index in 1 2 3 4; do
+        grep -Fxq "ip host scontent-$index-$round.xx.fbcdn.net 57.144.10.2" "$SB/ndm"
+    done
+done
+: > "$SB/ndm-commands"
+sh "$REFRESH"
+! grep -q 'configuration save' "$SB/ndm-commands" || exit 1
+echo 'PASS: three rotations keep only four media names and repeat is idempotent'

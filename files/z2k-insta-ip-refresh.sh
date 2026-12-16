@@ -10,7 +10,7 @@
 # which the autocircular failure detector reads as "strategy not
 # bypassing DPI" and rotates a perfectly working strategy needlessly.
 #
-# Refresh only the nine fixed Instagram and CDN names from the VPS.
+# Refresh nine fixed hosts and up to four observed media names.
 # Z2K_INSTA_DNS=0 or Z2K_INSTA_IP_REFRESH=0 disables the refresh.
 
 # Called from z2k-update-lists.sh after the geosite refresh, and once
@@ -152,17 +152,38 @@ if [ -r "${ZAPRET2_DIR:-$(dirname "$CONFIG")}/z2k-agh-sync.sh" ]; then
 fi
 
 refresh_enabled || { result=skipped; exit 0; }
+# The Lua observer already records media names in RAM. Treat the file as
+# untrusted and bound it before constructing JSON or passing anything to NDM.
+observed=${Z2K_META_HOSTS_FILE:-/tmp/z2k-meta-observe/hosts}
+media=
+if [ -f "$observed" ] && [ ! -L "$observed" ]; then
+    media=$(head -c 8192 "$observed" | awk -v base="$BUILTIN_HOSTS" '
+        BEGIN {n=split(base,h," ");for(i=1;i<=n;i++)seen[h[i]]=1}
+        /^(scontent|video|static)[.-].*\.(cdninstagram\.com|fbcdn\.net)$/ && length<=253 {
+            if (/-netseer-ipaddr-assoc\./ || seen[$0]++) next
+            n=split($0,a,".")
+            for(i=1;i<=n;i++) if(length(a[i])>63 || a[i]!~/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/) next
+            print
+            if(++kept==4)exit
+        }') || exit 1
+fi
+active=$(printf '%s\n' $BUILTIN_HOSTS $media)
+HOSTS=$active
 if [ "$action" = retry ]; then
     [ -s "$PENDING" ] || { result=skipped; exit 0; }
-    # A pending file from an earlier version may still contain dynamic names.
-    HOSTS=$(awk -v fixed="$BUILTIN_HOSTS" '
-        BEGIN {n=split(fixed,h," "); for(i=1;i<=n;i++) allowed[h[i]]=1}
-        ($0 in allowed) && !seen[$0]++ {print}
+    HOSTS=$(Z2K_ACTIVE="$active" awk '
+        BEGIN {n=split(ENVIRON["Z2K_ACTIVE"],h,"\n");for(i=1;i<=n;i++)allowed[h[i]]=1}
+        allowed[$0] && !seen[$0]++ {print}
     ' "$PENDING") || exit 1
     [ -n "$HOSTS" ] || { rm -f "$PENDING" || exit 1; result=skipped; exit 0; }
-else
-    HOSTS=$(printf '%s\n' $BUILTIN_HOSTS)
 fi
+# Donor-only names do not get installed, saved, or queued for retry.
+regions='scontent-fra9-1.cdninstagram.com scontent-arn2-1.cdninstagram.com scontent-hel3-1.cdninstagram.com'
+query=$HOSTS
+case "$HOSTS" in
+    *-*.cdninstagram.com*)
+        query=$(printf '%s\n' "$HOSTS" $regions | awk '!seen[$0]++') ;;
+esac
 
 META_RANGES="$BASE_DIR/lists/meta-ranges.txt"
 [ -s "$META_RANGES" ] || { log "FAIL: список диапазонов Meta отсутствует"; exit 1; }
@@ -186,7 +207,7 @@ update_pending() {
         write_state "$PENDING" "$work_dir/pending"
 }
 
-body=$(printf '%s\n' "$HOSTS" | awk 'BEGIN{printf "{\"hosts\":["} NF {printf "%s\"%s\"", sep, $1; sep=","} END{printf "]}"}')
+body=$(printf '%s\n' "$query" | awk 'BEGIN{printf "{\"hosts\":["} NF {printf "%s\"%s\"", sep, $1; sep=","} END{printf "]}"}')
 meta_host="${RELAY_IP}.nip.io"
 response=$(curl -fsS --max-time 15 --resolve "$meta_host:9443:$RELAY_IP" \
     -H "Content-Type: application/json" --data "$body" "$META_URL" 2>>"$LOG") || response=
@@ -226,7 +247,7 @@ filter_by_ranges() {
 
 # Decode the VPS response map. Both endpoints return flat arrays of IPv4
 # strings. Reject a malformed envelope before applying any of its entries.
-if ! printf '%s\n' "$response" | Z2K_REQUESTED="$HOSTS" awk '
+if ! printf '%s\n' "$response" | Z2K_REQUESTED="$query" awk '
     BEGIN {n=split(ENVIRON["Z2K_REQUESTED"],h,"\n"); for(i=1;i<=n;i++) requested[h[i]]=1}
     {json=json $0}
     END {
@@ -255,9 +276,9 @@ if ! printf '%s\n' "$response" | Z2K_REQUESTED="$HOSTS" awk '
     log "FAIL: VPS не вернул пригодный ответ Meta"
     exit 1
 fi
-filter_by_ranges answer < "$work_dir/parsed" > "$work_dir/addresses"
-update_pending || { log "FAIL: не удалось сохранить список имён для повтора"; exit 1; }
+filter_by_ranges answer < "$work_dir/parsed" > "$work_dir/addresses" || exit 1
 if [ ! -s "$work_dir/addresses" ]; then
+    update_pending || exit 1
     result=empty
     log "VPS не вернул подходящих IPv4 Meta; прежние записи оставлены"
     exit 1
@@ -299,6 +320,77 @@ if [ -r "$OWNED" ]; then
     awk 'FILENAME==ARGV[1] {owned[$0]=1; next} $0 in owned' \
         "$OWNED" "$work_dir/managed" > "$work_dir/owned" || exit 1
 fi
+
+# curl reports TCP and authenticated TLS separately. A HEAD status or
+# response body is not a prerequisite. Never disable certificate validation.
+edge_ready() {
+    local name="$1" ip="$2" kind="$3" timing attempt=0
+    case " $unreachable " in *" $ip "*) return 1;; esac
+    if [ "$kind" != borrow ]; then
+        case " $reachable " in *" $ip "*) return 0;; esac
+    fi
+    while [ "$attempt" -lt 2 ]; do
+        attempt=$((attempt+1))
+        timing=$(curl -q -4 -s --noproxy '*' --connect-timeout 3 --max-time 4 \
+            --resolve "$name:443:$ip" --head -o /dev/null \
+            -w '%{time_connect} %{time_appconnect} %{ssl_verify_result}' "https://$name/") || :
+        # Numeric fields only, no trust in a response from the server.
+        if printf '%s\n' "$timing" | awk '$1+0>0{ok=1} END{exit !ok}'; then
+            reachable="$reachable $ip"
+            [ "$kind" != borrow ] && return 0
+            printf '%s\n' "$timing" | awk 'NF==3 && $2+0>0 && $3=="0"{ok=1} END{exit !ok}'
+            return $?
+        fi
+    done
+    unreachable="$unreachable $ip"
+    return 1
+}
+
+# Keep the previous Z2K pin first, then native answers, then same-family
+# alternatives. Never promote an address borrowed for a different name.
+filter_by_ranges prior < "$work_dir/owned" > "$work_dir/prior" || exit 1
+Z2K_ACTIVE="$HOSTS" awk -v regions="$regions" '
+    function group(h) {
+        if (h ~ /\.cdninstagram\.com$/) return "cdn"
+        if (h ~ /\.fbcdn\.net$/) return "fb"
+        return "app"
+    }
+    function offer(h,ip,kind) {
+        if (!used[h,ip]++) print h,ip,kind
+    }
+    FILENAME==ARGV[1] {previous[$1,++p[$1]]=$2; next}
+    {node[++n]=$1; addr[n]=$2; available[$1]=1}
+    END {
+        m=split(ENVIRON["Z2K_ACTIVE"],targets,"\n"); r=split(regions,regional," ")
+        for(i=1;i<=m;i++){
+            h=targets[i]
+            if(!available[h]) continue
+            for(j=1;j<=p[h];j++) offer(h,previous[h,j],"old")
+            for(j=1;j<=n;j++) if(node[j]==h) offer(h,addr[j],"native")
+            if(group(h)=="cdn")
+                for(k=1;k<=r;k++) for(j=1;j<=n;j++)
+                    if(node[j]==regional[k]) offer(h,addr[j],"borrow")
+            for(j=1;j<=n;j++) if(group(h)==group(node[j])) offer(h,addr[j],"borrow")
+        }
+    }' "$work_dir/prior" "$work_dir/addresses" > "$work_dir/options" || exit 1
+reachable=''
+unreachable=''
+selected=''
+: > "$work_dir/addresses" || exit 1
+while read -r name addr kind; do
+    [ "$selected" != "$name" ] || continue
+    edge_ready "$name" "$addr" "$kind" || continue
+    printf '%s %s\n' "$name" "$addr" >> "$work_dir/addresses" || exit 1
+    selected=$name
+    if [ "$kind" = borrow ]; then log "резервный адрес $name $addr"; fi
+done < "$work_dir/options"
+update_pending || { log "FAIL: не удалось сохранить список имён для повтора"; exit 1; }
+if [ ! -s "$work_dir/addresses" ]; then
+    result=empty
+    log "Нет доступных адресов, прежние записи сохранены"
+    exit 1
+fi
+refresh_enabled || { result=skipped; exit 0; }
 
 record_exists() {
     awk -v host="$1" -v ip="$2" '
@@ -364,12 +456,12 @@ for h in $HOSTS; do
     done
 done
 
-# Return previously managed names outside the fixed list to normal DNS.
+# Return previously managed names outside the active list to normal DNS.
 # A failed refresh or a targeted retry cannot expire unrelated names.
 if [ "$action" = refresh ] && [ "$ndm_error" = 0 ]; then
-    awk -v fixed="$BUILTIN_HOSTS" '
+    Z2K_ACTIVE="$active" awk '
         BEGIN {
-            n=split(fixed,names," "); for(i=1;i<=n;i++) keep[names[i]]=1
+            n=split(ENVIRON["Z2K_ACTIVE"],names,"\n"); for(i=1;i<=n;i++) keep[names[i]]=1
         }
         NF==2 && !($1 in keep) {print}
     ' "$work_dir/managed" > "$work_dir/retired"

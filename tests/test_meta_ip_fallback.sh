@@ -8,6 +8,17 @@ mkdir -p "$fixture/bin" "$fixture/lists"
 cp "$root/files/lists/meta-ranges.txt" "$fixture/lists/"
 cat > "$fixture/bin/curl" <<'STUB'
 #!/bin/sh
+if [ "$1" = -q ]; then
+    echo "$*" >> "$fixture/probes"
+    case "$*" in
+        *:443:57.144.10.1\ *|*:443:57.144.10.3\ *) exit 28 ;;
+        *:443:157.240.205.63\ *) [ -f "$fixture/restored" ] || exit 28 ;;
+        *:443:57.144.34.191\ *) printf '0.1 0.0 60'; exit 60 ;;
+        *:443:57.144.34.192\ *) [ ! -e "$fixture/lost" ] || exit 28; printf '0.1 0.2 0'; exit 28 ;;
+    esac
+    printf '0.1 0.0 0'
+    exit 35
+fi
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --data) printf '%s\n' "$2" > "$fixture/request"; shift ;;
@@ -83,3 +94,30 @@ if run; then exit 1; fi
 grep -Fxq 'ip host i.instagram.com 57.144.10.3' "$fixture/records"
 grep -Fxq 'result=ndm_error' "$fixture/.z2k-meta-dns-status"
 echo 'PASS: failed NDM save retains the previous address'
+# Retry the original hel3 name on a regional address without pinning the donor.
+printf '%s\n' scontent-hel3-1.cdninstagram.com > "$fixture/observed"
+export Z2K_META_HOSTS_FILE="$fixture/observed"
+rm -f "$fixture/save-fails"
+echo 'ip host scontent-hel3-1.cdninstagram.com 157.240.205.63' >> "$fixture/records"
+echo 'scontent-hel3-1.cdninstagram.com 157.240.205.63' >> "$fixture/.z2k-meta-media-owned"
+cat > "$fixture/response" <<'JSON'
+{"results":{"instagram.com":[],"scontent-hel3-1.cdninstagram.com":["157.240.205.63"],"scontent-fra9-1.cdninstagram.com":["57.144.34.191","57.144.34.192"],"static.xx.fbcdn.net":["157.240.0.6"]}}
+JSON
+run
+grep -Fq '"scontent-fra9-1.cdninstagram.com"' "$fixture/request"
+grep -Fxq 'ip host scontent-hel3-1.cdninstagram.com 57.144.34.192' "$fixture/records"
+! grep -Eq 'fra9|157.240.205.63|57.144.34.191' "$fixture/records" || exit 1
+grep -Fq 'scontent-hel3-1.cdninstagram.com:443:57.144.34.192' "$fixture/probes"
+[ "$(grep -Fc ':443:157.240.205.63 ' "$fixture/probes")" = 2 ]
+: > "$fixture/actions"
+touch "$fixture/restored"
+run
+[ ! -s "$fixture/actions" ]
+echo 'PASS: regional replacement survives restored origin without new NDM writes'
+rm -f "$fixture/restored"
+touch "$fixture/lost"
+run
+grep -Fxq 'scontent-hel3-1.cdninstagram.com' "$fixture/.z2k-meta-dns-pending"
+grep -Fxq 'ip host scontent-hel3-1.cdninstagram.com 57.144.34.192' "$fixture/records"
+[ ! -s "$fixture/actions" ]
+echo 'PASS: failure of all regional options retains previous pin for retry'

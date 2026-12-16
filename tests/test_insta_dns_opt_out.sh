@@ -70,6 +70,10 @@ mkdir -p "$SB5/z2k/lists"
 cp "$ROOT/files/lists/meta-ranges.txt" "$SB5/z2k/lists/"
 cat > "$SB5/bin/curl" <<'EOF5'
 #!/bin/sh
+if [ "$1" = -q ]; then
+    printf '0.120 0.000 0'
+    exit 35
+fi
 case "$*" in
     */resolve*) printf '%s' '{"results":{"instagram.com":["57.144.248.192"]}}' ;;
     *) exit 1 ;;

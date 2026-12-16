@@ -220,6 +220,10 @@ esac
 STUB
 cat > "$SB/bin/curl" <<'STUB'
 #!/bin/sh
+if [ "$1" = -q ]; then
+    printf '0.120 0.000 0'
+    exit 35
+fi
 case "$*" in */resolve*) printf '{"results":{"instagram.com":["157.240.2.35"]}}';; *) printf '200';; esac
 STUB
 chmod +x "$SB/bin/openssl" "$SB/bin/curl"
