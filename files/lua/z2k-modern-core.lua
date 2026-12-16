@@ -489,6 +489,25 @@ local function z2k_rawsend_ctx(desync, repeats)
     }
 end
 
+-- luacheck: globals z2k_voice_fake
+-- zapret1 udp_orig_send(..., bForceSend): only consume the queued packet
+-- after both the fake burst and one copy of the original have been sent.
+function z2k_voice_fake(_, desync)
+    if not desync.outgoing or not desync.dis.udp or
+       (desync.l7payload ~= "stun" and desync.l7payload ~= "discord_ip_discovery") or
+       not replay_first(desync) then return end
+
+    local ok, payload = pcall(blob, desync, desync.arg.blob)
+    if not ok or type(payload) ~= "string" or #payload == 0 then return end
+    local sent
+    ok, sent = pcall(rawsend_payload_segmented, desync, payload, nil, {
+        rawsend = z2k_rawsend_ctx(desync, tonumber(desync.arg.repeats))
+    })
+    if not ok or not sent then return end
+    ok, sent = pcall(rawsend_dissect, desync.dis, z2k_rawsend_ctx(desync, 1))
+    if ok and sent then return VERDICT_DROP end
+end
+
 local function z2k_timing_state(desync)
     if not desync or not desync.track then
         return nil, nil

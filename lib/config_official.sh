@@ -7,6 +7,7 @@
 # NFQWS2_UDP_PKT_OUT). Здесь они лежат на уровне файла, а не внутри функции,
 # потому что их читают две разные: одна строит стратегии и сверяет с ними
 # пороги детекторов, другая пишет config.
+Z2K_VOICE_PORTS="596-599,1024-65535"
 Z2K_UDP_PKT_OUT="8"
 Z2K_UDP_PKT_IN="8"
 
@@ -259,13 +260,8 @@ generate_nfqws2_opt_from_strategies() {
     # --payload=discord_ip_discovery,stun — гейтим именно discovery/STUN-сигнатуры
     # (не quic_initial — то для QUIC/443, не для голоса). БЕЗ keepalive (см.
     # NFQWS2_PORTS_UDP_KEEPALIVE ниже — отключён по этой же причине).
-    # Пул — на блобе quic_initial_steamcommunity_com (QUIC Initial с SNI steamcommunity.com,
-    # 1200 байт): это голосовой фейк референсного набора с 22.07.2026, им же он
-    # глушит и STUN. 25.10.2026 пул переведён на него целиком по решению Марка:
-    # «у них работает сейчас — делаем как у них». Раньше (с 30.04.2026) пул стоял
-    # на quic_dbankcloud — это прежний фейк того же набора, от которого он сам
-    # отказался.
-    # №1 и №6 — основной фейк с шестью и пятью повторами. №4 сохраняет auto-TTL.
+    # №1 воспроизводит UDP fake из blitss (zapret1). Старый №1 доступен под №7.
+    # №4 сохраняет auto-TTL, №6 отправляет пять повторов Steam.
     # №2 отправляет десять фейков тремя сериями, №3 добавляет STUN-фейк только
     # для Discord Discovery, №5 меняет длину пакетов в диапазоне 1200–1300 байт.
     # hostkey=z2k_nohost_key — нативный hostkey-генератор (z2k-modern-core.lua,
@@ -274,13 +270,14 @@ generate_nfqws2_opt_from_strategies() {
     # вместо per-IP фрагментации стокового host_ip fallback'а (иначе Discord
     # voice холодно стартует на каждом новом DC-IP). Нативная замена archived
     # allow_nohost (z2k-autocircular) — алгоритм ротации остаётся circular().
-    discord_udp="--filter-udp=50000-50100,1400,3478-3481,5349,19294-19344 --filter-l7=discord,stun --in-range=a --out-range=a --payload=all --lua-desync=circular:fails=3:time=60:udp_in=1:udp_out=4:key=discord_udp:hostkey=z2k_nohost_key --in-range=x --out-range=-d4 --payload=discord_ip_discovery,stun"
-    discord_udp="$discord_udp --lua-desync=fake:payload=all:blob=quic_initial_steamcommunity_com:repeats=6:strategy=1"
+    discord_udp="--filter-udp=$Z2K_VOICE_PORTS --filter-l7=discord,stun --in-range=a --out-range=a --payload=all --lua-desync=circular:fails=3:time=60:udp_in=1:udp_out=4:key=discord_udp:hostkey=z2k_nohost_key --in-range=x --out-range=-d4 --payload=discord_ip_discovery,stun"
+    discord_udp="$discord_udp --lua-desync=z2k_voice_fake:blob=quic_initial_hostingtrade_ru:repeats=6:strategy=1"
     discord_udp="$discord_udp --lua-desync=fake:payload=all:blob=quic_initial_steamcommunity_com:repeats=6:strategy=2 --lua-desync=fake:payload=all:blob=quic_initial_www_google_com_2:repeats=3:strategy=2 --lua-desync=fake:payload=all:blob=quic_initial_www_google_com_3:repeats=1:strategy=2"
     discord_udp="$discord_udp --payload=discord_ip_discovery --lua-desync=fake:payload=all:blob=stun:repeats=3:strategy=3 --payload=discord_ip_discovery,stun --lua-desync=fake:payload=all:blob=quic_initial_steamcommunity_com:repeats=3:strategy=3"
     discord_udp="$discord_udp --lua-desync=fake:payload=all:blob=quic_initial_steamcommunity_com:repeats=6:ip_autottl=-2,3-20:strategy=4"
     discord_udp="$discord_udp --lua-desync=fake:payload=all:blob=quic_initial_www_google_com_2:repeats=6:strategy=5 --lua-desync=fake:payload=all:blob=quic_initial_www_google_com_3:repeats=1:strategy=5 --lua-desync=udplen:payload=all:increment=32:min=1200:max=1300:strategy=5"
     discord_udp="$discord_udp --lua-desync=fake:payload=all:blob=quic_initial_steamcommunity_com:repeats=5:strategy=6"
+    discord_udp="$discord_udp --lua-desync=fake:payload=all:blob=quic_initial_steamcommunity_com:repeats=6:strategy=7"
 
     # Дефолт для пула, чей Strategy.txt пуст или нечитаем.
     #
@@ -1763,22 +1760,8 @@ generate_nfqws2_opt_from_strategies() {
     # + hostkey=z2k_nohost_key for stable hostless rotation keying)
     [ "$category_voice" = 0 ] || nfqws2_opt_lines="$nfqws2_opt_lines$discord_udp --new\\n"
 
-    # Здесь стоял webrtc_bypass — пустой профиль udp/1024-65535 × l7=stun,
-    # который ничего не десинкал и служил щитом: он ловил P2P-STUN (WebRTC в
-    # браузере, peer-to-peer голос Discord) РАНЬШЕ широкого профиля game_udp,
-    # чтобы тот не выстрелил по нему фейками. Тот же класс проблемы, из-за
-    # которого до него откатывали TCP-catchall игрового режима (2203de2:
-    # фейки прилетали ответам LAN-клиентам и ядро рвало соединение RST'ом).
-    #
-    # Удалён: game_udp больше нет — игровой режим переехал на туннель WARP в
-    # r-61.1 (d078a60), игры с IP-блоком маршрутизируются через Cloudflare, а
-    # не десинкаются. Щит пережил то, от чего защищал: после discord_udp не
-    # осталось ни одного широкого UDP-профиля, а в очередь и так заворачиваются
-    # только порты из NFQWS2_PORTS_UDP (443 + диапазоны Discord).
-    #
-    # ЕСЛИ когда-нибудь снова появится широкий UDP-профиль после discord_udp
-    # или NFQWS2_PORTS_UDP расширят на большой диапазон — щит нужно вернуть,
-    # иначе P2P-голос и WebRTC поймают чужие фейки.
+    # Широкий диапазон разрешён только для распознанных discovery/STUN.
+    # Не добавлять сюда общий обработчик UDP: это затронет игры и WebRTC.
 
     # HTTP RKN (port 80): autocircular bypass of ISP DPI redirect (302 → block page).
     # 7 strategies from blockcheck2 results, ordered by simplicity.
@@ -2517,6 +2500,8 @@ create_official_config() {
     #
     # Все чтения саженных значений (safe_config_read выше) уже отработали по
     # боевому файлу, так что подмена цели здесь безопасна.
+    local udp_ports=443
+    [ "$saved_category_voice" = 0 ] || udp_ports="443,$Z2K_VOICE_PORTS"
     local _cfg_target="$config_file"
     config_file="${_cfg_target}.new.$$"
     rm -f "$config_file"
@@ -2576,7 +2561,7 @@ NFQWS2_ENABLE=1
 NFQWS2_PORTS_TCP="80,443,2053,2083,2087,2096,5222,8443"
 
 # UDP ports to process (will be filtered by --filter-udp in NFQWS2_OPT)
-NFQWS2_PORTS_UDP="443,50000-50100,1400,3478-3481,5349,19294-19344"
+NFQWS2_PORTS_UDP="${udp_ports}"
 
 # Discord voice/STUN: KEEPALIVE DISABLED (empty) — по канону bol-van.
 # Раньше (2026-06-11) на discord-портах connbytes-лимит снимался (keepalive),
@@ -2584,7 +2569,7 @@ NFQWS2_PORTS_UDP="443,50000-50100,1400,3478-3481,5349,19294-19344"
 # непрерывный decoy перед каждым медиапакетом → пинг 5000 сразу при старте стрима.
 # bol-van (#4450): "на linux нас спасёт connbytes" — медиапоток нельзя гнать
 # через NFQUEUE целиком; пробивается маленьким cutoff на старте, не keepalive'ом.
-# Теперь discord-порты идут под стандартным connbytes 1:5 (NFQWS2_PORTS_UDP) +
+# Теперь discord-порты идут под ограниченным connbytes (NFQWS2_PORTS_UDP) +
 # --out-range=-d4 в самой стратегии (тугой cutoff, #1267 "n2 или d2 лучше").
 # Голос пробивается на старте, стрим не страдает. Пусто = keepalive-правил нет.
 NFQWS2_PORTS_UDP_KEEPALIVE=""

@@ -1200,6 +1200,7 @@ quic_initial_www_google_com.bin
 quic_initial_www_google_com_2.bin
 quic_initial_www_google_com_3.bin
 quic_initial_rutracker_org.bin
+quic_initial_hostingtrade_ru.bin
 quic_initial_steamcommunity_com.bin
 quic_1.bin
 quic_4.bin
