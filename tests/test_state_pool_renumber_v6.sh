@@ -11,7 +11,7 @@ mkdir -p "$(dirname "$state")" "$(dirname "$custom")"
 awk '/^_z2k_migrate_pool_renumber(_v6)?\(\)/,/^}/' "$root/files/S99zapret2.new" > "$tmp/migration"
 . "$tmp/migration"
 # Exercise the guard using the shipped profile as the generator assembles it.
-eval "$(sed -n '/^    discord_udp="--filter-udp=/,/^$/p' "$root/lib/config_official.sh")"
+eval "$(sed -n '/^Z2K_VOICE_PORTS=/p; /^    discord_udp="--filter-udp=/,/^$/p' "$root/lib/config_official.sh")"
 for n in 1 2 3 4 5 6 7 8 9 10 11 12; do
     printf 'discord_udp\th%s\t%s\t123\tfrozen\tname\n' "$n" "$n"
 done > "$state"
@@ -44,4 +44,4 @@ cmp "$tmp/before" "$state.pre-renumber-v6"
 cp "$state" "$tmp/once"
 _z2k_migrate_pool_renumber_v6
 cmp "$tmp/once" "$state"
-printf '[PASS] Discord Voice: six slots, old pins, custom profiles and fallback state\n'
+printf '[PASS] Discord Voice: v6 migration, old pins, custom profiles and fallback state\n'
