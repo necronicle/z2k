@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "branch": "z2k-enhanced",
-  "seq": 224,
-  "current": "p-89.6",
+  "seq": 225,
+  "current": "p-89.7",
   "install_map": {
   "common/ipt.sh": ["/opt/zapret2/common/ipt.sh"],
   "files/000-zapret2.sh": ["/opt/etc/ndm/netfilter.d/000-zapret2.sh"],
@@ -231,7 +231,7 @@
   "files/z2k-dns-check.sh": "56474d9ee0d7939cbdcc02c1ea49253f9e4eb89247dd4a70eef38a4f6e89d452",
   "files/z2k-fix-tg-watchdog.sh": "95a063051c86b11fe96aa5b39349306500a54b1b25601b38184046cfedcd161e",
   "files/z2k-geosite.sh": "a7a0fb5a94cefafb454c8e62d2b81d9115efa4054941cd3ef63aef4dd8249ebb",
-  "files/z2k-insta-ip-refresh.sh": "8eb497f5145b0a48deaaa4e181698fd14592b6ff97043fa5b5fceebbcecb2baf",
+  "files/z2k-insta-ip-refresh.sh": "049fc3721f80d556c6213fca97d500b2e4b319f49c0cbc35aeed63bc27e6a0c9",
   "files/z2k-media-test.sh": "3d208a39a71be5d53b1ead60d90b11414054e529ec0b95181812a4bd1ea5b47f",
   "files/z2k-nfqueue-selfheal.sh": "2d74710ee14d3191b3ed327e5b3b106a3d2132d188376816a96a0d1eb4caec4f",
   "files/z2k-ppe-deoffload.sh": "7d14e9e43718bcf2521d86d9634c68e09de79acb33be782ea1e18eef3a11f8b7",
@@ -292,7 +292,7 @@
   "webpanel/www/fonts/FiraSans-600-latin.woff2": "f3cc7b2756c566cf8172bfd269d805c4a1eb953f6b6ce8bf2b2ddf49c5422189",
   "webpanel/www/fonts/FiraSans-700-cyrillic.woff2": "42a8013e902099b563e434d3ccb3bed87ff6d6af8d80fe51ff203f2ac487673b",
   "webpanel/www/fonts/FiraSans-700-latin.woff2": "811e73619cc2909792e8fa134c8d1ed714b898310dd4cc218fc29e40a5dc2890",
-  "webpanel/www/index.html": "f99c24b84e59f69eedfaed701ffa55757a029e1181adf885d788cfc539cffab1",
+  "webpanel/www/index.html": "017aa94701cfb75c8986227707afe316433a86bc33e5eeabf496b00de1c9a810",
   "webpanel/www/js/chrome.js": "3e2217758cde6d87f4809aaf65c4aafca582b936d9c53b19abb4adac1479fdef",
   "webpanel/www/js/core/api.js": "eaa798b49c02373a1cffcdee447587f9969194323dd5471ac74a07d4af7b235f",
   "webpanel/www/js/core/auth.js": "7afe5b139737783402f45fb654b9383b24d68779aae93a0f5f1847608252ad8c",
@@ -713,6 +713,7 @@
 {"v": "p-89.3", "type": "patch", "ts": "2026-12-14T14:40:49Z", "ref": "p-89.3", "desc": "Исправили сбой p-89.2, из-за которого после перестройки правил Keenetic мог перестать работать YouTube. Z2K восстанавливает правила движка, даже если остались только правила DNS. Добавили в preflight адреса Google Global Cache в сетях операторов.", "changed_files": ["webpanel/www/index.html", "files/000-zapret2.sh", "files/S99zapret2.new", "files/z2k-nfqueue-selfheal.sh", "lib/install.sh", "z2k-detect/builds/z2k-detect-linux-386", "z2k-detect/builds/z2k-detect-linux-amd64", "z2k-detect/builds/z2k-detect-linux-arm", "z2k-detect/builds/z2k-detect-linux-arm64", "z2k-detect/builds/z2k-detect-linux-mips", "z2k-detect/builds/z2k-detect-linux-mips64le", "z2k-detect/builds/z2k-detect-linux-mipsle", "z2k-detect/builds/z2k-detect-linux-ppc64", "z2k-detect/builds/z2k-detect-linux-riscv64", "UPDATES.json"], "steps": ["refresh-binaries", "restart-service"], "full_install": false},
 {"v": "p-89.4", "type": "patch", "ts": "2026-12-14T16:56:21Z", "ref": "p-89.4", "desc": "Для каждого домена Instagram и связанных CDN Z2K оставляет один подходящий IPv4 из ответа сервера. После установки обновления планировщик автоматически обновит привязки, если эта функция включена. При отсутствии подходящего ответа прежние адреса сохранятся.", "changed_files": ["webpanel/www/index.html", "files/z2k-insta-ip-refresh.sh", "UPDATES.json"], "steps": [], "full_install": false},
 {"v": "p-89.5", "type": "patch", "ts": "2026-12-14T19:15:20Z", "ref": "p-89.5", "desc": "Вернули несколько IPv4 для Instagram и CDN после жалоб на доступность в p-89.4. Теперь Z2K закрепляет до восьми адресов на каждое из девяти основных имён. Остальные имена снова используют обычный DNS, привязки D2K сохраняются.", "changed_files": ["webpanel/www/index.html", "files/z2k-insta-ip-refresh.sh", "files/z2k-scheduler.sh", "lib/auto_update.sh", "lib/install.sh", "lib/menu.sh", "UPDATES.json"], "steps": ["restart-service"], "full_install": false},
-{"v": "p-89.6", "type": "patch", "ts": "2026-12-15T16:46:29Z", "ref": "p-89.6", "desc": "Вернули для видеокэшей YouTube в сетях провайдеров поведение до p-89.3. Подключения к ним снова идут без предварительной пробы. Исправление восстановления правил Keenetic сохранено.", "changed_files": ["webpanel/www/index.html", "files/S99zapret2.new", "z2k-detect/builds/z2k-detect-linux-386", "z2k-detect/builds/z2k-detect-linux-amd64", "z2k-detect/builds/z2k-detect-linux-arm", "z2k-detect/builds/z2k-detect-linux-arm64", "z2k-detect/builds/z2k-detect-linux-mips", "z2k-detect/builds/z2k-detect-linux-mips64le", "z2k-detect/builds/z2k-detect-linux-mipsle", "z2k-detect/builds/z2k-detect-linux-ppc64", "z2k-detect/builds/z2k-detect-linux-riscv64", "UPDATES.json"], "steps": ["refresh-binaries", "restart-service"], "full_install": false}
+{"v": "p-89.6", "type": "patch", "ts": "2026-12-15T16:46:29Z", "ref": "p-89.6", "desc": "Вернули для видеокэшей YouTube в сетях провайдеров поведение до p-89.3. Подключения к ним снова идут без предварительной пробы. Исправление восстановления правил Keenetic сохранено.", "changed_files": ["webpanel/www/index.html", "files/S99zapret2.new", "z2k-detect/builds/z2k-detect-linux-386", "z2k-detect/builds/z2k-detect-linux-amd64", "z2k-detect/builds/z2k-detect-linux-arm", "z2k-detect/builds/z2k-detect-linux-arm64", "z2k-detect/builds/z2k-detect-linux-mips", "z2k-detect/builds/z2k-detect-linux-mips64le", "z2k-detect/builds/z2k-detect-linux-mipsle", "z2k-detect/builds/z2k-detect-linux-ppc64", "z2k-detect/builds/z2k-detect-linux-riscv64", "UPDATES.json"], "steps": ["refresh-binaries", "restart-service"], "full_install": false},
+{"v": "p-89.7", "type": "patch", "ts": "2026-12-16T15:56:32Z", "ref": "p-89.7", "desc": "Instagram: роутер проверяет доступность адресов и при сбое ищет замену для фото и видео с проверкой сертификата исходного имени. Сохраняется один адрес на имя и до четырёх дополнительных медиаимён.", "changed_files": ["webpanel/www/index.html", "files/z2k-insta-ip-refresh.sh", "UPDATES.json"], "steps": [], "full_install": false}
   ]
 }
