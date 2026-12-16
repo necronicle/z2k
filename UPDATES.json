@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "branch": "z2k-enhanced",
-  "seq": 225,
-  "current": "p-89.7",
+  "seq": 226,
+  "current": "p-89.8",
   "install_map": {
   "common/ipt.sh": ["/opt/zapret2/common/ipt.sh"],
   "files/000-zapret2.sh": ["/opt/etc/ndm/netfilter.d/000-zapret2.sh"],
@@ -13,6 +13,7 @@
   "files/fake/quic_4.bin": ["/opt/zapret2/files/fake/quic_4.bin"],
   "files/fake/quic_5.bin": ["/opt/zapret2/files/fake/quic_5.bin"],
   "files/fake/quic_6.bin": ["/opt/zapret2/files/fake/quic_6.bin"],
+  "files/fake/quic_initial_hostingtrade_ru.bin": ["/opt/zapret2/files/fake/quic_initial_hostingtrade_ru.bin"],
   "files/fake/quic_initial_rutracker_org.bin": ["/opt/zapret2/files/fake/quic_initial_rutracker_org.bin"],
   "files/fake/quic_initial_steamcommunity_com.bin": ["/opt/zapret2/files/fake/quic_initial_steamcommunity_com.bin"],
   "files/fake/quic_initial_www_google_com.bin": ["/opt/zapret2/files/fake/quic_initial_www_google_com.bin"],
@@ -155,13 +156,14 @@
   "files_sha256": {
   "common/ipt.sh": "0530b043dbb52e544715193e6cbad84e50155d5b1c451a5e26f0b2de7c3f2f62",
   "files/000-zapret2.sh": "872cc3e9a0dd9258166954f251b13fde5dc17d6b3dd9d9c4702931b725380b8f",
-  "files/S99zapret2.new": "cae9795cc919fd69fd8d3b66338afd3da1cd557d830307bf836c7b1be74f9928",
+  "files/S99zapret2.new": "978f722aa2bd55a54bdc0b09f85196388d267a542546c37983fc1eb419d240f0",
   "files/etc/z2k-roots.pem": "73e33da886473f1cf2a347fc5be8688540861abd60ac6caa0da1b84242bcdd76",
   "files/etc/z2k-update-pub.pem": "1041720fa0dff53e2babbf547a705c2f43c30bca2c6ca2ddf7144cfe3b470a01",
   "files/fake/quic_1.bin": "f4589c57749f956bb30538197a521d7005f8b0a8723b4707e72405e51ddac50a",
   "files/fake/quic_4.bin": "0e53683f2408bab1f52bc3db10c11b3a2bf238f68db64f4d0ea8aff37e07a61d",
   "files/fake/quic_5.bin": "a7ea947b0efe4690b91f6180ff16c0f750443901f0f6310d94dca9f0b8606dac",
   "files/fake/quic_6.bin": "97f544d62aaa0d85db91dbb611a3e1782647dda243777417d57096ed7e668a1c",
+  "files/fake/quic_initial_hostingtrade_ru.bin": "58333992ccf02b56520221768fa820af7cb1c3f392fe678be89fbaf658ec8fb5",
   "files/fake/quic_initial_rutracker_org.bin": "d5d77f90ff45489d246bd447c3e9f28e98891e206dc17c79d4de1da6bd0f18e8",
   "files/fake/quic_initial_steamcommunity_com.bin": "2fe18b3bd20807d36704d0b072092ee49ae84edca907a4420ab9a0f0f28fddcf",
   "files/fake/quic_initial_www_google_com.bin": "f4589c57749f956bb30538197a521d7005f8b0a8723b4707e72405e51ddac50a",
@@ -207,7 +209,7 @@
   "files/lists/youtube_ips6.txt": "d51f5e44b989b503729ae35b79cf80adf7e47ac96fde42d785e0ba6e501c28cb",
   "files/lua/z2k-alert.lua": "7754a8fb2b436ea3c7474f430501de12a60cfd2c6553577f3f597c4d46b42a0d",
   "files/lua/z2k-fooling-ext.lua": "4b5efb6672f54dbe4d04440066f06e84d92e43c8534cdfb88d136028e6d8231f",
-  "files/lua/z2k-modern-core.lua": "6096e9edc9de685553c90827a0d6aa9e7fa672676feb2d03716ab975036cf74b",
+  "files/lua/z2k-modern-core.lua": "1e7bcdb880f505aab99595c7a24524ef113ad918c3579ea31626f19b7f0ae690",
   "files/lua/z2k-nfqws1-compat.lua": "d3ee32db5bdfcee6ed5c054dc3f584cf097b2cf2b7eb0d52c0f0795c4ca3d9e5",
   "files/lua/z2k-preflight.lua": "da2f432ceba51ab8e1b243c1d7f284eb532812aa267ad793bff1352792717ed9",
   "files/lua/z2k-quic-reject.lua": "0234eef9ee050fe49802caefca89e94c6b0fdc0f8ca6a9523b8c1ae751b59131",
@@ -226,7 +228,7 @@
   "files/z2k-agh-sync.sh": "0fd879c108b582be52f74e834d2ce21077b1b2885eff227549e2ed10bd41d13a",
   "files/z2k-auto-update.sh": "0aa7dfb57e49869d1f4cd5fa40a40768bdb401b5adc32f5b81dba6061408d1d3",
   "files/z2k-blocked-monitor.sh": "441c5054e002c17aa7223a8694fa943a62579643a03d99b0870a94060e358a2f",
-  "files/z2k-config-validator.sh": "fbebaf0886cde8348b91e96e9cfed284cd09e87e4bde84c668fdd16dc36c6eb4",
+  "files/z2k-config-validator.sh": "1ce95f7a4c0a9a69202a72dd8f752329d85863cd8168dd4bb20e1d9d6c6af847",
   "files/z2k-diag.sh": "a499ca899d52f89a4d83a25c006a377caf40086bdb452a88f54634065afc838a",
   "files/z2k-dns-check.sh": "56474d9ee0d7939cbdcc02c1ea49253f9e4eb89247dd4a70eef38a4f6e89d452",
   "files/z2k-fix-tg-watchdog.sh": "95a063051c86b11fe96aa5b39349306500a54b1b25601b38184046cfedcd161e",
@@ -246,7 +248,7 @@
   "files/z2k-ytimg-refresh.sh": "ca8899fdad4729d46386d67d005b4823b746620b37b9c389c06a652a6768279d",
   "lib/auto_update.sh": "9c138db537b9c65c3217fc04c2318b4e5328ef81b4fd1b174312a1baeb00380d",
   "lib/config.sh": "48ce8a12848dc893ff8b102dc607f9079369b17132a440971dd29870ae852614",
-  "lib/config_official.sh": "34ab7b8f0ca429183191b0655d6ca1c5c2a2f7bf5adec465e2e0c252b0908d7a",
+  "lib/config_official.sh": "90d5d7f39bbddc888fa2cb3173162c40c42ebb9957230a67ac0d37a4f432b52f",
   "lib/install.sh": "514b8aa9d366b53ed09020d3314f5677db79cf9045d1b2f12e1490910d935d72",
   "lib/menu.sh": "cda9a3f3d2991d1b8e499d2d735a7120fdbc1e5c3af34ea9bdc24aef436e14ac",
   "lib/strategies.sh": "87f1ced9815120a019ef1f7f9256e212ca8e32374ea213fd1fc839e3e51fa705",
@@ -292,7 +294,7 @@
   "webpanel/www/fonts/FiraSans-600-latin.woff2": "f3cc7b2756c566cf8172bfd269d805c4a1eb953f6b6ce8bf2b2ddf49c5422189",
   "webpanel/www/fonts/FiraSans-700-cyrillic.woff2": "42a8013e902099b563e434d3ccb3bed87ff6d6af8d80fe51ff203f2ac487673b",
   "webpanel/www/fonts/FiraSans-700-latin.woff2": "811e73619cc2909792e8fa134c8d1ed714b898310dd4cc218fc29e40a5dc2890",
-  "webpanel/www/index.html": "017aa94701cfb75c8986227707afe316433a86bc33e5eeabf496b00de1c9a810",
+  "webpanel/www/index.html": "f62d9768707f1003430d10dab9459cdf0ab2566fb062a8e4fb42746f5ff603c3",
   "webpanel/www/js/chrome.js": "3e2217758cde6d87f4809aaf65c4aafca582b936d9c53b19abb4adac1479fdef",
   "webpanel/www/js/core/api.js": "eaa798b49c02373a1cffcdee447587f9969194323dd5471ac74a07d4af7b235f",
   "webpanel/www/js/core/auth.js": "7afe5b139737783402f45fb654b9383b24d68779aae93a0f5f1847608252ad8c",
@@ -336,7 +338,7 @@
   "z2k-warpd/builds/z2k-warpd-linux-ppc64": "f3a41d2d5c1973b2e6f0d8349dafcd2e88a6dfbb2c4309cf76d043f00f4d095c",
   "z2k-warpd/builds/z2k-warpd-linux-riscv64": "cf6d4fbda9ab0aefe47832969b7cb7b2b715665c24e40846b6349b2b320fe896",
   "z2k-warpd/builds/z2k-warpd-linux-x86": "ef7f592a8fa87fd7efde4ec9e95f7c964c21bfd6267955f2acb3af0aba922f86",
-  "z2k.sh": "a0bce36f1fcf87a0e79d89a159f4b4527f8bf6fc4a95bb1b71486ba18b247036"
+  "z2k.sh": "cea838803cc34380d1e9693482e18053f8ede4bf2c1d472293494fb1867b57ec"
   },
   "history": [
 {"v": "r-1", "type": "reinstall", "ts": "2026-05-04T00:00:00Z", "ref": "vk-whitelist-ext", "desc": "Extend whitelist with VK service/CDN domains (vkuseraudio/vkuservideo/vk-cdn/mvk/vkpay/vkforms/etc) — fixes broken photo comments and other XHR over non-vk.com VK domains", "changed_files": ["lib/config.sh"]},
@@ -714,6 +716,7 @@
 {"v": "p-89.4", "type": "patch", "ts": "2026-12-14T16:56:21Z", "ref": "p-89.4", "desc": "Для каждого домена Instagram и связанных CDN Z2K оставляет один подходящий IPv4 из ответа сервера. После установки обновления планировщик автоматически обновит привязки, если эта функция включена. При отсутствии подходящего ответа прежние адреса сохранятся.", "changed_files": ["webpanel/www/index.html", "files/z2k-insta-ip-refresh.sh", "UPDATES.json"], "steps": [], "full_install": false},
 {"v": "p-89.5", "type": "patch", "ts": "2026-12-14T19:15:20Z", "ref": "p-89.5", "desc": "Вернули несколько IPv4 для Instagram и CDN после жалоб на доступность в p-89.4. Теперь Z2K закрепляет до восьми адресов на каждое из девяти основных имён. Остальные имена снова используют обычный DNS, привязки D2K сохраняются.", "changed_files": ["webpanel/www/index.html", "files/z2k-insta-ip-refresh.sh", "files/z2k-scheduler.sh", "lib/auto_update.sh", "lib/install.sh", "lib/menu.sh", "UPDATES.json"], "steps": ["restart-service"], "full_install": false},
 {"v": "p-89.6", "type": "patch", "ts": "2026-12-15T16:46:29Z", "ref": "p-89.6", "desc": "Вернули для видеокэшей YouTube в сетях провайдеров поведение до p-89.3. Подключения к ним снова идут без предварительной пробы. Исправление восстановления правил Keenetic сохранено.", "changed_files": ["webpanel/www/index.html", "files/S99zapret2.new", "z2k-detect/builds/z2k-detect-linux-386", "z2k-detect/builds/z2k-detect-linux-amd64", "z2k-detect/builds/z2k-detect-linux-arm", "z2k-detect/builds/z2k-detect-linux-arm64", "z2k-detect/builds/z2k-detect-linux-mips", "z2k-detect/builds/z2k-detect-linux-mips64le", "z2k-detect/builds/z2k-detect-linux-mipsle", "z2k-detect/builds/z2k-detect-linux-ppc64", "z2k-detect/builds/z2k-detect-linux-riscv64", "UPDATES.json"], "steps": ["refresh-binaries", "restart-service"], "full_install": false},
-{"v": "p-89.7", "type": "patch", "ts": "2026-12-16T15:56:32Z", "ref": "p-89.7", "desc": "Instagram: роутер проверяет доступность адресов и при сбое ищет замену для фото и видео с проверкой сертификата исходного имени. Сохраняется один адрес на имя и до четырёх дополнительных медиаимён.", "changed_files": ["webpanel/www/index.html", "files/z2k-insta-ip-refresh.sh", "UPDATES.json"], "steps": [], "full_install": false}
+{"v": "p-89.7", "type": "patch", "ts": "2026-12-16T15:56:32Z", "ref": "p-89.7", "desc": "Instagram: роутер проверяет доступность адресов и при сбое ищет замену для фото и видео с проверкой сертификата исходного имени. Сохраняется один адрес на имя и до четырёх дополнительных медиаимён.", "changed_files": ["webpanel/www/index.html", "files/z2k-insta-ip-refresh.sh", "UPDATES.json"], "steps": [], "full_install": false},
+{"v": "p-89.8", "type": "patch", "ts": "2026-12-16T18:47:32Z", "ref": "p-89.8", "desc": "Звонки FaceTime, Telegram и Google Meet: расширили диапазон UDP для STUN и добавили стратегию по конфигурации blitss. Включается с голосовой категорией. Обработка UDP 443 не менялась.", "changed_files": ["webpanel/www/index.html", "files/S99zapret2.new", "files/fake/quic_initial_hostingtrade_ru.bin", "files/lua/z2k-modern-core.lua", "files/z2k-config-validator.sh", "lib/config_official.sh", "z2k.sh", "UPDATES.json"], "steps": ["regen-config", "validate-config", "restart-service"], "full_install": false}
   ]
 }
