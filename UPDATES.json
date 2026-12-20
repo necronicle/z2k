@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "branch": "z2k-enhanced",
-  "seq": 226,
-  "current": "p-89.9",
+  "seq": 227,
+  "current": "p-89.10",
   "install_map": {
   "common/ipt.sh": ["/opt/zapret2/common/ipt.sh"],
   "files/000-zapret2.sh": ["/opt/etc/ndm/netfilter.d/000-zapret2.sh"],
@@ -155,8 +155,8 @@
   },
   "files_sha256": {
   "common/ipt.sh": "0530b043dbb52e544715193e6cbad84e50155d5b1c451a5e26f0b2de7c3f2f62",
-  "files/000-zapret2.sh": "872cc3e9a0dd9258166954f251b13fde5dc17d6b3dd9d9c4702931b725380b8f",
-  "files/S99zapret2.new": "978f722aa2bd55a54bdc0b09f85196388d267a542546c37983fc1eb419d240f0",
+  "files/000-zapret2.sh": "ed5894da87c7bb5c1eed0d85af0e3dd5ed6e3afdd1f98bd94f6aa9acb2da2f06",
+  "files/S99zapret2.new": "df0f2622a1dd569652720ba6a5f7f1fc32d44d4039ca5fbf981cdebafc8f8fe5",
   "files/etc/z2k-roots.pem": "73e33da886473f1cf2a347fc5be8688540861abd60ac6caa0da1b84242bcdd76",
   "files/etc/z2k-update-pub.pem": "1041720fa0dff53e2babbf547a705c2f43c30bca2c6ca2ddf7144cfe3b470a01",
   "files/fake/quic_1.bin": "f4589c57749f956bb30538197a521d7005f8b0a8723b4707e72405e51ddac50a",
@@ -249,7 +249,7 @@
   "lib/auto_update.sh": "9c138db537b9c65c3217fc04c2318b4e5328ef81b4fd1b174312a1baeb00380d",
   "lib/config.sh": "48ce8a12848dc893ff8b102dc607f9079369b17132a440971dd29870ae852614",
   "lib/config_official.sh": "90d5d7f39bbddc888fa2cb3173162c40c42ebb9957230a67ac0d37a4f432b52f",
-  "lib/install.sh": "514b8aa9d366b53ed09020d3314f5677db79cf9045d1b2f12e1490910d935d72",
+  "lib/install.sh": "a82d9cfaeac3694ba619aef387d85109a1ee9a17069a087f444f71619e8bf0ec",
   "lib/menu.sh": "cda9a3f3d2991d1b8e499d2d735a7120fdbc1e5c3af34ea9bdc24aef436e14ac",
   "lib/strategies.sh": "87f1ced9815120a019ef1f7f9256e212ca8e32374ea213fd1fc839e3e51fa705",
   "lib/utils.sh": "8497ed2d7f08882b193b1c51c0b6e072d1aa8fe17031c17c86adea74e4f45ec7",
@@ -294,7 +294,7 @@
   "webpanel/www/fonts/FiraSans-600-latin.woff2": "f3cc7b2756c566cf8172bfd269d805c4a1eb953f6b6ce8bf2b2ddf49c5422189",
   "webpanel/www/fonts/FiraSans-700-cyrillic.woff2": "42a8013e902099b563e434d3ccb3bed87ff6d6af8d80fe51ff203f2ac487673b",
   "webpanel/www/fonts/FiraSans-700-latin.woff2": "811e73619cc2909792e8fa134c8d1ed714b898310dd4cc218fc29e40a5dc2890",
-  "webpanel/www/index.html": "c7a4f96d7961601426e681e2dcc8a7964ee6c0a32e3ee1490e15b265157dae3a",
+  "webpanel/www/index.html": "d39160aa7c9e58fb09cb7563ccb1dd6895a2480a71cce5a17c25ba04b5103354",
   "webpanel/www/js/chrome.js": "3e2217758cde6d87f4809aaf65c4aafca582b936d9c53b19abb4adac1479fdef",
   "webpanel/www/js/core/api.js": "eaa798b49c02373a1cffcdee447587f9969194323dd5471ac74a07d4af7b235f",
   "webpanel/www/js/core/auth.js": "7afe5b139737783402f45fb654b9383b24d68779aae93a0f5f1847608252ad8c",
@@ -717,6 +717,7 @@
 {"v": "p-89.5", "type": "patch", "ts": "2026-12-14T19:15:20Z", "ref": "p-89.5", "desc": "Вернули несколько IPv4 для Instagram и CDN после жалоб на доступность в p-89.4. Теперь Z2K закрепляет до восьми адресов на каждое из девяти основных имён. Остальные имена снова используют обычный DNS, привязки D2K сохраняются.", "changed_files": ["webpanel/www/index.html", "files/z2k-insta-ip-refresh.sh", "files/z2k-scheduler.sh", "lib/auto_update.sh", "lib/install.sh", "lib/menu.sh", "UPDATES.json"], "steps": ["restart-service"], "full_install": false},
 {"v": "p-89.6", "type": "patch", "ts": "2026-12-15T16:46:29Z", "ref": "p-89.6", "desc": "Вернули для видеокэшей YouTube в сетях провайдеров поведение до p-89.3. Подключения к ним снова идут без предварительной пробы. Исправление восстановления правил Keenetic сохранено.", "changed_files": ["webpanel/www/index.html", "files/S99zapret2.new", "z2k-detect/builds/z2k-detect-linux-386", "z2k-detect/builds/z2k-detect-linux-amd64", "z2k-detect/builds/z2k-detect-linux-arm", "z2k-detect/builds/z2k-detect-linux-arm64", "z2k-detect/builds/z2k-detect-linux-mips", "z2k-detect/builds/z2k-detect-linux-mips64le", "z2k-detect/builds/z2k-detect-linux-mipsle", "z2k-detect/builds/z2k-detect-linux-ppc64", "z2k-detect/builds/z2k-detect-linux-riscv64", "UPDATES.json"], "steps": ["refresh-binaries", "restart-service"], "full_install": false},
 {"v": "p-89.7", "type": "patch", "ts": "2026-12-16T15:56:32Z", "ref": "p-89.7", "desc": "Instagram: роутер проверяет доступность адресов и при сбое ищет замену для фото и видео с проверкой сертификата исходного имени. Сохраняется один адрес на имя и до четырёх дополнительных медиаимён.", "changed_files": ["webpanel/www/index.html", "files/z2k-insta-ip-refresh.sh", "UPDATES.json"], "steps": [], "full_install": false},
-{"v": "p-89.9", "type": "patch", "ts": "2026-12-16T19:01:40Z", "ref": "p-89.9", "desc": "Звонки FaceTime, Telegram и Google Meet: расширили диапазон UDP для STUN и добавили стратегию по конфигурации blitss. Включается с голосовой категорией. Обработка UDP 443 не менялась.", "changed_files": ["webpanel/www/index.html", "files/S99zapret2.new", "files/fake/quic_initial_hostingtrade_ru.bin", "files/lua/z2k-modern-core.lua", "files/z2k-config-validator.sh", "lib/config_official.sh", "z2k.sh", "UPDATES.json"], "steps": ["regen-config", "validate-config", "restart-service"], "full_install": false}
+{"v": "p-89.9", "type": "patch", "ts": "2026-12-16T19:01:40Z", "ref": "p-89.9", "desc": "Звонки FaceTime, Telegram и Google Meet: расширили диапазон UDP для STUN и добавили стратегию по конфигурации blitss. Включается с голосовой категорией. Обработка UDP 443 не менялась.", "changed_files": ["webpanel/www/index.html", "files/S99zapret2.new", "files/fake/quic_initial_hostingtrade_ru.bin", "files/lua/z2k-modern-core.lua", "files/z2k-config-validator.sh", "lib/config_official.sh", "z2k.sh", "UPDATES.json"], "steps": ["regen-config", "validate-config", "restart-service"], "full_install": false},
+{"v": "p-89.10", "type": "patch", "ts": "2026-12-20T06:17:44Z", "ref": "p-89.10", "desc": "Keenetic: при ошибке установки правил NFQUEUE служба сообщает о сбое и не запускает новые демоны. При восстановлении правил NDM проверяет, что PID из файла принадлежит nfqws2.", "changed_files": ["webpanel/www/index.html", "files/000-zapret2.sh", "files/S99zapret2.new", "lib/install.sh", "UPDATES.json"], "steps": ["restart-service"], "full_install": false}
   ]
 }
