@@ -29,6 +29,7 @@ fi
 # Не восстанавливать NFQUEUE-правила, если nfqws2 не запущен.
 # Иначе трафик может уйти в очередь без потребителя.
 is_nfqws2_running() {
+    local pidfile pid exe
     if command -v pidof >/dev/null 2>&1; then
         pidof nfqws2 >/dev/null 2>&1 && return 0
     fi
@@ -37,8 +38,10 @@ is_nfqws2_running() {
     for pidfile in /var/run/nfqws2_*.pid /var/run/nfqws2.pid; do
         [ -f "$pidfile" ] || continue
         pid="$(cat "$pidfile" 2>/dev/null)"
-        [ -n "$pid" ] || continue
-        kill -0 "$pid" 2>/dev/null && return 0
+        case "$pid" in ''|0*|*[!0-9]*) continue ;; esac
+        kill -0 "$pid" 2>/dev/null || continue
+        exe=$(readlink "/proc/$pid/exe" 2>/dev/null) || continue
+        case "${exe##*/}" in nfqws2|'nfqws2 (deleted)') return 0 ;; esac
     done
 
     return 1
@@ -127,12 +130,12 @@ nfq_rules_present() {
 }
 
 run_start_fw() {   # $1 — метка для журнала
-    local _t0 _t1
+    local _t0 _t1 rc=0
     _t0="$(date +%s 2>/dev/null || echo 0)"
-    Z2K_NDM_REPAIR=1 "$INIT_SCRIPT" start_fw >/dev/null 2>&1
+    Z2K_NDM_REPAIR=1 "$INIT_SCRIPT" start_fw >/dev/null 2>&1 || rc=$?
     _t1="$(date +%s 2>/dev/null || echo 0)"
     [ "$_t1" -gt 0 ] && echo "$_t1" > "$LAST_RUN" 2>/dev/null
-    hook_log "$1 dur=$((_t1 - _t0))s"
+    hook_log "$1 dur=$((_t1 - _t0))s rc=$rc"
 }
 
 # Пере-применение — в фон (hook у NDM синхронный, должен вернуться быстро);

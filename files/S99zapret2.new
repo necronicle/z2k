@@ -2920,10 +2920,10 @@ _fw_nfqws_post4()
         rule="$(ipt_mark_filter) $connchk -m mark ! --mark $DESYNC_MARK/$DESYNC_MARK $2 $IPSET_EXCLUDE dst -j NFQUEUE --queue-num $3 --queue-bypass"
         if [ -n "$4" ] ; then
             for i in $4; do
-                ipt_add_del $1 POSTROUTING -t mangle -o $i $rule
+                ipt_add_del $1 POSTROUTING -t mangle -o $i $rule || z2k_nfq_rc=$?
             done
         else
-            ipt_add_del $1 POSTROUTING -t mangle $rule
+            ipt_add_del $1 POSTROUTING -t mangle $rule || z2k_nfq_rc=$?
         fi
     }
 }
@@ -2944,10 +2944,10 @@ _fw_nfqws_post6()
         rule="$(ipt_mark_filter) $connchk -m mark ! --mark $DESYNC_MARK/$DESYNC_MARK $2 $IPSET_EXCLUDE6 dst -j NFQUEUE --queue-num $3 --queue-bypass"
         if [ -n "$4" ] ; then
             for i in $4; do
-                ipt6_add_del $1 POSTROUTING -t mangle -o $i $rule
+                ipt6_add_del $1 POSTROUTING -t mangle -o $i $rule || z2k_nfq_rc=$?
             done
         else
-            ipt6_add_del $1 POSTROUTING -t mangle $rule
+            ipt6_add_del $1 POSTROUTING -t mangle $rule || z2k_nfq_rc=$?
         fi
     }
 }
@@ -3025,12 +3025,12 @@ _fw_nfqws_pre4()
         if [ -n "$4" ] ; then
             for i in $4; do
                 # iptables PREROUTING chain is before NAT. not possible to have DNATed ip's there
-                ipt_add_del $1 INPUT -t mangle -i $i $rule
-                z2k_inbound_forward 4 "$1" "$2" "$i" -i "$i" $rule
+                ipt_add_del $1 INPUT -t mangle -i $i $rule || z2k_nfq_rc=$?
+                z2k_inbound_forward 4 "$1" "$2" "$i" -i "$i" $rule || z2k_nfq_rc=$?
             done
         else
-            ipt_add_del $1 INPUT -t mangle $rule
-            z2k_inbound_forward 4 "$1" "$2" "" $rule
+            ipt_add_del $1 INPUT -t mangle $rule || z2k_nfq_rc=$?
+            z2k_inbound_forward 4 "$1" "$2" "" $rule || z2k_nfq_rc=$?
         fi
     }
 }
@@ -3054,12 +3054,12 @@ _fw_nfqws_pre6()
         if [ -n "$4" ] ; then
             for i in $4; do
                 # iptables PREROUTING chain is before NAT. not possible to have DNATed ip's there
-                ipt6_add_del $1 INPUT -t mangle -i $i $rule
-                z2k_inbound_forward 6 "$1" "$2" "$i" -i "$i" $rule
+                ipt6_add_del $1 INPUT -t mangle -i $i $rule || z2k_nfq_rc=$?
+                z2k_inbound_forward 6 "$1" "$2" "$i" -i "$i" $rule || z2k_nfq_rc=$?
             done
         else
-            ipt6_add_del $1 INPUT -t mangle $rule
-            z2k_inbound_forward 6 "$1" "$2" "" $rule
+            ipt6_add_del $1 INPUT -t mangle $rule || z2k_nfq_rc=$?
+            z2k_inbound_forward 6 "$1" "$2" "" $rule || z2k_nfq_rc=$?
         fi
     }
 }
@@ -3578,7 +3578,9 @@ start_fw()
     # Использовать официальную функцию из common/linux_fw.sh
     z2k_connmark_init
     z2k_conntrack_tune_start
-    local repaired=0
+    # Upstream returns 0 after running all rules. Keep individual queue
+    # failures in this invocation even if a later rule succeeds.
+    local repaired=0 z2k_nfq_rc=0
     if [ "${Z2K_NDM_REPAIR:-0}" = 1 ]; then
         if z2k_fw_snapshot repair; then repaired=1
         elif [ "$?" != 2 ]; then return 1
@@ -3586,7 +3588,7 @@ start_fw()
     fi
     if [ "$repaired" = 0 ]; then
         z2k_sweep_stale_wan_nfqueue
-        zapret_apply_firewall
+        zapret_apply_firewall || z2k_nfq_rc=$?
     fi
     # Локалка — мимо десинка всегда (см. коммент у z2k_seed_local_exclusions).
     # После apply_firewall: сеты к этому моменту созданы апстримом, а `-exist`
@@ -3598,6 +3600,11 @@ start_fw()
         z2k_policy_connmark_start
         z2k_udp_masquerade_fix_start
         z2k_rst_filter_purge
+        if [ "$z2k_nfq_rc" != 0 ]; then
+            echo "ERROR: NFQUEUE firewall setup failed (rc=$z2k_nfq_rc)" >&2
+            logger -t z2k "NFQUEUE firewall setup failed (rc=$z2k_nfq_rc)" || :
+            return "$z2k_nfq_rc"
+        fi
     fi
 
     # Game WARP mode — bring up the usque (MASQUE) tunnel + game-ipset split-tunnel
@@ -3941,7 +3948,10 @@ start()
     load_modules || echo "Warning: Some modules failed to load"
 
     # 2. ��������� firewall �������
-    [ "$INIT_APPLY_FW" = "1" ] && start_fw
+    if [ "$INIT_APPLY_FW" = "1" ] && ! start_fw; then
+        echo "ERROR: zapret2 service NOT started — firewall setup failed" >&2
+        return 1
+    fi
 
     # 2.1. ����������� autohostlist ����� (���� ��������)
     ensure_autohostlist_files
