@@ -27,7 +27,6 @@ import (
 	"io"
 	"log"
 	"net"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -75,7 +74,7 @@ var (
 	maxTries       = flag.Int("max-tries", 4, "max upstream IPs to try per connection before dropping")
 	firstByteTO    = flag.Duration("first-byte-timeout", 4*time.Second, "how long an upstream has to deliver the server's first TLS handshake record after the replayed ClientHello before it is demoted and another one is tried")
 	resolverAddr   = flag.String("resolver", "1.1.1.1:53", "DNS server queried DIRECTLY for the upstream pool, to bypass the router's ndnproxy whose cache goes stale and strands the pool on dead IPs (system resolver is still used as a fallback/union)")
-	probePath      = flag.String("probe-path", topicPath, "path fetched THROUGH each upstream when probing — must return a sizeable body, not a redirect")
+	probePath      = flag.String("probe-path", "/forum/index.php", "path fetched THROUGH each upstream when probing — must return a sizeable body, not a redirect")
 	probeBytes     = flag.Int("probe-bytes", 8192, "body bytes an upstream must actually deliver to count as live")
 	maxClients     = flag.Int("max-clients", 128, "ceiling on concurrent client connections; further connections are refused immediately rather than queued")
 	directFallback = flag.Bool("direct-fallback", true, "when no upstream can serve the target, resolve it ourselves and connect DIRECTLY instead of dropping the client")
@@ -220,7 +219,7 @@ func (p *pool) healthLoop() {
 	p.resolve()        // populate the pool from DNS BEFORE the first probe
 	go p.refreshLoop() // and keep re-resolving in the background
 	for {
-		p.probeAll(probeNode)
+		p.probeAll()
 		// RU blocks a rotating subset of the blockme pool, so there are windows where
 		// every currently-known IP is dead at once (health: 0/N live). While the pool
 		// is empty, re-resolve + re-probe every recoverEvery (~10s) instead of waiting
@@ -348,98 +347,64 @@ func (p *pool) resolve() {
 	p.mu.Unlock()
 }
 
-const (
-	topicPath = "/forum/viewtopic.php?t=5567613" // public Firefox support topic
-	indexPath = "/forum/index.php"
-)
-
-type health int
-
-const (
-	dead health = iota
-	missingTopic
-	indexOnly
-	healthy
-)
-
-// One health round at a time. Publish successful nodes as they finish, then
-// remove stale entries. Never restore a node demoted after its early publication.
-func (p *pool) probeAll(check func(string) health) {
+// probeAll probes every known IP in PARALLEL and atomically swaps in the live
+// set. Parallel keeps this ~= probeTO regardless of how many pool IPs are dead.
+func (p *pool) probeAll() {
 	p.mu.RLock()
 	all := append([]string(nil), p.all...)
-	prev := len(p.live)
 	p.mu.RUnlock()
-	type result struct {
-		ip     string
-		status health
-	}
-	results := make(chan result, len(all))
+	var wg sync.WaitGroup
+	var lmu sync.Mutex
+	var live, degraded []string
 	for _, ip := range all {
-		go func() {
-			r := result{ip: ip}
+		wg.Add(1)
+		go func(ip string) {
+			defer wg.Done()
+			// Same reasoning as handle(): probeProxy parses bytes from an untrusted
+			// upstream, and a panic here would kill the daemon rather than one probe.
 			defer func() {
-				if v := recover(); v != nil {
-					log.Printf("[rt-proxy] panic probing %s: %v", ip, v)
+				if r := recover(); r != nil {
+					log.Printf("[rt-proxy] panic probing %s: %v — treated as dead", ip, r)
 				}
-				results <- r
 			}()
-			r.status = check(ip)
-		}()
+			full, hs := probeProxy(ip)
+			lmu.Lock()
+			if full {
+				live = append(live, ip)
+			}
+			if hs {
+				degraded = append(degraded, ip)
+			}
+			lmu.Unlock()
+		}(ip)
 	}
-	passed := make(map[string]bool, len(all))
-	var backup []string
-	for range all {
-		r := <-results
-		switch r.status {
-		case healthy:
-			if passed[r.ip] {
-				continue
-			}
-			passed[r.ip] = true
-			p.mu.Lock()
-			if !slices.Contains(p.live, r.ip) {
-				p.live = append(p.live, r.ip)
-			}
-			p.mu.Unlock()
-		case indexOnly:
-			backup = append(backup, r.ip)
-		default:
-			// Stop using a failed node even while other probes are pending.
-			p.demote(r.ip)
-		}
+	wg.Wait()
+	// SAFETY VALVE. The strict bar is "delivers real body bytes of probe-path", which is
+	// what finally excluded the nodes that relay small answers and stall on a real page.
+	// But it now depends on a URL we do not own: if RuTracker renames or redirects that
+	// path, EVERY node fails the body stage at once and the pool would go empty — the
+	// tool would take itself offline over a cosmetic upstream change. So when nothing
+	// clears the strict bar, fall back to the nodes that at least completed the tunnel,
+	// and say so loudly.
+	if len(live) == 0 && len(degraded) > 0 {
+		log.Printf("[rt-proxy] no upstream delivered body bytes of %s — falling back to %d handshake-only node(s); check probe-path",
+			*probePath, len(degraded))
+		live = degraded
 	}
 	p.mu.Lock()
-	live := p.live[:0]
-	for _, ip := range p.live {
-		if passed[ip] {
-			live = append(live, ip)
-		}
-	}
-	if len(passed) == 0 && len(backup) > 0 {
-		live = backup
-	}
+	prev := len(p.live)
 	p.live = live
-	count := len(live)
 	p.mu.Unlock()
-	if len(passed) == 0 && count > 0 {
-		log.Printf("[rt-proxy] topic unavailable, using %d index-verified nodes", count)
+	// Log on every CHANGE, not only when the pool empties. Field triage needs to see "3/17
+	// live" — a user whose ISP blocks most of the pool looks identical, from the outside, to
+	// a user hitting a bug in our code, and without this line the only observable state was
+	// silence. Steady state stays quiet: no line while the count is unchanged.
+	// len(live) == 0 is included on purpose: a pool that has been empty since start never
+	// "changes", so logging only on change silently removed the one case that was previously
+	// always reported — the case a user actually needs to see.
+	if *verbose || len(live) != prev || len(live) == 0 {
+		log.Printf("[rt-proxy] health: %d/%d upstream IPs live", len(live), len(all))
 	}
-	if *verbose || count != prev || count == 0 {
-		log.Printf("[rt-proxy] health: %d/%d upstream IPs live", count, len(all))
-	}
-}
-
-// A single GET normally replaces the old index check. Only a moved or
-// retired reference page warrants another request, within the same budget.
-func probeNode(ip string) health {
-	deadline := time.Now().Add(*probeTO)
-	result, _ := probeProxy(ip, *probePath, deadline)
-	if result == missingTopic && time.Now().Before(deadline) {
-		if fallback, _ := probeProxy(ip, indexPath, deadline); fallback == healthy {
-			return indexOnly
-		}
-	}
-	return result
 }
 
 // verifyHealthSPKI сверяет открытый ключ листового сертификата с пином.
@@ -491,16 +456,23 @@ func verifyHealthSPKI(rawCerts [][]byte) error {
 	return nil
 }
 
-// The second result records whether the inner TLS handshake completed.
-func probeProxy(ip, path string, deadline time.Time) (health, bool) {
+// probeProxy returns true only if the IP relays traffic to the health target
+// END-TO-END: it must accept the CONNECT *and* carry a real TLS handshake
+// through to the target. The old CONNECT-200-only check passed nodes that
+// accept the CONNECT but then stall on real data — exactly the ones that
+// produced the client-visible 000s (this is what the official RuTracker client
+// does: it validates a proxy by fetching THROUGH it, not just connecting).
+// Bounded by a single probeTO budget (dial + CONNECT + inner TLS).
+func probeProxy(ip string) (full bool, handshake bool) {
+	deadline := time.Now().Add(*probeTO)
 	up, err := dialProxyDeadline(ip, deadline)
 	if err != nil {
 		if *verbose {
 			log.Printf("[rt-proxy] probe %s: dial/tls failed: %v", ip, err)
 		}
-		return dead, false
+		return false, false
 	}
-	defer abortTunnel(up)
+	defer up.Close()
 	up.SetDeadline(deadline)
 
 	fmt.Fprintf(up, "CONNECT %s HTTP/1.1\r\nHost: %s\r\nProxy-Connection: Keep-Alive\r\n\r\n", *healthHost, *healthHost)
@@ -510,12 +482,12 @@ func probeProxy(ip, path string, deadline time.Time) (health, bool) {
 		if *verbose {
 			log.Printf("[rt-proxy] probe %s: CONNECT reply %q err=%v", ip, strings.TrimSpace(status), err)
 		}
-		return dead, false
+		return false, false
 	}
 	for { // drain the rest of the CONNECT response headers
 		line, e := br.ReadString('\n')
 		if e != nil {
-			return dead, false
+			return false, false
 		}
 		if line == "\r\n" || line == "\n" {
 			break
@@ -550,63 +522,47 @@ func probeProxy(ip, path string, deadline time.Time) (health, bool) {
 		if *verbose {
 			log.Printf("[rt-proxy] probe %s: inner TLS to %s failed: %v", ip, host, err)
 		}
-		return dead, false
+		return false, false
 	}
-	// Headers alone can succeed even when the body stalls.
-	if _, err := fmt.Fprintf(inner, "GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: Mozilla/5.0\r\nAccept: */*\r\nConnection: close\r\n\r\n", path, host); err != nil {
-		return dead, true
-	}
-	result := readProbePage(bufio.NewReader(inner), path)
-	if result != healthy && *verbose {
-		log.Printf("[rt-proxy] probe %s: cannot verify %s", ip, path)
-	}
-	return result, true
-}
-
-func readProbePage(rd *bufio.Reader, path string) health {
+	// A completed handshake is STILL not proof. Measured on-router: two pool nodes passed
+	// this exact check every cycle (health said 7/17 live) yet could not deliver a single
+	// byte of a real page — curl through them stalled right after the certificate flight,
+	// 0 bytes downloaded, 2 out of 2 attempts, reproducibly. They were ~28% of the live
+	// ring, which is precisely the share of RuTracker page loads that hung. So finish the
+	// job the official client does and FETCH through the tunnel: require a real HTTP
+	// response line over the session we just established.
+	// ...and a RESPONSE LINE is not proof either. Measured on-router against the two bad
+	// nodes: HEAD returned a clean 301 through both, while a GET of a real page returned
+	// 0 bytes and hung, reproducibly. They relay small answers and stall on the first real
+	// transfer — which is why CONNECT, the TLS handshake and a HEAD probe all waved them
+	// through while ~28% of page loads (their share of the ring) hung. So pull actual BODY
+	// BYTES, the way the official client validates a proxy by fetching through it.
+	fmt.Fprintf(inner, "GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: Mozilla/5.0\r\nAccept: */*\r\nConnection: close\r\n\r\n",
+		*probePath, host)
+	rd := bufio.NewReader(inner)
 	line, err := rd.ReadString('\n')
-	if err != nil {
-		return dead
-	}
-	fields := strings.Fields(line)
-	if len(fields) < 2 || !strings.HasPrefix(fields[0], "HTTP/") {
-		return dead
-	}
-	if fields[1] != "200" {
-		if path == topicPath {
-			switch fields[1] {
-			case "301", "302", "307", "308", "404", "410":
-				return missingTopic
-			}
+	if err != nil || !strings.Contains(line, " 200") {
+		if *verbose {
+			log.Printf("[rt-proxy] probe %s: no 200 for %s from %s (%q, %v)", ip, *probePath, host, strings.TrimSpace(line), err)
 		}
-		return dead
+		return false, true
 	}
-	for {
-		line, err = rd.ReadString('\n')
-		if err != nil {
-			return dead
+	for { // drain response headers
+		l, e := rd.ReadString('\n')
+		if e != nil {
+			return false, true
 		}
-		if line == "\r\n" || line == "\n" {
+		if l == "\r\n" || l == "\n" {
 			break
 		}
 	}
-	if path == topicPath || path == indexPath {
-		prefix, err := rd.Peek(1024)
-		if err != nil {
-			return dead
-		}
-		if !bytes.Contains(prefix, []byte("RuTracker.org</title>")) {
-			return dead
-		}
-		if path == topicPath && !bytes.Contains(prefix, []byte(topicPath)) {
-			// A removed topic can return a forum message with status 200.
-			return missingTopic
-		}
-	}
 	if n, err := io.CopyN(io.Discard, rd, int64(*probeBytes)); err != nil || n < int64(*probeBytes) {
-		return dead
+		if *verbose {
+			log.Printf("[rt-proxy] probe %s: stalled after %d/%d body bytes (%v)", ip, n, *probeBytes, err)
+		}
+		return false, true
 	}
-	return healthy
+	return true, true
 }
 
 // bufSize is the tunnel reader's size. Single source of truth: the test asserts
@@ -851,36 +807,6 @@ func verifyFirstByteUntil(ip string, up net.Conn, br *bufio.Reader, hello []byte
 	return true
 }
 
-// Keep both families on dual-stack routers. A working IPv6 path can carry
-// the whole response where IPv4 stalls after TLS. Try one IPv6 address
-// before the first IPv4, leaving the remaining DNS order intact.
-func directCandidates(answers []string) ([]string, bool) {
-	var v6, v4 string
-	var rest []string
-	for _, addr := range answers {
-		ip := net.ParseIP(addr)
-		if ip == nil || !routableUnicast(ip) {
-			continue
-		}
-		switch {
-		case ip.To4() == nil && v6 == "":
-			v6 = addr
-		case ip.To4() != nil && v4 == "":
-			v4 = addr
-		default:
-			rest = append(rest, addr)
-		}
-	}
-	var ordered []string
-	if v6 != "" {
-		ordered = append(ordered, v6)
-	}
-	if v4 != "" {
-		ordered = append(ordered, v4)
-	}
-	return append(ordered, rest...), v6 != "" && v4 != ""
-}
-
 // dialDirect is the last resort: resolve the SNI ourselves and go straight to the
 // origin. Two guards make this safe, and neither is optional.
 //
@@ -911,24 +837,22 @@ func dialDirect(sni string, hello []byte) (net.Conn, *bufio.Reader) {
 		}
 		return nil, nil
 	}
-	candidates, dual := directCandidates(ips)
-	for i, addr := range candidates {
-		var deadline time.Time
-		if i == 0 && dual {
-			// A black-holed IPv6 route must not consume a full dial + TLS timeout.
-			deadline = time.Now().Add(2 * time.Second)
+	for _, ips := range ips {
+		ip := net.ParseIP(ips)
+		if ip == nil || !routableUnicast(ip) {
+			continue // sentinel / loopback / RFC1918 / link-local — would loop back inside
 		}
-		d := net.Dialer{Timeout: *dialTO, Deadline: deadline, Control: markControl(*soMark)}
-		c, err := d.Dial("tcp", net.JoinHostPort(addr, "443"))
+		d := net.Dialer{Timeout: *dialTO, Control: markControl(*soMark)}
+		c, err := d.Dial("tcp", net.JoinHostPort(ips, "443"))
 		if err != nil {
 			continue
 		}
 		br := bufio.NewReaderSize(c, bufSize)
-		if !verifyFirstByteUntil("direct:"+addr, c, br, hello, deadline) {
+		if !verifyFirstByte("direct:"+ips, c, br, hello) {
 			c.Close()
 			continue
 		}
-		log.Printf("[rt-proxy] %s served DIRECTLY via %s (no upstream could carry it)", sni, addr)
+		log.Printf("[rt-proxy] %s served DIRECTLY via %s (no upstream could carry it)", sni, ips)
 		return c, br
 	}
 	return nil, nil

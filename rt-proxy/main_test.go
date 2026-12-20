@@ -259,7 +259,7 @@ func TestVerifyFirstByte_SecondRecordTruncated_IsRejected(t *testing.T) {
 // startFakeMasqueProxy speaks outer TLS, accepts CONNECT, then becomes the INNER TLS server
 // (as a relaying proxy appears to us) and answers HTTP with bodyBytes of body. bodyBytes=0
 // models the nodes that relay small answers and stall on a real page.
-func startFakeMasqueProxy(t *testing.T, bodyBytes int, topicStatus string) string {
+func startFakeMasqueProxy(t *testing.T, bodyBytes int) string {
 	t.Helper()
 	cfg := selfSignedTLSConfig(t)
 	ln, err := tls.Listen("tcp", "127.0.0.1:0", cfg)
@@ -291,18 +291,6 @@ func startFakeMasqueProxy(t *testing.T, bodyBytes int, topicStatus string) strin
 					return
 				}
 				ibr := bufio.NewReader(inner)
-				req, err := ibr.ReadString('\n')
-				if err != nil {
-					return
-				}
-				status := "200 OK"
-				switch req {
-				case "GET " + topicPath + " HTTP/1.1\r\n":
-					status = topicStatus
-				case "GET " + indexPath + " HTTP/1.1\r\n":
-				default:
-					return
-				}
 				for {
 					line, err := ibr.ReadString('\n')
 					if err != nil {
@@ -312,11 +300,9 @@ func startFakeMasqueProxy(t *testing.T, bodyBytes int, topicStatus string) strin
 						break
 					}
 				}
-				fmt.Fprintf(inner, "HTTP/1.1 %s\r\nContent-Type: text/html\r\n\r\n", status)
+				fmt.Fprint(inner, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n")
 				if bodyBytes > 0 {
-					body := bytes.Repeat([]byte("x"), bodyBytes)
-					copy(body, topicPath+"<title>Topic :: RuTracker.org</title>")
-					_, _ = inner.Write(body)
+					_, _ = inner.Write(bytes.Repeat([]byte("x"), bodyBytes))
 				}
 				time.Sleep(700 * time.Millisecond)
 			}(c)
@@ -334,9 +320,8 @@ func withProbeAgainst(t *testing.T, port string) {
 }
 
 func TestProbeProxy_NodeThatDeliversABodyIsFullyLive(t *testing.T) {
-	withProbeAgainst(t, startFakeMasqueProxy(t, *probeBytes+2048, "200 OK"))
-	status, handshake := probeProxy("127.0.0.1", *probePath, time.Now().Add(*probeTO))
-	full := status == healthy
+	withProbeAgainst(t, startFakeMasqueProxy(t, *probeBytes+2048))
+	full, handshake := probeProxy("127.0.0.1")
 	if !handshake {
 		t.Fatal("probe did not register the handshake against a healthy node")
 	}
@@ -348,9 +333,8 @@ func TestProbeProxy_NodeThatDeliversABodyIsFullyLive(t *testing.T) {
 // THE field failure at health-gate level: headers arrive, the page never does. Such a node
 // must not count as live — that is how stalling nodes got back into the ring.
 func TestProbeProxy_NodeThatStallsOnTheBodyIsNotLive(t *testing.T) {
-	withProbeAgainst(t, startFakeMasqueProxy(t, 0, "200 OK"))
-	status, handshake := probeProxy("127.0.0.1", *probePath, time.Now().Add(*probeTO))
-	full := status == healthy
+	withProbeAgainst(t, startFakeMasqueProxy(t, 0))
+	full, handshake := probeProxy("127.0.0.1")
 	if !handshake {
 		t.Fatal("expected the handshake stage to succeed for a stalling node (it does in the field)")
 	}
@@ -363,8 +347,7 @@ func TestProbeProxy_UnreachableNodeIsNeitherLiveNorHandshaked(t *testing.T) {
 	oldPort, oldTO := *proxyPort, *probeTO
 	*proxyPort, *probeTO = "1", 500*time.Millisecond
 	t.Cleanup(func() { *proxyPort, *probeTO = oldPort, oldTO })
-	status, handshake := probeProxy("127.0.0.1", *probePath, time.Now().Add(*probeTO))
-	full := status == healthy
+	full, handshake := probeProxy("127.0.0.1")
 	if full || handshake {
 		t.Fatal("probe claimed something about an unreachable node")
 	}
