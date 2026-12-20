@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "branch": "z2k-enhanced",
-  "seq": 228,
-  "current": "p-89.11",
+  "seq": 229,
+  "current": "p-89.12",
   "install_map": {
   "common/ipt.sh": ["/opt/zapret2/common/ipt.sh"],
   "files/000-zapret2.sh": ["/opt/etc/ndm/netfilter.d/000-zapret2.sh"],
@@ -267,12 +267,12 @@
   "mtproxy-client/builds/tg-mtproxy-client-linux-ppc64": "4f7d700805d66e3378a8cc7cde3288f5b8a3d1475a65da5707f47037b74293a8",
   "mtproxy-client/builds/tg-mtproxy-client-linux-riscv64": "d53776424d17461670aa6ba7c00d349c5976ed91b8eb7b206aad1143ffa26895",
   "mtproxy-client/builds/tg-mtproxy-client-linux-x86": "b55405450579e9a7b44d928b884c9806cfa31e410309d0cd485b605282edfa26",
-  "mtproxy-client/builds/z2k-rt-proxy-linux-amd64": "c32e95c362b217260fe0add45dd399efb845a697b36549b101590c22dfecbeab",
-  "mtproxy-client/builds/z2k-rt-proxy-linux-arm": "655d0e8102daa0ba4b2f8684351ae85dce46875093c4f411974c162956c4ba98",
-  "mtproxy-client/builds/z2k-rt-proxy-linux-arm64": "dd66d8bcac3a5deb546fa8af1293674006cfd529ea6795a6d838c1c6ea8f9298",
-  "mtproxy-client/builds/z2k-rt-proxy-linux-mips": "f959ea1570ebf07b0f4e908831e758dcf4f3a14487f871b1cc4bdceada798e82",
-  "mtproxy-client/builds/z2k-rt-proxy-linux-mipsel": "b8eda279b752a99aeca64ce6d1b2f4bcd8e9c39af5aff357c2559ae71df83671",
-  "mtproxy-client/builds/z2k-rt-proxy-linux-mipsle": "b8eda279b752a99aeca64ce6d1b2f4bcd8e9c39af5aff357c2559ae71df83671",
+  "mtproxy-client/builds/z2k-rt-proxy-linux-amd64": "2256f6e27b54b9af94432992d8486dd33c7c74d4cf331f173655b66b077c9f22",
+  "mtproxy-client/builds/z2k-rt-proxy-linux-arm": "7452851a882e46c2816b758acf86754aad119a4e4691ecca773de28cb8445675",
+  "mtproxy-client/builds/z2k-rt-proxy-linux-arm64": "8beac3b734126c8fc3d0bc72bf82153efe73a8e3c77862523608f5b27a33d31a",
+  "mtproxy-client/builds/z2k-rt-proxy-linux-mips": "dc4a4f15e236702fa007e0cf0653d50cc9ffbbab9ce8786c8e1bff0c7757d5fb",
+  "mtproxy-client/builds/z2k-rt-proxy-linux-mipsel": "3a11e2e5fc374fcbb6e50e85b4d13ad88bfc3c891de47c8c6f5429231964ed19",
+  "mtproxy-client/builds/z2k-rt-proxy-linux-mipsle": "3a11e2e5fc374fcbb6e50e85b4d13ad88bfc3c891de47c8c6f5429231964ed19",
   "quic_strats.ini": "158a7824ce000424f515c45fb72d93dd06bcd69f90313c15493d557367dd8aad",
   "strats_new2.txt": "3aaa1947249496d693c6f56f353352a4571653bfa148b4f4aa71f0bbfb4d46d8",
   "webpanel/cgi/actions.sh": "326f23f9513dcb19b82b1036a425d7d360c3062726d21f07e71a5a9fac4d4ac0",
@@ -294,7 +294,7 @@
   "webpanel/www/fonts/FiraSans-600-latin.woff2": "f3cc7b2756c566cf8172bfd269d805c4a1eb953f6b6ce8bf2b2ddf49c5422189",
   "webpanel/www/fonts/FiraSans-700-cyrillic.woff2": "42a8013e902099b563e434d3ccb3bed87ff6d6af8d80fe51ff203f2ac487673b",
   "webpanel/www/fonts/FiraSans-700-latin.woff2": "811e73619cc2909792e8fa134c8d1ed714b898310dd4cc218fc29e40a5dc2890",
-  "webpanel/www/index.html": "db1b0290c8ccb80a7b2ba3026a95c0eccd71bf5d73e5f18206b135e84b4f4f58",
+  "webpanel/www/index.html": "002b959d02710a07580679ddbd860e2729b88bee30938ee15ef721dc0f1c6315",
   "webpanel/www/js/chrome.js": "3e2217758cde6d87f4809aaf65c4aafca582b936d9c53b19abb4adac1479fdef",
   "webpanel/www/js/core/api.js": "eaa798b49c02373a1cffcdee447587f9969194323dd5471ac74a07d4af7b235f",
   "webpanel/www/js/core/auth.js": "7afe5b139737783402f45fb654b9383b24d68779aae93a0f5f1847608252ad8c",
@@ -719,6 +719,7 @@
 {"v": "p-89.7", "type": "patch", "ts": "2026-12-16T15:56:32Z", "ref": "p-89.7", "desc": "Instagram: роутер проверяет доступность адресов и при сбое ищет замену для фото и видео с проверкой сертификата исходного имени. Сохраняется один адрес на имя и до четырёх дополнительных медиаимён.", "changed_files": ["webpanel/www/index.html", "files/z2k-insta-ip-refresh.sh", "UPDATES.json"], "steps": [], "full_install": false},
 {"v": "p-89.9", "type": "patch", "ts": "2026-12-16T19:01:40Z", "ref": "p-89.9", "desc": "Звонки FaceTime, Telegram и Google Meet: расширили диапазон UDP для STUN и добавили стратегию по конфигурации blitss. Включается с голосовой категорией. Обработка UDP 443 не менялась.", "changed_files": ["webpanel/www/index.html", "files/S99zapret2.new", "files/fake/quic_initial_hostingtrade_ru.bin", "files/lua/z2k-modern-core.lua", "files/z2k-config-validator.sh", "lib/config_official.sh", "z2k.sh", "UPDATES.json"], "steps": ["regen-config", "validate-config", "restart-service"], "full_install": false},
 {"v": "p-89.10", "type": "patch", "ts": "2026-12-20T06:17:44Z", "ref": "p-89.10", "desc": "Keenetic: при ошибке установки правил NFQUEUE служба сообщает о сбое и не запускает новые демоны. При восстановлении правил NDM проверяет, что PID из файла принадлежит nfqws2.", "changed_files": ["webpanel/www/index.html", "files/000-zapret2.sh", "files/S99zapret2.new", "lib/install.sh", "UPDATES.json"], "steps": ["restart-service"], "full_install": false},
-{"v": "p-89.11", "type": "patch", "ts": "2026-12-20T07:52:47Z", "ref": "p-89.11", "desc": "RuTracker: прокси начинает работать сразу после проверки первого доступного сервера. Проверяем загрузку темы форума, при прямом подключении сначала пробуем IPv6.", "changed_files": ["webpanel/www/index.html", "mtproxy-client/builds/z2k-rt-proxy-linux-amd64", "mtproxy-client/builds/z2k-rt-proxy-linux-arm", "mtproxy-client/builds/z2k-rt-proxy-linux-arm64", "mtproxy-client/builds/z2k-rt-proxy-linux-mips", "mtproxy-client/builds/z2k-rt-proxy-linux-mipsel", "mtproxy-client/builds/z2k-rt-proxy-linux-mipsle", "UPDATES.json"], "steps": ["refresh-binaries"], "full_install": false}
+{"v": "p-89.11", "type": "patch", "ts": "2026-12-20T07:52:47Z", "ref": "p-89.11", "desc": "RuTracker: прокси начинает работать сразу после проверки первого доступного сервера. Проверяем загрузку темы форума, при прямом подключении сначала пробуем IPv6.", "changed_files": ["webpanel/www/index.html", "mtproxy-client/builds/z2k-rt-proxy-linux-amd64", "mtproxy-client/builds/z2k-rt-proxy-linux-arm", "mtproxy-client/builds/z2k-rt-proxy-linux-arm64", "mtproxy-client/builds/z2k-rt-proxy-linux-mips", "mtproxy-client/builds/z2k-rt-proxy-linux-mipsel", "mtproxy-client/builds/z2k-rt-proxy-linux-mipsle", "UPDATES.json"], "steps": ["refresh-binaries"], "full_install": false},
+{"v": "p-89.12", "type": "patch", "ts": "2026-12-20T14:19:33Z", "ref": "p-89.12", "desc": "RuTracker: вернули работу прокси как в p-89.10. Ошибка при открытии отдельной темы форума больше не исключает сервер из списка доступных.", "changed_files": ["webpanel/www/index.html", "mtproxy-client/builds/z2k-rt-proxy-linux-amd64", "mtproxy-client/builds/z2k-rt-proxy-linux-arm", "mtproxy-client/builds/z2k-rt-proxy-linux-arm64", "mtproxy-client/builds/z2k-rt-proxy-linux-mips", "mtproxy-client/builds/z2k-rt-proxy-linux-mipsel", "mtproxy-client/builds/z2k-rt-proxy-linux-mipsle", "UPDATES.json"], "steps": ["refresh-binaries"], "full_install": false}
   ]
 }
