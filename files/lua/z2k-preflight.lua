@@ -48,16 +48,17 @@
 -- arg: blob - пробный ClientHello (по умолчанию fake_default_tls)
 -- arg: sni - имя в пробном ClientHello
 -- arg: keepts - оставить опции клиента и вести timestamp
--- arg: timeout - общий срок пробы и передачи в секундах (по умолчанию 3)
+-- arg: timeout - срок пробы в секундах (по умолчанию 3)
 -- arg: v6 - работать и на IPv6 (только там, где IPv6 без NAT)
 
 z2k_pf_flows = z2k_pf_flows or {}
 local flows = z2k_pf_flows
 
 -- Замер на WAN роутера 13.11.2026: SYN после RST через 60 мс с повторами
--- устраняет ожидание повтора от устройства. Бюджет общий для всей передачи.
+-- устраняет ожидание повтора от устройства. Поздней передаче оставляем время на шесть попыток и ответ.
 local RESYN_DELAY_MS = 60
 local RESYN_MAX_SENDS = 6
+local HANDOVER_MS = 450
 
 local function cancel_syn_timer(st)
 	if st.timer and type(timer_del) == "function" then timer_del(st.timer) end
@@ -193,10 +194,29 @@ local function expire(st)
 	finish(st)
 end
 
+local function expired(st, now)
+	return now >= (st.handover_until or (st.t + st.timeout))
+end
+
+local begin_handover
+
+-- При установленной пробе SYN клиента уже подавлен. После RST вернём
+-- его сами, даже если данные от сервера так и не пришли. При задержке
+-- обработки сверх окна передачи не оживляем устаревшее соединение.
+local function timeout_probe(st, now, reset)
+	if st.stage == "probe_data" and type(timer_set) == "function"
+		and now < st.t + st.timeout + HANDOVER_MS / 1000 then
+		if not reset then send(st, make_packet(st, TH_RST, st.cli_next, 0)) end
+		begin_handover(st, now)
+	else
+		expire(st)
+	end
+end
+
 local function deadline_elapsed(name, st)
 	if flows[st.key] ~= st or st.deadline ~= name then return end
 	st.deadline = nil
-	expire(st)
+	timeout_probe(st, now_seconds())
 end
 
 local function arm_deadline(st)
@@ -260,18 +280,30 @@ local function schedule_syn(st)
 	timer_set(st.timer, "z2k_preflight_syn_timer", RESYN_DELAY_MS, false, st)
 end
 
+-- Один раз при переходе в resyn. Повторные ACK не продлевают срок.
+-- Отдельное имя не даёт запоздавшему таймеру пробы отменить передачу.
+begin_handover = function(st, now)
+	st.stage = "resyn"
+	if type(timer_set) == "function" and now + HANDOVER_MS / 1000 > st.t + st.timeout then
+		cancel_timers(st)
+		st.handover_until = now + HANDOVER_MS / 1000
+		st.deadline = "z2k_pf_handover_" .. st.id
+		timer_set(st.deadline, deadline_elapsed, HANDOVER_MS, true, st)
+	end
+	schedule_syn(st)
+end
+
 function z2k_preflight_syn_timer(name, st)
 	if not st or st.timer ~= name or flows[st.key] ~= st or st.stage ~= "resyn" then return end
-	if now_seconds() - st.t >= st.timeout then expire(st); return end
+	if expired(st, now_seconds()) then expire(st); return end
 	st.syn_sent = send(st, st.orig) or st.syn_sent
 	st.syn_sends = (st.syn_sends or 0) + 1
 	if st.syn_sends >= RESYN_MAX_SENDS then cancel_syn_timer(st) end
 end
 
-local function teardown(st)
+local function teardown(st, now)
 	send(st, make_packet(st, TH_RST, st.cli_next, 0))
-	st.stage = "resyn"
-	schedule_syn(st)
+	begin_handover(st, now)
 	log(st, "reset after "..st.pieces.." pieces, "..st.bytes.." bytes, original SYN scheduled")
 end
 
@@ -292,7 +324,11 @@ local function step(key, desync)
 			return VERDICT_PASS
 		end
 		-- Старые сборки без timer_set и пакет на границе таймаута.
-		if now - st.t >= st.timeout then
+		if expired(st, now) then
+			if not desync.outgoing and st.stage == "probe_data" then
+				timeout_probe(st, now, rst)
+				return VERDICT_DROP
+			end
 			local awaiting_reply = st.stage == "resyn" and st.syn_sent
 			expire(st)
 			if not desync.outgoing and not awaiting_reply then return VERDICT_DROP end
@@ -334,7 +370,11 @@ local function step(key, desync)
 				return VERDICT_MODIFY
 			end
 			-- Пока идёт передача, повтор SYN клиента ничем не отличается от нашего.
-			if st.stage == "resyn" then st.syn_sent = true; return VERDICT_PASS end
+			if st.stage == "resyn" then
+				cancel_syn_timer(st)
+				st.syn_sent = true
+				return VERDICT_PASS
+			end
 			-- Пробный SYN потерян: повтор клиента становится новым пробным SYN.
 			if st.stage == "probe_syn" then
 				remember_syn_ts(st, dis, desync.arg)
@@ -374,6 +414,10 @@ local function step(key, desync)
 			log(st, "handover to client")
 			return VERDICT_PASS
 		end
+		-- Сразу после позднего RST в пути ещё могут быть данные пробы.
+		-- До первого SYN они не означают неудачу передачи и не должны
+		-- запускать новый RST и сдвигать таймер ещё на 60 мс.
+		if st.handover_until and not st.syn_sent then return VERDICT_DROP end
 		-- Сервер ещё помнит пробное соединение и отвечает ACK на новый SYN.
 		if not syn and ack and not rst and st.resets < 5 then
 			st.resets = st.resets + 1
@@ -387,11 +431,10 @@ local function step(key, desync)
 	if rst or fin then
 		log(st, rst and "server RST during probe" or "server FIN during probe")
 		if fin and not rst and st.stage == "probe_data" then
-			teardown(st)
+			teardown(st, now)
 			return VERDICT_DROP
 		end
-		st.stage = "resyn"
-		schedule_syn(st)
+		begin_handover(st, now)
 		return VERDICT_DROP
 	end
 
@@ -454,7 +497,7 @@ local function step(key, desync)
 			st.bytes = st.bytes + len
 			log(st, "server piece "..len.." bytes")
 			if st.pieces >= st.pieces_need then
-				teardown(st)
+				teardown(st, now)
 			else
 				if st.open and st.pieces >= st.open then st.wsize = st.openwin end
 				send(st, make_packet(st, TH_ACK, st.cli_next, st.srv_next))

@@ -677,7 +677,11 @@ do
     clock_getfloattime = function() return now end
     timer_set = function(name, callback, delay, oneshot, data)
         if oneshot then
-            is("one deadline from the original SYN", data.timeout * 1000, delay)
+            if data.stage == "resyn" then
+                is("bounded handover window", 450, delay)
+            else
+                is("one deadline from the original SYN", data.timeout * 1000, delay)
+            end
             deadlines[name] = {callback=callback, data=data}
             return
         end
@@ -764,12 +768,73 @@ do
         is("cancelled connection finished", "done", flow.stage)
     end
 
+    -- При тайм-ауте пробы с установленным TCP клиентский SYN не должен
+    -- зависеть от интервала повторов ОС. Проверяем обе очередности событий.
+    for _, event in ipairs({"timer", "packet", "data", "FIN", "RST"}) do
+        flow = waiting()
+        local oldkey, previous = next(deadlines)
+        now = now + ((event == "timer" or event == "packet") and 4 or 3.98)
+        if event == "timer" then
+            expire_timer()
+            is("data crossing reset stays private", VERDICT_DROP, inc(dis_in(TH_ACK, 5001, flow.cli_next, "ab")))
+        else
+            local flags = event == "FIN" and TH_FIN + TH_ACK or event == "RST" and TH_RST or TH_ACK
+            local bytes = flags == TH_ACK and "ab" or ""
+            is(event .. " hidden", VERDICT_DROP, inc(dis_in(flags, 5001, flow.cli_next, bytes)))
+            previous.callback(oldkey, flow)
+        end
+        is(event .. " enters handover", "resyn", flow.stage)
+        is(event .. " closes probe once unless reset", event == "RST" and 0 or 1, #sent)
+        if sent[1] then is(event .. " sends reset first", TH_RST, sent[1].tcp.th_flags) end
+        now = now + 0.061
+        reset_calls()
+        tick()
+        is(event .. " original SYN sent", TH_SYN, sent[1] and sent[1].tcp.th_flags)
+        is(event .. " original sequence", ISN, sent[1] and sent[1].tcp.th_seq)
+        is(event .. " old SYN-ACK hidden", VERDICT_DROP, inc(dis_in(TH_SYN + TH_ACK, 5000, ISN + 1)))
+        is(event .. " real SYN-ACK delivered", VERDICT_PASS, inc(dis_in(TH_SYN + TH_ACK, 7000, ISN + 1)))
+        is(event .. " timer cleared", nil, next(timers))
+        is(event .. " deadline cleared", nil, next(deadlines))
+    end
+
     flow = waiting()
+    now = now + 4
     expire_timer()
-    is("idle probe times out without traffic", "done", flow.stage)
-    is("idle probe closed once", 1, #sent)
     is("retry unchanged", VERDICT_PASS, out(dis_out(TH_SYN, ISN)))
+    is("no duplicate scheduled SYN after client retry", nil, next(timers))
     is("no second close", 1, #sent)
+    is("real reply after client retry", VERDICT_PASS, inc(dis_in(TH_SYN + TH_ACK, 7000, ISN + 1)))
+
+    flow = waiting()
+    now = now + 4
+    expire_timer()
+    for _ = 1, 6 do
+        now = now + 0.061
+        tick()
+    end
+    is("timeout sends at most six SYNs after reset", 7, #sent)
+    is("timeout exhausts retry timer", nil, next(timers))
+    is("timeout deadline remains bounded", true, next(deadlines) ~= nil)
+    if next(deadlines) then expire_timer() end
+    is("timeout releases unanswered handover", "done", flow.stage)
+
+    flow = waiting()
+    now = now + 4
+    expire_timer()
+    local pending_name, retry = next(timers)
+    out(dis_out(TH_RST, ISN + 1))
+    if retry then _G[retry.callback](pending_name, flow) end
+    is("client abort stops timeout handover", 1, #sent)
+    is("client abort clears handover deadline", nil, next(deadlines))
+
+    flow = waiting()
+    now = now + 4
+    expire_timer()
+    now = now + 0.46
+    if next(timers) then tick() end
+    is("late timeout tick never sends SYN", 1, #sent)
+    is("handover expires even without a reply", "done", flow.stage)
+    is("timeout releases saved SYN", nil, flow.orig)
     flow = waiting()
     now = now + 5
     is("late data ignored", VERDICT_DROP, inc(dis_in(TH_ACK, 5001, flow.cli_next, "ab")))
