@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "branch": "z2k-enhanced",
-  "seq": 229,
-  "current": "p-89.12",
+  "seq": 230,
+  "current": "p-89.13",
   "install_map": {
   "common/ipt.sh": ["/opt/zapret2/common/ipt.sh"],
   "files/000-zapret2.sh": ["/opt/etc/ndm/netfilter.d/000-zapret2.sh"],
@@ -211,7 +211,7 @@
   "files/lua/z2k-fooling-ext.lua": "4b5efb6672f54dbe4d04440066f06e84d92e43c8534cdfb88d136028e6d8231f",
   "files/lua/z2k-modern-core.lua": "1e7bcdb880f505aab99595c7a24524ef113ad918c3579ea31626f19b7f0ae690",
   "files/lua/z2k-nfqws1-compat.lua": "d3ee32db5bdfcee6ed5c054dc3f584cf097b2cf2b7eb0d52c0f0795c4ca3d9e5",
-  "files/lua/z2k-preflight.lua": "da2f432ceba51ab8e1b243c1d7f284eb532812aa267ad793bff1352792717ed9",
+  "files/lua/z2k-preflight.lua": "b74dce471ff88b726dd47080eaf0639f4cc4a679ac9983f6ee647df1ce1609b2",
   "files/lua/z2k-quic-reject.lua": "0234eef9ee050fe49802caefca89e94c6b0fdc0f8ca6a9523b8c1ae751b59131",
   "files/lua/z2k-quic-silence.lua": "182b5315636ee978016376d885f38aeaaeee8f0eebc5f8910d9a7bde4380ca95",
   "files/lua/z2k-range-rand.lua": "073c24d9133484b9f2282f1e398b5963eb577b483c1cab8c29cfd6e7bf8acd9a",
@@ -294,7 +294,7 @@
   "webpanel/www/fonts/FiraSans-600-latin.woff2": "f3cc7b2756c566cf8172bfd269d805c4a1eb953f6b6ce8bf2b2ddf49c5422189",
   "webpanel/www/fonts/FiraSans-700-cyrillic.woff2": "42a8013e902099b563e434d3ccb3bed87ff6d6af8d80fe51ff203f2ac487673b",
   "webpanel/www/fonts/FiraSans-700-latin.woff2": "811e73619cc2909792e8fa134c8d1ed714b898310dd4cc218fc29e40a5dc2890",
-  "webpanel/www/index.html": "002b959d02710a07580679ddbd860e2729b88bee30938ee15ef721dc0f1c6315",
+  "webpanel/www/index.html": "02a3b451394ef4fd399778b45d084af1d9ef1d250386820e0519182d54585117",
   "webpanel/www/js/chrome.js": "3e2217758cde6d87f4809aaf65c4aafca582b936d9c53b19abb4adac1479fdef",
   "webpanel/www/js/core/api.js": "eaa798b49c02373a1cffcdee447587f9969194323dd5471ac74a07d4af7b235f",
   "webpanel/www/js/core/auth.js": "7afe5b139737783402f45fb654b9383b24d68779aae93a0f5f1847608252ad8c",
@@ -720,6 +720,7 @@
 {"v": "p-89.9", "type": "patch", "ts": "2026-12-16T19:01:40Z", "ref": "p-89.9", "desc": "Звонки FaceTime, Telegram и Google Meet: расширили диапазон UDP для STUN и добавили стратегию по конфигурации blitss. Включается с голосовой категорией. Обработка UDP 443 не менялась.", "changed_files": ["webpanel/www/index.html", "files/S99zapret2.new", "files/fake/quic_initial_hostingtrade_ru.bin", "files/lua/z2k-modern-core.lua", "files/z2k-config-validator.sh", "lib/config_official.sh", "z2k.sh", "UPDATES.json"], "steps": ["regen-config", "validate-config", "restart-service"], "full_install": false},
 {"v": "p-89.10", "type": "patch", "ts": "2026-12-20T06:17:44Z", "ref": "p-89.10", "desc": "Keenetic: при ошибке установки правил NFQUEUE служба сообщает о сбое и не запускает новые демоны. При восстановлении правил NDM проверяет, что PID из файла принадлежит nfqws2.", "changed_files": ["webpanel/www/index.html", "files/000-zapret2.sh", "files/S99zapret2.new", "lib/install.sh", "UPDATES.json"], "steps": ["restart-service"], "full_install": false},
 {"v": "p-89.11", "type": "patch", "ts": "2026-12-20T07:52:47Z", "ref": "p-89.11", "desc": "RuTracker: прокси начинает работать сразу после проверки первого доступного сервера. Проверяем загрузку темы форума, при прямом подключении сначала пробуем IPv6.", "changed_files": ["webpanel/www/index.html", "mtproxy-client/builds/z2k-rt-proxy-linux-amd64", "mtproxy-client/builds/z2k-rt-proxy-linux-arm", "mtproxy-client/builds/z2k-rt-proxy-linux-arm64", "mtproxy-client/builds/z2k-rt-proxy-linux-mips", "mtproxy-client/builds/z2k-rt-proxy-linux-mipsel", "mtproxy-client/builds/z2k-rt-proxy-linux-mipsle", "UPDATES.json"], "steps": ["refresh-binaries"], "full_install": false},
-{"v": "p-89.12", "type": "patch", "ts": "2026-12-20T14:19:33Z", "ref": "p-89.12", "desc": "RuTracker: вернули работу прокси как в p-89.10. Ошибка при открытии отдельной темы форума больше не исключает сервер из списка доступных.", "changed_files": ["webpanel/www/index.html", "mtproxy-client/builds/z2k-rt-proxy-linux-amd64", "mtproxy-client/builds/z2k-rt-proxy-linux-arm", "mtproxy-client/builds/z2k-rt-proxy-linux-arm64", "mtproxy-client/builds/z2k-rt-proxy-linux-mips", "mtproxy-client/builds/z2k-rt-proxy-linux-mipsel", "mtproxy-client/builds/z2k-rt-proxy-linux-mipsle", "UPDATES.json"], "steps": ["refresh-binaries"], "full_install": false}
+{"v": "p-89.12", "type": "patch", "ts": "2026-12-20T14:19:33Z", "ref": "p-89.12", "desc": "RuTracker: вернули работу прокси как в p-89.10. Ошибка при открытии отдельной темы форума больше не исключает сервер из списка доступных.", "changed_files": ["webpanel/www/index.html", "mtproxy-client/builds/z2k-rt-proxy-linux-amd64", "mtproxy-client/builds/z2k-rt-proxy-linux-arm", "mtproxy-client/builds/z2k-rt-proxy-linux-arm64", "mtproxy-client/builds/z2k-rt-proxy-linux-mips", "mtproxy-client/builds/z2k-rt-proxy-linux-mipsel", "mtproxy-client/builds/z2k-rt-proxy-linux-mipsle", "UPDATES.json"], "steps": ["refresh-binaries"], "full_install": false},
+{"v": "p-89.13", "type": "patch", "ts": "2026-12-21T07:13:25Z", "ref": "p-89.13", "desc": "Исправили задержку запуска видео YouTube при медленном ответе видеосервера и потерях пакетов. Роутер теперь самостоятельно возобновляет подключение, не дожидаясь повторной попытки от устройства.", "changed_files": ["webpanel/www/index.html", "files/lua/z2k-preflight.lua", "UPDATES.json"], "steps": ["restart-service"], "full_install": false}
   ]
 }
