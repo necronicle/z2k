@@ -1854,6 +1854,22 @@ get_wan_ifaces6()
 # В отличие от OpenWrt, не требуют network.sh и определения WAN интерфейсов
 # Пытаемся определить WAN по default route
 
+# Bedrock NetherNet uses STUN. zport_udp matches the remote peer, so
+# exclude the LAN server port after DNAT on ingress and before SNAT
+# on replies. Apply the same match when removing the queue rules.
+z2k_wan_queue()
+{
+	local builder="$1" port="$2" filter="$4"
+	case " $filter " in
+		*" -p udp "*)
+			if [ "${Z2K_CATEGORY_DISCORD_VOICE:-1}" = 1 ] && [ "$NFQWS2_PORTS_UDP" != 443 ]; then
+				filter="$filter -m udp ! $port 19132:19133"
+			fi
+			;;
+	esac
+	"$builder" "$3" "$filter" "$5" "$6"
+}
+
 fw_nfqws_post4()
 {
 	# $1 - 1 - add, 0 - del
@@ -1862,7 +1878,7 @@ fw_nfqws_post4()
 	local wan
 	wan="$(get_wan_ifaces4)"
 	if [ -n "$wan" ]; then
-		_fw_nfqws_post4 "$1" "$2" "$3" "$wan"
+		z2k_wan_queue _fw_nfqws_post4 --sport "$1" "$2" "$3" "$wan"
 	else
 		echo "WARN: WAN iface not found (IPv4), skip applying nfqws rules"
 		return 0
@@ -1878,7 +1894,7 @@ fw_nfqws_post6()
 	local wan
 	wan="$(get_wan_ifaces6)"
 	if [ -n "$wan" ]; then
-		_fw_nfqws_post6 "$1" "$2" "$3" "$wan"
+		z2k_wan_queue _fw_nfqws_post6 --sport "$1" "$2" "$3" "$wan"
 	else
 		echo "WARN: WAN iface not found (IPv6), skip applying nfqws rules"
 		return 0
@@ -1893,7 +1909,7 @@ fw_nfqws_pre4()
 	local wan
 	wan="$(get_wan_ifaces4)"
 	if [ -n "$wan" ]; then
-		_fw_nfqws_pre4 "$1" "$2" "$3" "$wan"
+		z2k_wan_queue _fw_nfqws_pre4 --dport "$1" "$2" "$3" "$wan"
 	else
 		echo "WARN: WAN iface not found (IPv4), skip applying nfqws rules"
 		return 0
@@ -1909,7 +1925,7 @@ fw_nfqws_pre6()
 	local wan
 	wan="$(get_wan_ifaces6)"
 	if [ -n "$wan" ]; then
-		_fw_nfqws_pre6 "$1" "$2" "$3" "$wan"
+		z2k_wan_queue _fw_nfqws_pre6 --dport "$1" "$2" "$3" "$wan"
 	else
 		echo "WARN: WAN iface not found (IPv6), skip applying nfqws rules"
 		return 0
