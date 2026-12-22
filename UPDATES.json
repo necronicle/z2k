@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "branch": "z2k-enhanced",
-  "seq": 230,
-  "current": "p-89.13",
+  "seq": 231,
+  "current": "p-89.14",
   "install_map": {
   "common/ipt.sh": ["/opt/zapret2/common/ipt.sh"],
   "files/000-zapret2.sh": ["/opt/etc/ndm/netfilter.d/000-zapret2.sh"],
@@ -156,7 +156,7 @@
   "files_sha256": {
   "common/ipt.sh": "0530b043dbb52e544715193e6cbad84e50155d5b1c451a5e26f0b2de7c3f2f62",
   "files/000-zapret2.sh": "ed5894da87c7bb5c1eed0d85af0e3dd5ed6e3afdd1f98bd94f6aa9acb2da2f06",
-  "files/S99zapret2.new": "df0f2622a1dd569652720ba6a5f7f1fc32d44d4039ca5fbf981cdebafc8f8fe5",
+  "files/S99zapret2.new": "59ff06a7282c48a37b69e5e03af3ab479452dcaa146a855138ddffde34a333e5",
   "files/etc/z2k-roots.pem": "73e33da886473f1cf2a347fc5be8688540861abd60ac6caa0da1b84242bcdd76",
   "files/etc/z2k-update-pub.pem": "1041720fa0dff53e2babbf547a705c2f43c30bca2c6ca2ddf7144cfe3b470a01",
   "files/fake/quic_1.bin": "f4589c57749f956bb30538197a521d7005f8b0a8723b4707e72405e51ddac50a",
@@ -294,7 +294,7 @@
   "webpanel/www/fonts/FiraSans-600-latin.woff2": "f3cc7b2756c566cf8172bfd269d805c4a1eb953f6b6ce8bf2b2ddf49c5422189",
   "webpanel/www/fonts/FiraSans-700-cyrillic.woff2": "42a8013e902099b563e434d3ccb3bed87ff6d6af8d80fe51ff203f2ac487673b",
   "webpanel/www/fonts/FiraSans-700-latin.woff2": "811e73619cc2909792e8fa134c8d1ed714b898310dd4cc218fc29e40a5dc2890",
-  "webpanel/www/index.html": "02a3b451394ef4fd399778b45d084af1d9ef1d250386820e0519182d54585117",
+  "webpanel/www/index.html": "5d6d594ccc8390948075ff4852c2d37fecf64366ecb70e1ee1ddb5b233f610d6",
   "webpanel/www/js/chrome.js": "3e2217758cde6d87f4809aaf65c4aafca582b936d9c53b19abb4adac1479fdef",
   "webpanel/www/js/core/api.js": "eaa798b49c02373a1cffcdee447587f9969194323dd5471ac74a07d4af7b235f",
   "webpanel/www/js/core/auth.js": "7afe5b139737783402f45fb654b9383b24d68779aae93a0f5f1847608252ad8c",
@@ -721,6 +721,7 @@
 {"v": "p-89.10", "type": "patch", "ts": "2026-12-20T06:17:44Z", "ref": "p-89.10", "desc": "Keenetic: при ошибке установки правил NFQUEUE служба сообщает о сбое и не запускает новые демоны. При восстановлении правил NDM проверяет, что PID из файла принадлежит nfqws2.", "changed_files": ["webpanel/www/index.html", "files/000-zapret2.sh", "files/S99zapret2.new", "lib/install.sh", "UPDATES.json"], "steps": ["restart-service"], "full_install": false},
 {"v": "p-89.11", "type": "patch", "ts": "2026-12-20T07:52:47Z", "ref": "p-89.11", "desc": "RuTracker: прокси начинает работать сразу после проверки первого доступного сервера. Проверяем загрузку темы форума, при прямом подключении сначала пробуем IPv6.", "changed_files": ["webpanel/www/index.html", "mtproxy-client/builds/z2k-rt-proxy-linux-amd64", "mtproxy-client/builds/z2k-rt-proxy-linux-arm", "mtproxy-client/builds/z2k-rt-proxy-linux-arm64", "mtproxy-client/builds/z2k-rt-proxy-linux-mips", "mtproxy-client/builds/z2k-rt-proxy-linux-mipsel", "mtproxy-client/builds/z2k-rt-proxy-linux-mipsle", "UPDATES.json"], "steps": ["refresh-binaries"], "full_install": false},
 {"v": "p-89.12", "type": "patch", "ts": "2026-12-20T14:19:33Z", "ref": "p-89.12", "desc": "RuTracker: вернули работу прокси как в p-89.10. Ошибка при открытии отдельной темы форума больше не исключает сервер из списка доступных.", "changed_files": ["webpanel/www/index.html", "mtproxy-client/builds/z2k-rt-proxy-linux-amd64", "mtproxy-client/builds/z2k-rt-proxy-linux-arm", "mtproxy-client/builds/z2k-rt-proxy-linux-arm64", "mtproxy-client/builds/z2k-rt-proxy-linux-mips", "mtproxy-client/builds/z2k-rt-proxy-linux-mipsel", "mtproxy-client/builds/z2k-rt-proxy-linux-mipsle", "UPDATES.json"], "steps": ["refresh-binaries"], "full_install": false},
-{"v": "p-89.13", "type": "patch", "ts": "2026-12-21T07:13:25Z", "ref": "p-89.13", "desc": "Исправили задержку запуска видео YouTube при медленном ответе видеосервера и потерях пакетов. Роутер теперь самостоятельно возобновляет подключение, не дожидаясь повторной попытки от устройства.", "changed_files": ["webpanel/www/index.html", "files/lua/z2k-preflight.lua", "UPDATES.json"], "steps": ["restart-service"], "full_install": false}
+{"v": "p-89.13", "type": "patch", "ts": "2026-12-21T07:13:25Z", "ref": "p-89.13", "desc": "Исправили задержку запуска видео YouTube при медленном ответе видеосервера и потерях пакетов. Роутер теперь самостоятельно возобновляет подключение, не дожидаясь повторной попытки от устройства.", "changed_files": ["webpanel/www/index.html", "files/lua/z2k-preflight.lua", "UPDATES.json"], "steps": ["restart-service"], "full_install": false},
+{"v": "p-89.14", "type": "patch", "ts": "2026-12-22T14:21:51Z", "ref": "p-89.14", "desc": "Minecraft Bedrock. При включённом Discord Voice / STUN роутер больше не обрабатывает трафик домашнего сервера на UDP-портах 19132 и 19133. Это устраняет возможный конфликт при подключении игроков из интернета.", "changed_files": ["webpanel/www/index.html", "files/S99zapret2.new", "UPDATES.json"], "steps": ["restart-service"], "full_install": false}
   ]
 }
