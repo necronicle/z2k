@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "branch": "z2k-enhanced",
-  "seq": 232,
-  "current": "p-89.15",
+  "seq": 233,
+  "current": "p-89.16",
   "install_map": {
   "common/ipt.sh": ["/opt/zapret2/common/ipt.sh"],
   "files/000-zapret2.sh": ["/opt/etc/ndm/netfilter.d/000-zapret2.sh"],
@@ -250,7 +250,7 @@
   "lib/config.sh": "48ce8a12848dc893ff8b102dc607f9079369b17132a440971dd29870ae852614",
   "lib/config_official.sh": "cc0c15704ff01849ecaf2f24874c52fa829ac78a7a9dc5d9e24a33e0c01107e9",
   "lib/install.sh": "a82d9cfaeac3694ba619aef387d85109a1ee9a17069a087f444f71619e8bf0ec",
-  "lib/menu.sh": "cda9a3f3d2991d1b8e499d2d735a7120fdbc1e5c3af34ea9bdc24aef436e14ac",
+  "lib/menu.sh": "812345eaf6e8a24dd78545f092650895a90235897367a2b33a9eca294c168224",
   "lib/strategies.sh": "87f1ced9815120a019ef1f7f9256e212ca8e32374ea213fd1fc839e3e51fa705",
   "lib/utils.sh": "8497ed2d7f08882b193b1c51c0b6e072d1aa8fe17031c17c86adea74e4f45ec7",
   "lib/wan.sh": "7f66e83516031bf66ea5f185804e0c90442507d7a75c95a7bc27f6b86d639129",
@@ -294,7 +294,7 @@
   "webpanel/www/fonts/FiraSans-600-latin.woff2": "f3cc7b2756c566cf8172bfd269d805c4a1eb953f6b6ce8bf2b2ddf49c5422189",
   "webpanel/www/fonts/FiraSans-700-cyrillic.woff2": "42a8013e902099b563e434d3ccb3bed87ff6d6af8d80fe51ff203f2ac487673b",
   "webpanel/www/fonts/FiraSans-700-latin.woff2": "811e73619cc2909792e8fa134c8d1ed714b898310dd4cc218fc29e40a5dc2890",
-  "webpanel/www/index.html": "13f53ce067ffeb96040448f733f22338e4e9248c46bfccfe6358840d89347200",
+  "webpanel/www/index.html": "82351307c0a827f73ef5f8dbacc2b7428e56b57913aa5e2865eb3d521eed68e9",
   "webpanel/www/js/chrome.js": "3e2217758cde6d87f4809aaf65c4aafca582b936d9c53b19abb4adac1479fdef",
   "webpanel/www/js/core/api.js": "eaa798b49c02373a1cffcdee447587f9969194323dd5471ac74a07d4af7b235f",
   "webpanel/www/js/core/auth.js": "7afe5b139737783402f45fb654b9383b24d68779aae93a0f5f1847608252ad8c",
@@ -305,7 +305,7 @@
   "webpanel/www/js/core/toast.js": "21b8373e69aeff39e6fa2ac5f2427899786506a50ba1937da60d9ec16c6e3bf0",
   "webpanel/www/js/core/whitelist.js": "f05e2250c94649848185f6b12e45d5fb382b3ca106a773550db1675d0e830318",
   "webpanel/www/js/job.js": "b56b81ae5415563cd4789923849a480b99cfd3dfcf9cb21c3447f258c30330be",
-  "webpanel/www/js/pages/credits.js": "ec08088d8c5ba0fd54b8796fc2541267b0f5b37602be26cc5409d3e37d04690b",
+  "webpanel/www/js/pages/credits.js": "dff89c67d43c76b0ff7a224b4d67847c6e1e06a20a2f3db2db693c624bb851e8",
   "webpanel/www/js/pages/dashboard.js": "8193854c26c6a69da55189fd55c208157ac9ffd13e96fe52c6709a5b7d315d03",
   "webpanel/www/js/pages/diag.js": "d8ffbfeae67e95e412d60e60f211f3325768b3621932e2e8624d9ac53322f2a5",
   "webpanel/www/js/pages/exclude.js": "aea5eb43aa4e3759fcdd7356b88dd016a2e8bf1160de2c624555147ca412fadd",
@@ -723,6 +723,7 @@
 {"v": "p-89.12", "type": "patch", "ts": "2026-12-20T14:19:33Z", "ref": "p-89.12", "desc": "RuTracker: вернули работу прокси как в p-89.10. Ошибка при открытии отдельной темы форума больше не исключает сервер из списка доступных.", "changed_files": ["webpanel/www/index.html", "mtproxy-client/builds/z2k-rt-proxy-linux-amd64", "mtproxy-client/builds/z2k-rt-proxy-linux-arm", "mtproxy-client/builds/z2k-rt-proxy-linux-arm64", "mtproxy-client/builds/z2k-rt-proxy-linux-mips", "mtproxy-client/builds/z2k-rt-proxy-linux-mipsel", "mtproxy-client/builds/z2k-rt-proxy-linux-mipsle", "UPDATES.json"], "steps": ["refresh-binaries"], "full_install": false},
 {"v": "p-89.13", "type": "patch", "ts": "2026-12-21T07:13:25Z", "ref": "p-89.13", "desc": "Исправили задержку запуска видео YouTube при медленном ответе видеосервера и потерях пакетов. Роутер теперь самостоятельно возобновляет подключение, не дожидаясь повторной попытки от устройства.", "changed_files": ["webpanel/www/index.html", "files/lua/z2k-preflight.lua", "UPDATES.json"], "steps": ["restart-service"], "full_install": false},
 {"v": "p-89.14", "type": "patch", "ts": "2026-12-22T14:21:51Z", "ref": "p-89.14", "desc": "Minecraft Bedrock. При включённом Discord Voice / STUN роутер больше не обрабатывает трафик домашнего сервера на UDP-портах 19132 и 19133. Это устраняет возможный конфликт при подключении игроков из интернета.", "changed_files": ["webpanel/www/index.html", "files/S99zapret2.new", "UPDATES.json"], "steps": ["restart-service"], "full_install": false},
-{"v": "p-89.15", "type": "patch", "ts": "2026-12-23T13:32:09Z", "ref": "p-89.15", "desc": "Исключили UDP-порт 4500 из обработки z2k. Правило действует в обоих направлениях для IPv4 и IPv6, в том числе при включённом Discord Voice / STUN.", "changed_files": ["webpanel/www/index.html", "files/S99zapret2.new", "lib/config_official.sh", "UPDATES.json"], "steps": ["regen-config", "validate-config", "restart-service"], "full_install": false}
+{"v": "p-89.15", "type": "patch", "ts": "2026-12-23T13:32:09Z", "ref": "p-89.15", "desc": "Исключили UDP-порт 4500 из обработки z2k. Правило действует в обоих направлениях для IPv4 и IPv6, в том числе при включённом Discord Voice / STUN.", "changed_files": ["webpanel/www/index.html", "files/S99zapret2.new", "lib/config_official.sh", "UPDATES.json"], "steps": ["regen-config", "validate-config", "restart-service"], "full_install": false},
+{"v": "p-89.16", "type": "patch", "ts": "2026-12-23T19:07:36Z", "ref": "p-89.16", "desc": "Новый спонсор проекта — Джин Тоник. Спасибо за поддержку! 🍸", "changed_files": ["webpanel/www/index.html", "lib/menu.sh", "webpanel/www/js/pages/credits.js", "UPDATES.json"], "steps": [], "full_install": false}
   ]
 }
