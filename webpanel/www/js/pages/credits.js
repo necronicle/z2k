@@ -528,6 +528,16 @@ export function renderCredits() {
           впечатляющая. Огромное спасибо за весомый вклад в будущее z2k!
         </p>
       </div>
+      <div class="card credits-card sponsor-card">
+        <div class="credits-badge sponsor-badge">${_icons.heart} Спонсор проекта</div>
+        <div class="credits-name">Джин Тоник</div>
+        <p class="desc">
+          У z2k свой рецепт. Одна часть кода, две части ночных тестов,
+          лёд по вкусу. Взболтать, перемешать. Роутер не трогать,
+          он наконец заработал. Джин Тоник, спасибо за поддержку!
+          Первый тост — за тебя!
+        </p>
+      </div>
     </div>
   `;
 }
