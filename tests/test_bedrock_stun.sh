@@ -24,12 +24,20 @@ ports="443,$voice"
 active=$(rules 1 udp "$ports")
 test "$active" = "$(rules 0 udp "$ports")"
 for family in 4 6; do
-    echo "$active" | grep "^$family in " | grep -F 'zport_udp src' | grep -F -- '--connbytes-dir=reply' | grep -F -- '! --dport 19132:19133'
-    echo "$active" | grep "^$family out " | grep -F 'zport_udp dst' | grep -F -- '--connbytes-dir=original' | grep -F -- '! --sport 19132:19133'
+    echo "$active" | grep "^$family in " | grep -F 'zport_udp src' | grep -F -- '--connbytes-dir=reply' | grep -F -- '! --dports 4500,19132:19133'
+    echo "$active" | grep "^$family out " | grep -F 'zport_udp dst' | grep -F -- '--connbytes-dir=original' | grep -F -- '! --sports 4500,19132:19133'
 done
 test "$(echo "$active" | grep -Eo -- '--(s|d)port' | wc -l)" -eq 4
-for plain in "$(rules 1 tcp "$ports")" "$(rules 1 udp 443)" "$(Z2K_CATEGORY_DISCORD_VOICE=0 rules 1 udp "$ports")"; do
+tcp=$(rules 1 tcp "$ports")
+test "$(echo "$tcp" | wc -l)" -eq 4
+case "$tcp" in *4500*|*19132*) exit 1;; esac
+test "$(rules 1 udp 443)" = "$(rules 0 udp 443)"
+for plain in "$(rules 1 udp 443)" "$(Z2K_CATEGORY_DISCORD_VOICE=0 rules 1 udp "$ports")"; do
     test "$(echo "$plain" | wc -l)" -eq 4
+    for family in 4 6; do
+        echo "$plain" | grep "^$family in " | grep -F -- '! --dport 4500'
+        echo "$plain" | grep "^$family out " | grep -F -- '! --sport 4500'
+    done
     case "$plain" in *19132*) exit 1;; esac
 done
-echo 'PASS: Bedrock UDP local ports, both directions and families'
+echo 'PASS: 4500 and Bedrock UDP local ports, both directions and families'

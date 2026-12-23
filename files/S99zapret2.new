@@ -1854,8 +1854,9 @@ get_wan_ifaces6()
 # В отличие от OpenWrt, не требуют network.sh и определения WAN интерфейсов
 # Пытаемся определить WAN по default route
 
-# Bedrock NetherNet uses STUN. zport_udp matches the remote peer, so
-# exclude the LAN server port after DNAT on ingress and before SNAT
+# zport_udp excludes remote UDP 4500. Also skip local UDP 4500 and the
+# Bedrock server ports (NetherNet uses STUN). Match the local
+# port after DNAT on ingress and before SNAT
 # on replies. Apply the same match when removing the queue rules.
 z2k_wan_queue()
 {
@@ -1863,7 +1864,9 @@ z2k_wan_queue()
 	case " $filter " in
 		*" -p udp "*)
 			if [ "${Z2K_CATEGORY_DISCORD_VOICE:-1}" = 1 ] && [ "$NFQWS2_PORTS_UDP" != 443 ]; then
-				filter="$filter -m udp ! $port 19132:19133"
+				filter="$filter -m multiport ! ${port}s 4500,19132:19133"
+			else
+				filter="$filter -m udp ! $port 4500"
 			fi
 			;;
 	esac

@@ -146,10 +146,10 @@ assert_contains "voice: only Discord discovery gets the additional STUN sample" 
     '--payload=discord_ip_discovery --lua-desync=fake:payload=all:blob=stun:repeats=3:strategy=3 --payload=discord_ip_discovery,stun --lua-desync=fake:payload=all:blob=quic_initial_steamcommunity_com:repeats=3:strategy=3' "$voice_profile"
 assert_contains "voice: bounded UDP padding in strategy 5" '--lua-desync=udplen:payload=all:increment=32:min=1200:max=1300:strategy=5' "$voice_profile"
 assert_not_contains "voice: unclassified UDP stays outside the profile" 'discord,stun,unknown' "$voice_profile"
-assert_contains "voice: only discovery protocols outside 443" '--filter-udp=596-599,1024-65535 --filter-l7=discord,stun' "$voice_profile"
+assert_contains "voice: only discovery protocols outside 443" '--filter-udp=596-599,1024-4499,4501-65535 --filter-l7=discord,stun' "$voice_profile"
 assert_contains "voice: zapret1 adapter" '--lua-desync=z2k_voice_fake:blob=quic_initial_hostingtrade_ru:repeats=6:strategy=1' "$voice_profile"
 create_official_config "$MOCK_ZAPRET2/config" >/dev/null 2>&1
-assert_eq "voice on: queue" '443,596-599,1024-65535' "$(safe_config_read NFQWS2_PORTS_UDP "$MOCK_ZAPRET2/config" missing)"
+assert_eq "voice on: queue" '443,596-599,1024-4499,4501-65535' "$(safe_config_read NFQWS2_PORTS_UDP "$MOCK_ZAPRET2/config" missing)"
 # Full regeneration must preserve switches, including a second regeneration.
 printf 'ENABLED=0\nDISABLE_IPV6=1\nZ2K_CATEGORY_YOUTUBE=0\nZ2K_CATEGORY_RKN=0\nZ2K_CATEGORY_DISCORD_VOICE=0\n' > "$MOCK_ZAPRET2/config"
 for pass in 1 2; do
