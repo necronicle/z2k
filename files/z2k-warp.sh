@@ -397,7 +397,7 @@ warp_excl_load() {
     mv -f "$tmp" "$WARP_DOMAINS_EXCL"
 }
 
-warp_ipset_all() {
+warp_ipset_apply() {
     warp_ipset_load || return 1
     warp_domains_load || return 1
     warp_excl_load || return 1
@@ -406,6 +406,20 @@ warp_ipset_all() {
         { warp_sets6_ensure && warp_ipset6_load && warp_excl6_load; } || _wlog "IPv6: адреса из списков не загружены"
     fi
     warp_policy_sync
+}
+
+# An existing destination set may be empty after a failed restore. Record the
+# failure so selfheal can retry without treating intentionally empty lists as errors.
+warp_ipset_all() {
+    local pending="${WARP_DOMAINS}.reload-pending"
+    mkdir -p "$(dirname "$pending")" && touch "$pending" || return 1
+    if warp_ipset_apply; then
+        rm -f "$pending"
+        return $?
+    fi
+    # A concurrent successful refresh may have cleared the marker while we ran.
+    touch "$pending"
+    return 1
 }
 
 # The target Keenetic kernel does not support hash:net,net. The observer uses
@@ -1461,18 +1475,41 @@ warp_op_superseded() {
     return 3
 }
 
+warp_enable_failed() {
+    if [ "$1" = "1" ]; then
+        logger -t z2k-warp "Automatic restore failed: $2" 2>/dev/null || true
+    else
+        _wlog "$2"
+        warp_set_flag 0
+    fi
+    warp_op_unlock
+    warp_op_end
+    return 1
+}
+
 warp_enable() {
+    local automatic=0
     if [ "${1:-}" = "--if-idle" ] || [ "${Z2K_WARP_IF_IDLE:-0}" = "1" ]; then
+        automatic=1
         warp_op_active && return 0
     fi
     warp_op_begin
     warp_op_lock || { warp_op_superseded; return 3; }
     warp_op_current || { warp_op_unlock; warp_op_superseded; return 3; }
-    warp_set_flag 1
+    # Firewall recovery follows the saved preference, even when setup fails.
+    if [ "$automatic" = "1" ]; then
+        if [ "$(warp_flag)" != "1" ]; then
+            warp_op_unlock
+            warp_op_end
+            return 0
+        fi
+    else
+        warp_set_flag 1
+    fi
     warp_unpin_legacy
-    [ -x "$WARP_BIN" ] || { _wlog "движок не установлен — нажмите «Установить»"; warp_set_flag 0; warp_op_unlock; warp_op_end; return 1; }
-    warp_ipset_all || { _wlog "WARP destination sets unavailable"; warp_set_flag 0; warp_op_unlock; warp_op_end; return 1; }
-    ipset list -n "$WARP_IPSET" >/dev/null 2>&1 || { _wlog "cannot create ipset $WARP_IPSET"; warp_set_flag 0; warp_op_unlock; warp_op_end; return 1; }
+    [ -x "$WARP_BIN" ] || { warp_enable_failed "$automatic" "движок не установлен — нажмите «Установить»"; return 1; }
+    warp_ipset_all || { warp_enable_failed "$automatic" "WARP destination sets or policy unavailable"; return 1; }
+    ipset list -n "$WARP_IPSET" >/dev/null 2>&1 || { warp_enable_failed "$automatic" "cannot create ipset $WARP_IPSET"; return 1; }
     warp_dns_capture_up
     warp_daemon_running || sh "$WARP_INIT" start >/dev/null 2>&1
     warp_op_unlock
@@ -1597,9 +1634,13 @@ warp_selfheal() {
     fi
     warp_daemon_running || { warp_note_death; sh "$WARP_INIT" start >/dev/null 2>&1; return 0; }
     if warp_ready; then
-        ipset list -n "$WARP_IPSET" >/dev/null 2>&1 || warp_ipset_all
+        local reload_failed=0
+        if [ -f "${WARP_DOMAINS}.reload-pending" ] || ! ipset list -n "$WARP_IPSET" >/dev/null 2>&1; then
+            warp_ipset_all || reload_failed=1
+        fi
         warp_pbr_up || return 1
         warp_forward_ensure
+        return "$reload_failed"
     else
         warp_pbr_down            # fail open: напрямую лучше, чем в чёрную дыру
     fi
