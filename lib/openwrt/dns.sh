@@ -56,7 +56,7 @@ ow_dns_command() {
         'show running-config') ow_dns_records ;;
         'more temp:ndnproxymain.conf')
             awk '$1=="nameserver" {print "dns_server =", $2, "."}' /tmp/resolv.conf.d/resolv.conf.auto 2>/dev/null ;;
-        'system configuration save') ow_dns_sync ;;
+        'system configuration save') ow_dns_sync apply ;;
         'ip host '*|'no ip host '*)
             local value
             value=${1#*ip host }

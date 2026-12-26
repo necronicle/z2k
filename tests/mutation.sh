@@ -156,16 +156,18 @@ sh_mutant() {
     _mut_start; _id="$MUT_SEQ"; _dir="$WORK/sh.$_id"
     (
         cp -R "$WORK/sh-base" "$_dir"
-        if ! grep -qF "$from" "$_dir/files/z2k-warp.sh"; then
-            printf 'stale\t%s (якорь не найден — мутант протух)\n' "$desc" > "$VERD/$_id"
-            exit 0
-        fi
         python3 - "$_dir/files/z2k-warp.sh" "$from" "$to" <<'PY'
 import sys
 path, frm, to = sys.argv[1], sys.argv[2], sys.argv[3]
 s = open(path, encoding='utf-8').read()
 open(path, 'w', encoding='utf-8').write(s.replace(frm, to, 1))
 PY
+        # grep -F ищет каждую строку многострочного шаблона отдельно.
+        # До прогона теста проверяем, что замена действительно изменила файл.
+        if cmp -s "$WORK/sh-base/files/z2k-warp.sh" "$_dir/files/z2k-warp.sh"; then
+            printf 'stale\t%s (замена не изменила код)\n' "$desc" > "$VERD/$_id"
+            exit 0
+        fi
         if sh "$_dir/tests/$suite" >/dev/null 2>&1; then
             printf 'fail\tsh: %s\n' "$desc" > "$VERD/$_id"
         else
@@ -201,9 +203,9 @@ sh_mutant "fail-open removed (dead tunnel keeps the route)" \
 # Маршрут — только на доказанно живой туннель.
 sh_mutant "enable routes regardless of readiness" \
     '    if warp_ready; then
-        warp_pbr_up' \
+        if ! warp_pbr_up &&' \
     '    if true; then
-        warp_pbr_up'
+        if ! warp_pbr_up &&'
 
 # «Удалить» оставляет ключ устройства: иначе каждая переустановка — новое устройство у Cloudflare.
 sh_mutant "remove burns the device key" \
