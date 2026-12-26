@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "branch": "z2k-enhanced",
-  "seq": 233,
-  "current": "p-89.16",
+  "seq": 234,
+  "current": "p-89.17",
   "install_map": {
   "common/ipt.sh": ["/opt/zapret2/common/ipt.sh"],
   "files/000-zapret2.sh": ["/opt/etc/ndm/netfilter.d/000-zapret2.sh"],
@@ -151,6 +151,7 @@
   "webpanel/www/js/router.js": ["/opt/zapret2/www/js/router.js"],
   "webpanel/www/js/state-model.js": ["/opt/zapret2/www/js/state-model.js"],
   "webpanel/www/style.css": ["/opt/zapret2/www/style.css"],
+  "webpanel/www/winter.webp": ["/opt/zapret2/www/winter.webp"],
   "z2k.sh": ["/opt/zapret2/z2k.sh"]
   },
   "files_sha256": {
@@ -279,7 +280,7 @@
   "webpanel/cgi/api.sh": "68a021ac7c6b6873a3f8ec163369e1ea2fdef1cf82308f44b83e64c8c0e0b003",
   "webpanel/cgi/auth.sh": "9cefb201ed8ffc5812a565d0f6c15ada404dba7e182bc7b61191423359af74c9",
   "webpanel/init.d/S96z2k-webpanel": "d0e5cdba270fb973c3fba396e548b657e406f2aa9f8c84cf0bef58385dcb3bb5",
-  "webpanel/install.sh": "3f33e956a738f371dc8d3c05589dc50576151e8d2bdef8a0324db4c9ef7cc447",
+  "webpanel/install.sh": "0fdc49298cdbe88b7a492b2081e3d6fbec50cd7ac16ab6f0b547761da022bc91",
   "webpanel/lighttpd.conf": "e17a7953047aef3d215cf071297b7378ccd2d0a8a7a88f76a0bcad8abfd0455f",
   "webpanel/uninstall.sh": "5984df61bf485cb29ef4857f01caf3c136c1be48709b3012cb5f30596603d28d",
   "webpanel/www/app.js": "3a85a149f373b371b6ade8d3f88e1e4e80384fe2014616adae536b72cea4366e",
@@ -294,8 +295,8 @@
   "webpanel/www/fonts/FiraSans-600-latin.woff2": "f3cc7b2756c566cf8172bfd269d805c4a1eb953f6b6ce8bf2b2ddf49c5422189",
   "webpanel/www/fonts/FiraSans-700-cyrillic.woff2": "42a8013e902099b563e434d3ccb3bed87ff6d6af8d80fe51ff203f2ac487673b",
   "webpanel/www/fonts/FiraSans-700-latin.woff2": "811e73619cc2909792e8fa134c8d1ed714b898310dd4cc218fc29e40a5dc2890",
-  "webpanel/www/index.html": "82351307c0a827f73ef5f8dbacc2b7428e56b57913aa5e2865eb3d521eed68e9",
-  "webpanel/www/js/chrome.js": "3e2217758cde6d87f4809aaf65c4aafca582b936d9c53b19abb4adac1479fdef",
+  "webpanel/www/index.html": "ed34a53a4949793f56668efc6a596372976f54a98f82e5737d0297f965d9c5eb",
+  "webpanel/www/js/chrome.js": "00d1b0d172e719d57a54691866cfb5f59c97d6d12336850c93d8f10bcfa094be",
   "webpanel/www/js/core/api.js": "eaa798b49c02373a1cffcdee447587f9969194323dd5471ac74a07d4af7b235f",
   "webpanel/www/js/core/auth.js": "7afe5b139737783402f45fb654b9383b24d68779aae93a0f5f1847608252ad8c",
   "webpanel/www/js/core/clipboard.js": "161aebf7108acd08250acd93b5c5008f428cbb45d89edf303c069f5747bb0c13",
@@ -306,7 +307,7 @@
   "webpanel/www/js/core/whitelist.js": "f05e2250c94649848185f6b12e45d5fb382b3ca106a773550db1675d0e830318",
   "webpanel/www/js/job.js": "b56b81ae5415563cd4789923849a480b99cfd3dfcf9cb21c3447f258c30330be",
   "webpanel/www/js/pages/credits.js": "dff89c67d43c76b0ff7a224b4d67847c6e1e06a20a2f3db2db693c624bb851e8",
-  "webpanel/www/js/pages/dashboard.js": "8193854c26c6a69da55189fd55c208157ac9ffd13e96fe52c6709a5b7d315d03",
+  "webpanel/www/js/pages/dashboard.js": "f3f8edae1e5652d869decf04666aed5a4fde41e8b47150e52beb215a640c8b33",
   "webpanel/www/js/pages/diag.js": "d8ffbfeae67e95e412d60e60f211f3325768b3621932e2e8624d9ac53322f2a5",
   "webpanel/www/js/pages/exclude.js": "aea5eb43aa4e3759fcdd7356b88dd016a2e8bf1160de2c624555147ca412fadd",
   "webpanel/www/js/pages/extra-domains.js": "0f83983aec64f0f43b6b434824bcebbe4674ada30ac80436d06c35b0df44eea3",
@@ -318,7 +319,8 @@
   "webpanel/www/js/pages/warp.js": "410d2bd71b3594049b92d566532c938e9a59807887f6ccb611bb2accc4e44ca8",
   "webpanel/www/js/router.js": "a798dcb22d75c635d64a65d3753fa4ddae7607004157d92fa7fd747bad6047a3",
   "webpanel/www/js/state-model.js": "25284288df20b2e2de1a1e2464c097674de36ccedb2d98cd927f634f4e5d8c58",
-  "webpanel/www/style.css": "aa68cef2e7ff7ae66f03f1a4618ae13fe0cf730d69e1437c6715ef69ac5d009f",
+  "webpanel/www/style.css": "ee7502d1c72a06ecdf859e3e46acb61cb8b6fbcdeaa31c49348c198211b03896",
+  "webpanel/www/winter.webp": "3935023f10e8bae49a45518f272a4409decf950f1448a7d8f179b4cdff1747bb",
   "z2k-detect/builds/z2k-detect-linux-386": "aa86dcce597acbed18ecb96f16dc39deed31d1d10a1315875ce4562de1531196",
   "z2k-detect/builds/z2k-detect-linux-amd64": "ccd32d314306e50fc3570e335be558bce65c6d0eee5dcca21a285820067fe4a3",
   "z2k-detect/builds/z2k-detect-linux-arm": "a8ede66f62f1887ecd5838e574629bc24bc481609ac8bff059b66234d6acc034",
@@ -338,7 +340,7 @@
   "z2k-warpd/builds/z2k-warpd-linux-ppc64": "f3a41d2d5c1973b2e6f0d8349dafcd2e88a6dfbb2c4309cf76d043f00f4d095c",
   "z2k-warpd/builds/z2k-warpd-linux-riscv64": "cf6d4fbda9ab0aefe47832969b7cb7b2b715665c24e40846b6349b2b320fe896",
   "z2k-warpd/builds/z2k-warpd-linux-x86": "ef7f592a8fa87fd7efde4ec9e95f7c964c21bfd6267955f2acb3af0aba922f86",
-  "z2k.sh": "cea838803cc34380d1e9693482e18053f8ede4bf2c1d472293494fb1867b57ec"
+  "z2k.sh": "7e30c7d2c4bf22c65c9e2b0f7672b0019dcbcb1d817b23eed0b8df502158f659"
   },
   "history": [
 {"v": "r-1", "type": "reinstall", "ts": "2026-05-04T00:00:00Z", "ref": "vk-whitelist-ext", "desc": "Extend whitelist with VK service/CDN domains (vkuseraudio/vkuservideo/vk-cdn/mvk/vkpay/vkforms/etc) — fixes broken photo comments and other XHR over non-vk.com VK domains", "changed_files": ["lib/config.sh"]},
@@ -724,6 +726,7 @@
 {"v": "p-89.13", "type": "patch", "ts": "2026-12-21T07:13:25Z", "ref": "p-89.13", "desc": "Исправили задержку запуска видео YouTube при медленном ответе видеосервера и потерях пакетов. Роутер теперь самостоятельно возобновляет подключение, не дожидаясь повторной попытки от устройства.", "changed_files": ["webpanel/www/index.html", "files/lua/z2k-preflight.lua", "UPDATES.json"], "steps": ["restart-service"], "full_install": false},
 {"v": "p-89.14", "type": "patch", "ts": "2026-12-22T14:21:51Z", "ref": "p-89.14", "desc": "Minecraft Bedrock. При включённом Discord Voice / STUN роутер больше не обрабатывает трафик домашнего сервера на UDP-портах 19132 и 19133. Это устраняет возможный конфликт при подключении игроков из интернета.", "changed_files": ["webpanel/www/index.html", "files/S99zapret2.new", "UPDATES.json"], "steps": ["restart-service"], "full_install": false},
 {"v": "p-89.15", "type": "patch", "ts": "2026-12-23T13:32:09Z", "ref": "p-89.15", "desc": "Исключили UDP-порт 4500 из обработки z2k. Правило действует в обоих направлениях для IPv4 и IPv6, в том числе при включённом Discord Voice / STUN.", "changed_files": ["webpanel/www/index.html", "files/S99zapret2.new", "lib/config_official.sh", "UPDATES.json"], "steps": ["regen-config", "validate-config", "restart-service"], "full_install": false},
-{"v": "p-89.16", "type": "patch", "ts": "2026-12-23T19:07:36Z", "ref": "p-89.16", "desc": "Новый спонсор проекта — Джин Тоник. Спасибо за поддержку! 🍸", "changed_files": ["webpanel/www/index.html", "lib/menu.sh", "webpanel/www/js/pages/credits.js", "UPDATES.json"], "steps": [], "full_install": false}
+{"v": "p-89.16", "type": "patch", "ts": "2026-12-23T19:07:36Z", "ref": "p-89.16", "desc": "Новый спонсор проекта — Джин Тоник. Спасибо за поддержку! 🍸", "changed_files": ["webpanel/www/index.html", "lib/menu.sh", "webpanel/www/js/pages/credits.js", "UPDATES.json"], "steps": [], "full_install": false},
+{"v": "p-89.17", "type": "patch", "ts": "2026-12-26T10:14:19Z", "ref": "p-89.17", "desc": "С 20 декабря по 14 января в веб-панели появится зимняя панорама с северным сиянием и праздничными поздравлениями. Нажмите на звезду на ёлке или логотип, чтобы запустить салют. Оформление можно отключить снежинкой рядом с выбором темы.", "changed_files": ["webpanel/install.sh", "webpanel/www/index.html", "webpanel/www/js/chrome.js", "webpanel/www/js/pages/dashboard.js", "webpanel/www/style.css", "webpanel/www/winter.webp", "z2k.sh", "UPDATES.json"], "steps": [], "full_install": false}
   ]
 }
