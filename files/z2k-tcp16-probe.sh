@@ -36,6 +36,11 @@ ZAPRET2_DIR="${ZAPRET2_DIR:-/opt/zapret2}"
 #
 # Каталог обхода оставлен вторым: там бинарник может оказаться на стендах и у
 # тех, кто ставил его вручную.
+_tcp16_init=/opt/etc/init.d/S99zapret2
+if [ -f "$ZAPRET2_DIR/.z2k-openwrt" ]; then
+    . "$ZAPRET2_DIR/lib/openwrt/env.sh"
+    _tcp16_init=$INIT_SCRIPT
+fi
 DETECT_DIRS="${DETECT_DIRS:-/opt/sbin $ZAPRET2_DIR}"
 if [ -z "${DETECT:-}" ]; then
     for _d in $DETECT_DIRS; do
@@ -332,7 +337,7 @@ reconcile_config() {
             _rc=3
         elif mv -f "$_tmpcfg" "$CONFIG" 2>/dev/null; then
             echo "механизм в конфиге: было $_have, стало $_new — конфиг пересобран"
-            [ -x /opt/etc/init.d/S99zapret2 ] && /opt/etc/init.d/S99zapret2 restart 7>&- >/dev/null 2>&1 \
+            [ -x "$_tcp16_init" ] && "$_tcp16_init" restart 7>&- >/dev/null 2>&1 \
                 && echo "сервис перезапущен"
         fi
     else

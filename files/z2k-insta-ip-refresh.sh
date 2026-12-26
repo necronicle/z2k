@@ -116,7 +116,11 @@ refresh_enabled() {
 refresh_enabled || exit 0
 
 # 2. ndmc must be present (this is Keenetic-only).
-if ! command -v ndmc >/dev/null 2>&1; then
+if [ -f "$BASE_DIR/.z2k-openwrt" ]; then
+    . "$BASE_DIR/lib/openwrt/env.sh"
+    . "$BASE_DIR/lib/openwrt/dns.sh"
+    ow_dns_enabled || exit 0
+elif ! command -v ndmc >/dev/null 2>&1; then
     log "ndmc not found — not on Keenetic, exit"
     exit 0
 fi
@@ -285,8 +289,12 @@ if [ ! -s "$work_dir/addresses" ]; then
 fi
 
 refresh_enabled || { result=skipped; exit 0; }
+media_dns_command() {
+    if [ "${Z2K_PLATFORM:-}" = openwrt ]; then ow_dns_command "$1"
+    else LD_LIBRARY_PATH= ndmc -c "$1"; fi
+}
 read_running() {
-    LD_LIBRARY_PATH= ndmc -c "show running-config" > "$1" && [ -s "$1" ]
+    media_dns_command "show running-config" > "$1" && [ -s "$1" ]
 }
 if ! read_running "$work_dir/before"; then
     result=ndm_error
@@ -400,7 +408,7 @@ record_exists() {
 
 mutate() {
     ndm_changed=1
-    LD_LIBRARY_PATH= ndmc -c "$1" >/dev/null 2>&1
+    media_dns_command "$1" >/dev/null 2>&1
 }
 
 remove_managed_pin() {
@@ -471,7 +479,7 @@ if [ "$action" = refresh ] && [ "$ndm_error" = 0 ]; then
 fi
 
 if [ "$ndm_changed" = 1 ]; then
-    if ! LD_LIBRARY_PATH= ndmc -c "system configuration save" >/dev/null 2>&1; then
+    if ! media_dns_command "system configuration save" >/dev/null 2>&1; then
         ndm_error=1
         log "FAIL: ndmc config save failed, restoring previous pins"
         while read -r h ip; do

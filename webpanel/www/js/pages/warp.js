@@ -517,7 +517,7 @@ async function loadWarpStatus() {
   if (transportBox) transportBox.hidden = !installed;
   const wdttRow = document.getElementById("warp-wdtt-row");
   const wdttBox = document.getElementById("warp-wdtt-toggle");
-  if (wdttRow) wdttRow.hidden = !installed;
+  if (wdttRow) wdttRow.hidden = !installed || document.documentElement.dataset.platform === "openwrt";
   if (wdttBox) wdttBox.checked = !!d.wdtt_enabled;
   if (wdttBox) wdttBox.disabled = !installed || warpActing();
   const plusBox = document.getElementById("warp-plus");

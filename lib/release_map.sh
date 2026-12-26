@@ -19,6 +19,10 @@ z2k_install_paths() {
     local repo_path="$1"
     local zd="${ZAPRET2_DIR:-/opt/zapret2}"
     case "$repo_path" in
+        lib/openwrt/*)
+            # install_map применяется на Keenetic. Адаптер OpenWrt получает
+            # файлы из той же подписанной files_sha256 по своей карте путей.
+            : ;;
         lib/release_map.sh)
             # Сам себя не доставляет. Общий lib/* ниже утащил бы этот модуль на
             # роутер, где его никто не читает: адреса и последствия приезжают

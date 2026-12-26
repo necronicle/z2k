@@ -39,6 +39,9 @@
 set -u
 
 ZAPRET2_DIR="${ZAPRET2_DIR:-/opt/zapret2}"
+if [ -f "$ZAPRET2_DIR/.z2k-openwrt" ]; then
+    exec sh "$ZAPRET2_DIR/lib/openwrt/diag.sh" "$@"
+fi
 INIT_SCRIPT="${INIT_SCRIPT:-/opt/etc/init.d/S99zapret2}"
 VPS_IP="${VPS_IP:-109.120.146.246}"
 

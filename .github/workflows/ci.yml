@@ -423,6 +423,30 @@ jobs:
           PYEOF
           echo "preflight тега и истории пройден (окончательное решение всё равно за publish.yml)"
 
+  openwrt:
+    name: OpenWrt beta ${{ matrix.version }} · ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["24.10.8", "25.12.7"]
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare Docker kernel modules
+        run: |
+          sudo modprobe nft_queue
+          sudo modprobe nfnetlink_queue
+          sudo modprobe dummy
+          sudo modprobe tun
+          sudo modprobe ip_set_hash_net
+          sudo modprobe xt_set
+      - name: Router lifecycle in an isolated OpenWrt rootfs
+        run: sh tests/openwrt/run.sh "${{ matrix.version }}"
+
   tests:
     name: Shell tests
     runs-on: ubuntu-24.04

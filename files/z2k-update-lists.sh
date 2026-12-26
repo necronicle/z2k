@@ -11,6 +11,9 @@ export PATH=/opt/sbin:/opt/bin:/sbin:/usr/sbin:/bin:/usr/bin
 
 ZAPRET2_DIR="/opt/zapret2"
 INIT_SCRIPT="/opt/etc/init.d/S99zapret2"
+if [ -f "$ZAPRET2_DIR/.z2k-openwrt" ]; then
+    . "$ZAPRET2_DIR/lib/openwrt/env.sh"
+fi
 LOG_FILE="${ZAPRET2_DIR}/update-lists.log"
 MAX_LOG_LINES=200
 

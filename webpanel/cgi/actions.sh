@@ -6,6 +6,9 @@
 # and write a single-line error to stderr (captured by the caller into JSON).
 
 ZAPRET2_DIR="${ZAPRET2_DIR:-/opt/zapret2}"
+if [ -f "$ZAPRET2_DIR/.z2k-openwrt" ]; then
+    . "$ZAPRET2_DIR/lib/openwrt/env.sh"
+fi
 CONFIG_DIR="${CONFIG_DIR:-/opt/etc/zapret2}"
 LISTS_DIR="${LISTS_DIR:-$ZAPRET2_DIR/lists}"
 INIT_SCRIPT="${INIT_SCRIPT:-/opt/etc/init.d/S99zapret2}"
@@ -272,6 +275,10 @@ is_installed() {
 }
 
 is_running() {
+    if [ "${Z2K_PLATFORM:-}" = openwrt ]; then
+        "$INIT_SCRIPT" running engine >/dev/null 2>&1 && ow_queue_ready
+        return $?
+    fi
     # Матчим по отличительной части cmdline демона, как tunnel_pid: голое
     # `pgrep -f nfqws2` ловит и процесс проверки стратегии ("$engine" --dry-run),
     # который панель порождает сама в strategy_validate, — и параллельный опрос
@@ -1370,6 +1377,10 @@ _exclude_looks_like_ip() {
 # остановлен) — это не ошибка, файл всё равно подхватится при следующем старте.
 _exclude_ipset_apply() {
     local op="$1" entry="$2" set4="nozapret" set6="nozapret6"
+    if [ "${Z2K_PLATFORM:-}" = openwrt ]; then
+        [ "$op" != add ] || ow_refresh_rules
+        return $?
+    fi
     command -v ipset >/dev/null 2>&1 || return 0
     case "$entry" in
         *:*) ipset "$op" "$set6" "$entry" -exist 2>/dev/null || true ;;
@@ -1425,7 +1436,7 @@ _exclude_add_locked() {
     fi
     # Адрес — применяем сразу; домен — подхватится обновлением списков.
     if _exclude_looks_like_ip "$entry"; then
-        _exclude_ipset_apply add "$entry"
+        _exclude_ipset_apply add "$entry" || return 1
     fi
     return 0
 }
@@ -1466,6 +1477,7 @@ _exclude_delete_locked() {
     done < "$EXCLUDE_FILE" > "$tmp" || { rm -f "$tmp"; echo "не удалось сохранить список" >&2; return 1; }
     [ "$found" = "1" ] || { rm -f "$tmp"; return 0; }
     _file_replace "$EXCLUDE_FILE" "$tmp" || { echo "не удалось сохранить список" >&2; return 1; }
+    if [ "${Z2K_PLATFORM:-}" = openwrt ]; then ow_refresh_rules || return 1; fi
     return 0
 }
 
@@ -2128,6 +2140,11 @@ warp_reregister() {
 }
 
 warp_neighbors() {
+    if [ "${Z2K_PLATFORM:-}" = openwrt ]; then
+        . "$ZAPRET2_DIR/lib/openwrt/warp.sh"
+        ow_warp_neighbors
+        return $?
+    fi
     local ndmc_bin="${WARP_NDMC:-ndmc}"
     [ -x /bin/ndmc ] && [ -z "${WARP_NDMC:-}" ] && ndmc_bin="/bin/ndmc"
     command -v "$ndmc_bin" >/dev/null 2>&1 || return 0
@@ -2531,6 +2548,11 @@ warp_list_delete() {
 # --- tunnel (Telegram) ---
 
 tunnel_pid() {
+    if [ "${Z2K_PLATFORM:-}" = openwrt ]; then
+        /etc/init.d/z2k-telegram running tunnel >/dev/null 2>&1 || return 0
+        pgrep -f "^$ZAPRET2_DIR/bin/tg-mtproxy-client .*--listen=:1443" 2>/dev/null | head -1
+        return 0
+    fi
     # Match by cmdline contains `--listen=:1443` — S97z2k-http-tunnel
     # уs eventually runs the SAME tg-mtproxy-client binary but with
     # `--listen=:1444` (cdnbase tunnel). Без фильтра `pgrep -f tg-mtproxy-client`
@@ -2549,6 +2571,10 @@ tunnel_enable() {
             echo "Снимаю флаг TG_PROXY_USER_DISABLED → 0 в /opt/zapret2/config"
             sed -i 's/^TG_PROXY_USER_DISABLED=.*/TG_PROXY_USER_DISABLED=0/' "$cfg"
         fi
+    fi
+    if [ "${Z2K_PLATFORM:-}" = openwrt ]; then
+        /etc/init.d/z2k-telegram start
+        return $?
     fi
     if [ -x "/opt/etc/init.d/S98tg-tunnel" ]; then
         echo "Запускаю S98tg-tunnel..."
@@ -2583,6 +2609,10 @@ tunnel_disable() {
         fi
     else
         echo "Конфиг /opt/zapret2/config не найден — флаг не записан"
+    fi
+    if [ "${Z2K_PLATFORM:-}" = openwrt ]; then
+        /etc/init.d/z2k-telegram stop
+        return $?
     fi
     if [ -x "/opt/etc/init.d/S98tg-tunnel" ]; then
         echo "Останавливаю S98tg-tunnel..."
@@ -3313,6 +3343,11 @@ update_manifest_source() {
 # попасть ни байта постороннего.
 _update_fetch_manifest() {
     local url="$1" dest="$2" utils="" d pid rc flag waited=0
+    if [ "${Z2K_PLATFORM:-}" = openwrt ]; then
+        printf 'curl\n' > "$AU_MANIFEST_SOURCE_FILE"
+        sh "$ZAPRET2_DIR/z2k.sh" manifest > "$dest"
+        return $?
+    fi
     for d in "$ZAPRET2_DIR/lib" /tmp/z2k/lib; do
         [ -f "$d/utils.sh" ] && [ -z "$utils" ] && utils="$d/utils.sh"
     done

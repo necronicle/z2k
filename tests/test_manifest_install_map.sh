@@ -40,8 +40,11 @@ import json, sys
 d = json.load(open(sys.argv[1], encoding='utf-8'))
 sha, imap = d.get('files_sha256', {}), d.get('install_map', {})
 print("HAS", 1 if imap else 0)
-# верифай-онли бинарники цели не имеют: она зависит от арки роутера
-missing = [f for f in sha if f not in imap and '/builds/' not in f]
+# Бинарники зависят от архитектуры, а адаптер OpenWrt ставится отдельно.
+from pathlib import Path
+ow = {str(p) for p in Path('lib/openwrt').glob('*.sh')}
+print("OPENWRT", int(bool(ow) and ow <= sha.keys() and not ow.intersection(imap)))
+missing = [f for f in sha if f not in imap and '/builds/' not in f and f not in ow]
 print("MISSING", len(missing), " ".join(missing[:5]))
 extra = [f for f in imap if f not in sha]
 print("EXTRA", len(extra), " ".join(extra[:5]))
@@ -51,6 +54,7 @@ print("BAD", len(bad), " ".join(bad[:5]))
 print("N", len(imap))
 PY
 )
+assert_eq "все модули OpenWrt подписываются без установки на Keenetic" "OPENWRT 1" "$(printf '%s\n' "$OUT" | grep '^OPENWRT')"
 assert_eq "install_map есть"                 "HAS 1"     "$(printf '%s\n' "$OUT" | grep '^HAS')"
 assert_eq "у каждого деливерабла есть цель"  "MISSING 0" "$(printf '%s\n' "$OUT" | grep '^MISSING' | cut -d' ' -f1-2)"
 assert_eq "нет целей без контрольной суммы"  "EXTRA 0"   "$(printf '%s\n' "$OUT" | grep '^EXTRA' | cut -d' ' -f1-2)"

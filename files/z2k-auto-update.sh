@@ -125,6 +125,9 @@ au_abort_if_disabled() {
     fi
 }
 
+if [ -f "$ZAPRET2_DIR/.z2k-openwrt" ]; then
+    . "$ZAPRET2_DIR/lib/openwrt/env.sh"
+fi
 au_abort_if_disabled
 
 # Source utils.sh FIRST so the layered z2k_fetch() (raw → jsdelivr → gh-proxy →
@@ -168,9 +171,15 @@ case "$ACTION" in
             AU_OFF=$(au_read_off)
             au_abort_if_disabled
         fi
+        if [ "${Z2K_PLATFORM:-}" = openwrt ]; then
+            exec sh "$ZAPRET2_DIR/z2k.sh" update
+        fi
         au_run_apply
         ;;
     check)
+        if [ "${Z2K_PLATFORM:-}" = openwrt ]; then
+            exec sh "$ZAPRET2_DIR/z2k.sh" check
+        fi
         au_run_check
         ;;
     *)

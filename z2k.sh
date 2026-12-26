@@ -1,6 +1,6 @@
 #!/bin/sh
 # z2k.sh - Bootstrap скрипт для z2k v2.0
-# Модульный установщик zapret2 для роутеров Keenetic
+# Модульный установщик zapret2 для Keenetic и OpenWrt
 # https://github.com/necronicle/z2k
 
 set -e
@@ -1759,7 +1759,174 @@ EOF
 # ГЛАВНАЯ ФУНКЦИЯ
 # ==============================================================================
 
+# OpenWrt не использует Entware. До проверки подписи нельзя выполнять
+# скачанный адаптер или брать из манифеста произвольные пути установки.
+z2k_ow_read() {
+    sed -n "s/^$1='\\([^']*\\)'$/\\1/p" /etc/openwrt_release
+}
+
+z2k_ow_get() {
+    local url="$1" out="$2" digest="${3:-}" got
+    mkdir -p "${out%/*}" || return 1
+    case "$url" in https://*) ;; *) return 1 ;; esac
+    if command -v curl >/dev/null 2>&1; then
+        # При недоступности прямой загрузки используем тот же резервный
+        # транспорт, что Keenetic. Контрольная сумма проверяется и здесь.
+        if [ "${OW_USE_SHARED_FETCH:-0}" = 1 ] ||
+           ! curl -fsSL --proto '=https' --connect-timeout 5 --max-time 180 -o "$out.part" "$url"; then
+            OW_USE_SHARED_FETCH=1
+            Z2K_FETCH_SHA256="$digest" z2k_fetch "$url" "$out.part" || return 1
+            rm -f "$out.part.etag"
+        fi
+    else
+        wget -q -T 60 -O "$out.part" "$url" || return 1
+    fi
+    [ -s "$out.part" ] || return 1
+    if [ -n "$digest" ]; then
+        got=$(sha256sum "$out.part") || return 1
+        [ "${got%% *}" = "$digest" ] || { echo "Ошибка SHA256: $url" >&2; return 1; }
+    fi
+    mv -f "$out.part" "$out"
+}
+
+z2k_ow_bootstrap() {
+    local v key tag m sig hash old seq prev
+    v="$WORK_DIR/z2k-verify"
+    m="$WORK_DIR/UPDATES.json"
+    sig="$m.sig"
+    key="$WORK_DIR/pub.pem"
+    cat > "$key" <<'KEY'
+-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAHInDNbRMriWoRhLSW0t6AWkrpayIBzM9oakfZuB3/1Y=
+-----END PUBLIC KEY-----
+KEY
+    hash=$(_z2k_verify_pin "linux-$OW_GOARCH") || die "Нет проверяющего подпись для $OW_ARCH"
+    old="$OW_ROOT/bin/z2k-verify"
+    if [ -x "$old" ] && [ "$(sha256sum "$old" | cut -d' ' -f1)" = "$hash" ]; then
+        cp "$old" "$v"
+    else
+        z2k_ow_get "$GITHUB_RAW/z2k-verify/builds/z2k-verify-linux-$OW_GOARCH" "$v" "$hash" || die "Не удалось получить проверяющий подпись"
+    fi
+    chmod 700 "$v"
+    if [ "$1" = warp-engine ]; then
+        cp "$OW_ROOT/UPDATES.json" "$m"
+        cp "$OW_ROOT/UPDATES.json.sig" "$sig"
+    else
+        z2k_ow_get "$GITHUB_RAW/UPDATES.json" "$m" || die "Манифест недоступен"
+        z2k_ow_get "$GITHUB_RAW/UPDATES.json.sig" "$sig" || die "Подпись недоступна"
+    fi
+    "$v" "$key" "$sig" "$m" || die "Подпись обновления не подтверждена"
+    [ "$(jsonfilter -i "$m" -e '@.schema')" = 1 ] &&
+        [ "$(jsonfilter -i "$m" -e '@.branch')" = z2k-enhanced ] || die "Неизвестный канал или формат обновления"
+    tag=$(jsonfilter -i "$m" -e '@.current')
+    seq=$(jsonfilter -i "$m" -e '@.seq')
+    case "$tag" in *[!a-zA-Z0-9._-]*|'') die "Некорректный выпуск" ;; p-[0-9]*|r-[0-9]*) ;; *) die "Некорректный выпуск" ;; esac
+    case "$seq" in ''|*[!0-9]*) die "Неизвестный номер обновления" ;; esac
+    if [ -f "$OW_ROOT/.z2k-openwrt" ]; then
+        prev=$(cat "$OW_ROOT/.z2k-openwrt")
+        [ "$seq" -ge "$prev" ] || die "Запрещён откат канала обновления"
+        if [ "$seq" = "$prev" ]; then
+            cmp -s "$m" "$OW_ROOT/UPDATES.json" || die "Манифест изменён без смены номера"
+            [ "$1" != update ] || { echo "Уже установлен $tag"; return 0; }
+        fi
+    fi
+    if [ "$1" = manifest ]; then cat "$m"; return 0; fi
+    echo "Z2K OpenWrt beta: $tag"
+    [ "$1" != check ] || return 0
+    Z2K_HASH_MANIFEST="$m"
+    GITHUB_RAW="${GITHUB_RAW%/*}/$tag"
+    if [ "$1" = warp-engine ]; then
+        local suffix=${OW_ENGINE#linux-} file
+        [ "$suffix" != x86_64 ] || suffix=amd64
+        file="z2k-warpd/builds/z2k-warpd-linux-$suffix"
+        hash=$(_z2k_manifest_sha "$file")
+        [ -n "$hash" ] || die "В выпуске $tag нет WARP для $OW_ARCH"
+        local binary="$OW_ROOT/bin/z2k-warpd"
+        if ! z2k_ow_get "$GITHUB_RAW/$file" "$binary.new" "$hash" ||
+           ! chmod 755 "$binary.new" || ! mv -f "$binary.new" "$binary"; then
+            rm -f "$binary.new" "$binary.new.part"
+            die "Ошибка получения WARP"
+        fi
+        return 0
+    fi
+    hash=$(_z2k_manifest_sha lib/openwrt/install.sh)
+    [ -n "$hash" ] || die "В выпуске $tag ещё нет поддержки OpenWrt"
+    z2k_ow_get "$GITHUB_RAW/lib/openwrt/install.sh" "$WORK_DIR/install.sh" "$hash" || die "Не загружен установщик OpenWrt"
+    . "$WORK_DIR/install.sh"
+    ow_install "$tag" "$seq"
+}
+
+z2k_openwrt() {
+    OW_ROOT=/opt/zapret2
+    OW_RELEASE=$(z2k_ow_read DISTRIB_RELEASE)
+    OW_ARCH=$(z2k_ow_read DISTRIB_ARCH)
+    case "$OW_RELEASE" in
+        24.10|24.10.*) OW_PM=opkg ;;
+        25.12|25.12.*) OW_PM=apk ;;
+        *) die "OpenWrt $OW_RELEASE: beta поддерживает 24.10 и 25.12" ;;
+    esac
+    case "$OW_ARCH" in
+        *mips64*|*mipsel64*) die "Нет совместимого комплекта движка и проверяющего подпись для $OW_ARCH" ;;
+        i386_*|i486_*|i586_*|i686_*) OW_ENGINE=linux-x86 ;;
+        *) OW_ENGINE=$(z2k_map_arch_to_bin_arch "$OW_ARCH") || die "Нет сборки под $OW_ARCH" ;;
+    esac
+    case "$OW_ENGINE" in
+        linux-x86_64) OW_GOARCH=amd64 ;;
+        linux-x86) OW_GOARCH=386 ;;
+        linux-mipsel) OW_GOARCH=mipsle ;;
+        linux-arm64|linux-arm|linux-mips|linux-riscv64) OW_GOARCH=${OW_ENGINE#linux-} ;;
+        *) die "Не поддерживается $OW_ARCH" ;;
+    esac
+    local action="${1:-}"
+    if [ -z "$action" ]; then
+        if [ -f "$OW_ROOT/.z2k-openwrt" ]; then action=menu
+        else
+            printf 'Установить Z2K для OpenWrt %s (beta)? [y/N] ' "$OW_RELEASE"
+            read -r action || return 1
+            case "$action" in y|Y|да) action=install ;; *) return 0 ;; esac
+        fi
+    fi
+    case "$action" in
+        platform) echo "OpenWrt $OW_RELEASE beta $OW_ARCH $OW_PM $OW_ENGINE"; return 0 ;;
+        version|-v|v|--version) echo "z2k $(z2k_display_version) (OpenWrt beta)"; return 0 ;;
+        u) action=update ;;
+        help|-h|--help|h) echo 'z2k OpenWrt beta: install | menu | status | start | stop | restart | enable | disable | panel | media | warp | check | update | diag | validate | snapshot | rollback | uninstall'; return 0 ;;
+    esac
+    [ "$(id -u)" = 0 ] || die "Нужны права root"
+    case "$action" in
+        install|i|update|warp-engine|uninstall|remove|snapshot|rollback)
+            mkdir -p /var/lock
+            exec 8>/var/lock/z2k-install.lock
+            busybox flock -n 8 || die "Установка или удаление уже выполняется"
+            ;;
+    esac
+    if [ -e "$OW_ROOT" ] || [ -L "$OW_ROOT" ]; then
+        [ -f "$OW_ROOT/.z2k-openwrt" ] && [ ! -L "$OW_ROOT" ] || die "В $OW_ROOT уже есть другая установка. Ничего не изменено."
+    fi
+    case "$action" in
+        install|i|update|check|manifest|warp-engine)
+            command -v "$OW_PM" >/dev/null || die "Отсутствует $OW_PM"
+            command -v jsonfilter >/dev/null || die "Требуется jsonfilter"
+            case "$action" in update|warp-engine) [ -f "$OW_ROOT/.z2k-openwrt" ] || die "Сначала выполните install" ;; esac
+            umask 077
+            WORK_DIR=$(mktemp -d /tmp/z2k-openwrt.XXXXXX) || die "Нет места для установки"
+            trap 'rm -rf "$WORK_DIR"' EXIT
+            trap 'exit 1' INT TERM
+            z2k_ow_bootstrap "$action"
+            ;;
+        *)
+            [ -f "$OW_ROOT/.z2k-openwrt" ] || die "Z2K не установлен. Используйте install"
+            exec sh "$OW_ROOT/lib/openwrt/control.sh" "$@"
+            ;;
+    esac
+}
+
 main() {
+    if [ -r /etc/openwrt_release ] && [ ! -x /bin/ndmc ] &&
+        [ "$(z2k_ow_read DISTRIB_ID)" = OpenWrt ]; then
+        z2k_openwrt "$@"
+        return
+    fi
     # Early-exit for help/version — no downloads needed
     case "$1" in
         media)

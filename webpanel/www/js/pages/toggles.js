@@ -214,6 +214,7 @@ function toggleRows(defs) {
 }
 
 export async function renderToggles() {
+  const openWrt = document.documentElement.dataset.platform === "openwrt";
   $app.innerHTML = `
     <h1 class="page-title">Режимы</h1>
     <div class="probe-row" style="margin-bottom:14px">
@@ -426,11 +427,16 @@ export async function renderToggles() {
     if (enableBtn) enableBtn.title = tgRunning ? "Туннель уже запущен" : "";
     if (disableBtn) disableBtn.title = tgRunning ? "" : "Туннель уже остановлен";
   }
+  if (openWrt) {
+    $app.querySelector("#panel-session-ttl-card").remove();
+    $app.querySelector("#policy-card").remove();
+    $app.querySelector('[data-key="customd"]')?.remove();
+  }
   await loadTogglesState();
   // Пока читался /status, юзер мог уйти — вешать обработчики уже некуда, а
   // querySelector вернёт null и уронит остаток функции.
   if (!onTogglesPage()) return;
-  loadPanelSessionTtl();
+  if (!openWrt) loadPanelSessionTtl();
 
   async function tgAction(action, title) {
     const btns = [$app.querySelector("#tg-enable"), $app.querySelector("#tg-disable")];
@@ -502,6 +508,7 @@ export async function renderToggles() {
     });
   }
 
+  if (openWrt) return;
   // ----- Policy access section -----
   const nameInput = $app.querySelector("#policy-name");
   const statusEl  = $app.querySelector("#policy-status");

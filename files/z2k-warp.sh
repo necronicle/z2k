@@ -46,6 +46,10 @@ if [ -r "$ZAPRET2_DIR/lib/utils.sh" ]; then
     # shellcheck source=/dev/null
     . "$ZAPRET2_DIR/lib/utils.sh" >/dev/null 2>&1
 fi
+if [ -f "$ZAPRET2_DIR/.z2k-openwrt" ]; then
+    . "$ZAPRET2_DIR/lib/openwrt/env.sh"
+    . "$ZAPRET2_DIR/lib/openwrt/warp.sh"
+fi
 CONFIG_FILE="${CONFIG_FILE:-$ZAPRET2_DIR/config}"
 WARP_BIN="${WARP_BIN:-/opt/sbin/z2k-warpd}"
 WARP_INIT="${WARP_INIT:-/opt/etc/init.d/S51z2k-warp}"
@@ -285,7 +289,9 @@ warp_devices_ips() {
     # отвергался, сет оставался пустым («устройств: 0» при записанном MAC).
     neigh=$(ip -4 neigh show 2>/dev/null | awk '$0 ~ /lladdr/ {for (i=1;i<=NF;i++) if ($i=="lladdr") printf "%s %s;", tolower($(i+1)), $1}')
     [ -x /bin/ndmc ] && [ -z "${WARP_NDMC:-}" ] && ndmc_bin=/bin/ndmc
-    if command -v "$ndmc_bin" >/dev/null 2>&1; then
+    if [ "${Z2K_PLATFORM:-}" = openwrt ]; then
+        hotspot=$(ow_warp_neighbors | awk -F '\037' '$5 {printf "%s %s;", $1, $2}')
+    elif command -v "$ndmc_bin" >/dev/null 2>&1; then
         # The panel gets its device list from this same Keenetic database.
         # Its active IPv4 survives gaps in the Linux neighbour cache. Never
         # use an offline registration: its old IP may now belong to someone else.
@@ -398,6 +404,7 @@ warp_excl_load() {
 }
 
 warp_ipset_all() {
+    if [ "${Z2K_PLATFORM:-}" = openwrt ]; then ow_warp_claim || return 1; fi
     warp_ipset_load || return 1
     warp_domains_load || return 1
     warp_excl_load || return 1
@@ -438,6 +445,7 @@ warp_dns_sets_destroy() {
 # Fixed standalone names plus actual server pins from AWG Manager. Never infer
 # WDTT ownership from the OpkgTun number or include client/egress tunnels.
 warp_wdtt_ifaces() {
+    [ "${Z2K_PLATFORM:-}" != openwrt ] || return 0
     local managed=""
     if [ -e "$WARP_AWGM_DIR/proxy-instances.json" ] || [ -e "$WARP_AWGM_DIR/wdtt.json" ]; then
         managed=$("$WARP_BIN" wdtt-ifaces --awg-dir "$WARP_AWGM_DIR") || return 1
@@ -506,17 +514,18 @@ warp_dns_capture_outputs() {
 }
 
 warp_dns_capture_up() {
-    local ch proto out ifaces ipt m
+    local ch proto out ifaces ipt m defaults="br+ nwg+"
+    if [ "${Z2K_PLATFORM:-}" = openwrt ]; then defaults=$(ow_warp_lan) || return 1; fi
     ifaces=$(warp_wdtt_ifaces) || return 1
     ifaces=$(printf '%s' "$ifaces" | tr '\n' ' ')
     for out in $(warp_dns_capture_outputs); do
-        case " br+ nwg+ $ifaces " in
+        case " $defaults $ifaces " in
             *" $out "*) ;;
             *) warp_dns_capture_down "$out" || return 1 ;;
         esac
     done
     for ipt in $(warp_dns_capture_tools); do
-        for out in br+ nwg+ $ifaces; do
+        for out in $defaults $ifaces; do
             for ch in OUTPUT FORWARD; do
                 for proto in udp tcp; do
                     m=$(warp_dns_match "$ch" "$out" "$proto")
@@ -582,12 +591,16 @@ warp_pbr_clear_output() {
 }
 
 warp_pbr_up() {
+    if [ "${Z2K_PLATFORM:-}" = openwrt ]; then
+        ow_warp_claim && ow_warp_forward up || return 1
+    fi
     local iface; iface=$(warp_iface)
     [ -n "$iface" ] || { _wlog "нет имени интерфейса в device.json"; return 1; }
     warp_pbr_clear_output
-    ip route replace default dev "$iface" table "$WARP_TABLE" 2>/dev/null
+    ip route replace default dev "$iface" table "$WARP_TABLE" 2>/dev/null || [ "${Z2K_PLATFORM:-}" != openwrt ] || return 1
     ip rule show 2>/dev/null | grep -q "fwmark $WARP_MARK" \
-        || ip rule add pref "$WARP_RULE_PREF" fwmark "$WARP_MARK/$WARP_MARK" table "$WARP_TABLE" 2>/dev/null
+        || ip rule add pref "$WARP_RULE_PREF" fwmark "$WARP_MARK/$WARP_MARK" table "$WARP_TABLE" 2>/dev/null \
+        || [ "${Z2K_PLATFORM:-}" != openwrt ] || return 1
     warp_policy_sync
 }
 
@@ -633,6 +646,11 @@ warp_wdtt_flag() { grep -m1 '^Z2K_WARP_WDTT=' "$CONFIG_FILE" 2>/dev/null | cut -
 # установки, и для снятия (warp_policy_legacy_clear).
 warp_all_entries() {
     local subnet iface ifaces
+    if [ "${Z2K_PLATFORM:-}" = openwrt ]; then
+        iface=$(ow_warp_lan) || return 1
+        printf '%s\n' "-i $iface"
+        return 0
+    fi
     printf '%s\n' "-i br+"
     for subnet in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10; do
         printf '%s\n' "-i nwg+ -s $subnet"
@@ -928,9 +946,23 @@ warp_tunnel_addr6() {
     case "$addr" in ''|*[!0-9a-fA-F:]*) return 0 ;; *:*) printf '%s\n' "$addr" | tr 'A-F' 'a-f' ;; esac
 }
 
+warp_source6_ensure() {
+    ipset create "$WARP_IPSET_SRC6" hash:mac -exist 2>/dev/null && return 0
+    [ "${Z2K_PLATFORM:-}" = openwrt ] || return 1
+    ipset create "$WARP_IPSET_SRC6" hash:ip family inet6 -exist 2>/dev/null
+}
+
+warp_source6_load() {
+    if [ "${Z2K_PLATFORM:-}" = openwrt ] && ipset list "$WARP_IPSET_SRC6" | grep -q '^Type: hash:ip$'; then
+        ow_warp_devices6 | _warp_set_load "$WARP_IPSET_SRC6" hash:ip family inet6
+    else
+        warp_devices_macs | _warp_set_load "$WARP_IPSET_SRC6" hash:mac
+    fi
+}
+
 warp_sets6_ensure() {
     ipset create "$WARP_IPSET6" hash:net family inet6 -exist 2>/dev/null \
-        && ipset create "$WARP_IPSET_SRC6" hash:mac -exist 2>/dev/null \
+        && warp_source6_ensure \
         && ipset create "$WARP_IPSET_EXCL6" hash:net family inet6 -exist 2>/dev/null \
         && ipset create "$WARP_IPSET_XDNS6" hash:ip family inet6 timeout 3600 maxelem 8192 -exist 2>/dev/null \
         && ipset create "$WARP_IPSET_LAN6" hash:net family inet6 -exist 2>/dev/null
@@ -973,7 +1005,9 @@ warp_devices_macs() {
     local pairs ndmc_bin="${WARP_NDMC:-ndmc}"
     pairs=$(ip -4 neigh show 2>/dev/null | awk '$0 ~ /lladdr/ {for (i=1;i<=NF;i++) if ($i=="lladdr") printf "%s %s;", $1, tolower($(i+1))}')
     [ -x /bin/ndmc ] && [ -z "${WARP_NDMC:-}" ] && ndmc_bin=/bin/ndmc
-    if command -v "$ndmc_bin" >/dev/null 2>&1; then
+    if [ "${Z2K_PLATFORM:-}" = openwrt ]; then
+        pairs="$pairs$(ow_warp_neighbors | awk -F '\037' '$5 {printf "%s %s;", $2, $1}')"
+    elif command -v "$ndmc_bin" >/dev/null 2>&1; then
         pairs="$pairs$(LD_LIBRARY_PATH='' "$ndmc_bin" -c "show ip hotspot" 2>/dev/null | awk '
         function flush() { if (active && mac != "" && ip != "") printf "%s %s;", ip, tolower(mac) }
         {
@@ -1074,7 +1108,12 @@ warp_policy6_entries() {
     m=$(warp_sticky6_match)
     [ -z "$m" ] || printf '%s\n' "$m"
     if warp_all_traffic_mode; then
-        printf '%s\n' "-i br+" "-s fc00::/7 -i nwg+"
+        if [ "${Z2K_PLATFORM:-}" = openwrt ]; then
+            iface=$(ow_warp_lan) || return 1
+            printf '%s\n' "-i $iface"
+        else
+            printf '%s\n' "-i br+" "-s fc00::/7 -i nwg+"
+        fi
         if [ "$(warp_wdtt_flag)" = 1 ]; then
             ifaces=$(warp_wdtt_ifaces 2>/dev/null) || ifaces="wdtt0 wdttraw0"
             for iface in $ifaces; do printf '%s\n' "-i $iface"; done
@@ -1130,6 +1169,7 @@ warp_route6_up() {
 }
 
 warp_route6_down() {
+    if [ "${Z2K_PLATFORM:-}" = openwrt ] && [ ! -f /var/run/z2k-warp.routing ]; then return 0; fi
     local i=0
     while [ "$i" -lt 8 ] && ip -6 rule del fwmark "$WARP_MARK/$WARP_MARK" table "$WARP_TABLE" 2>/dev/null; do i=$((i + 1)); done
     ip -6 route flush table "$WARP_TABLE" 2>/dev/null
@@ -1177,7 +1217,7 @@ warp_policy6_sync() {
         warp_policy6_down
         return 0
     fi
-    if ! warp_devices_macs | _warp_set_load "$WARP_IPSET_SRC6" hash:mac; then
+    if ! warp_source6_load; then
         warp_policy6_down
         _wlog "IPv6: выбор устройств не применён"
         return 1
@@ -1197,6 +1237,7 @@ warp_dns_client_sets6() {
 # daemon's own rule repair only runs on start, so selfheal must apply the newly
 # delivered hook when FORWARD lost either direction during an earlier rebuild.
 warp_forward_ensure() {
+    if [ "${Z2K_PLATFORM:-}" = openwrt ]; then ow_warp_forward up; return $?; fi
     local iface; iface=$(warp_iface)
     [ -n "$iface" ] && [ -f "$WARP_NDM_HOOK" ] || return 0
     iptables -w -t filter -C FORWARD -o "$iface" -m mark --mark "$WARP_MARK/$WARP_MARK" -j ACCEPT 2>/dev/null \
@@ -1206,6 +1247,10 @@ warp_forward_ensure() {
 }
 
 warp_pbr_down() {
+    if [ "${Z2K_PLATFORM:-}" = openwrt ]; then
+        ow_warp_forward down || return 1
+        [ -f /var/run/z2k-warp.routing ] || return 0
+    fi
     local set client
     # Empty the gate first, including observer rules that race teardown.
     iptables -w -t mangle -F Z2K_WARP 2>/dev/null
@@ -1262,6 +1307,10 @@ warp_expected_sha() {
 }
 
 warp_fetch_engine() {
+    if [ "${Z2K_PLATFORM:-}" = openwrt ]; then
+        ow_warp_prepare
+        return $?
+    fi
     local arch; arch=$(warp_arch)
     [ -n "$arch" ] || { _wlog "unsupported architecture"; return 1; }
     # WARP_FETCH_STUB — тесты: вместо скачивания копируется готовый файл.
@@ -1468,6 +1517,9 @@ warp_enable() {
     warp_op_begin
     warp_op_lock || { warp_op_superseded; return 3; }
     warp_op_current || { warp_op_unlock; warp_op_superseded; return 3; }
+    if [ "${Z2K_PLATFORM:-}" = openwrt ] && ! ow_warp_claim; then
+        warp_op_unlock; warp_op_end; return 1
+    fi
     warp_set_flag 1
     warp_unpin_legacy
     [ -x "$WARP_BIN" ] || { _wlog "движок не установлен — нажмите «Установить»"; warp_set_flag 0; warp_op_unlock; warp_op_end; return 1; }
@@ -1485,7 +1537,13 @@ warp_enable() {
     warp_op_lock || { warp_op_superseded; return 3; }
     warp_op_current || { warp_op_unlock; warp_op_superseded; return 3; }
     if warp_ready; then
-        warp_pbr_up
+        if ! warp_pbr_up && [ "${Z2K_PLATFORM:-}" = openwrt ]; then
+            warp_pbr_down
+            warp_op_unlock
+            warp_op_end
+            _wlog "Маршрутизация WARP не запустилась. Проверьте LAN, fw4 и таблицу $WARP_TABLE."
+            return 1
+        fi
         warp_op_unlock
         warp_op_end
         _wlog "WARP ready: $(_json_str "$WARP_STATUS" transport) $(_json_str "$WARP_STATUS" endpoint)"
@@ -1507,6 +1565,12 @@ warp_disable() {
     warp_op_begin
     warp_op_lock || { warp_op_superseded; return 3; }
     warp_op_current || { warp_op_unlock; warp_op_superseded; return 3; }
+    if [ "${Z2K_PLATFORM:-}" = openwrt ] && [ ! -f /var/run/z2k-warp.resources ]; then
+        warp_set_flag 0
+        warp_op_unlock
+        warp_op_end
+        return 0
+    fi
     warp_unpin_legacy
     warp_pbr_down
     warp_dns_capture_down
@@ -1516,6 +1580,7 @@ warp_disable() {
     warp_pbr_down
     warp_policy6_clear
     warp_dns_sets_destroy
+    if [ "${Z2K_PLATFORM:-}" = openwrt ]; then rm -f /var/run/z2k-warp.routing; fi
     warp_set_flag 0
     warp_op_unlock
     warp_op_end
@@ -1562,6 +1627,11 @@ warp_license() {
 warp_remove() {
     warp_disable
     rm -f "$WARP_BIN" "$WARP_BIN".new.* 2>/dev/null
+    if [ "${Z2K_PLATFORM:-}" = openwrt ]; then
+        ow_warp_unbind_cache
+        [ -f /var/run/z2k-warp.resources ] || return 0
+        iptables -w -t mangle -X Z2K_WARP 2>/dev/null || :
+    fi
     ipset destroy "$WARP_IPSET" 2>/dev/null
     ipset destroy "$WARP_IPSET_SRC" 2>/dev/null
     ipset destroy "$WARP_IPSET_EXCL" 2>/dev/null
@@ -1569,6 +1639,7 @@ warp_remove() {
     for _s6 in "$WARP_IPSET6" "$WARP_IPSET_SRC6" "$WARP_IPSET_EXCL6" "$WARP_IPSET_XDNS6" "$WARP_IPSET_LAN6"; do
         ipset destroy "$_s6" 2>/dev/null
     done
+    if [ "${Z2K_PLATFORM:-}" = openwrt ]; then rm -f /var/run/z2k-warp.resources; fi
     _wlog "движок удалён; ключ устройства сохранён в $WARP_DEVICE"
     return 0
 }
@@ -1577,6 +1648,7 @@ warp_remove() {
 warp_selfheal() {
     [ "$(warp_flag)" = "1" ] || return 0
     [ -x "$WARP_BIN" ] || return 0
+    if [ "${Z2K_PLATFORM:-}" = openwrt ]; then ow_warp_claim || return 1; fi
     warp_dns_capture_up
     # НЕТ КЛЮЧА УСТРОЙСТВА — ПЕРЕЗАПУСКАТЬ БЕСПОЛЕЗНО.
     #

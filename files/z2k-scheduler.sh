@@ -39,6 +39,10 @@ unset Z2K_AU_MANUAL Z2K_AU_NO_JITTER
 ZAPRET2_DIR="/opt/zapret2"
 PIDFILE="${Z2K_SCHED_PIDFILE:-/var/run/z2k-scheduler.pid}"
 LOG="/opt/var/log/z2k-scheduler.log"
+if [ -f "$ZAPRET2_DIR/.z2k-openwrt" ]; then
+    . "$ZAPRET2_DIR/lib/openwrt/env.sh"
+    LOG="/tmp/z2k-log/z2k-scheduler.log"
+fi
 # Flash (persistent) state — daily-cadence keys only (fired ≤1×/day). Persisting
 # these across reboot is the point: it stops a same-day re-fire after a restart.
 STATE="${ZAPRET2_DIR}/.z2k-scheduler-state"
@@ -215,7 +219,10 @@ media_nightly() {
     [ "$(last_fired_for_key media-night)" != "$today" ] || return 0
     if [ -z "${media_minute:-}" ]; then
         # Spread routers across the half-hour without delaying the scheduler.
-        minute=$(head -c 16 /dev/urandom 2>/dev/null | cksum | awk '{print $1 % 30}')
+        minute=$$
+        if command -v cksum >/dev/null 2>&1; then
+            minute=$(head -c 16 /dev/urandom 2>/dev/null | cksum | awk '{print $1 % 30}')
+        fi
         case "$minute" in ''|*[!0-9]*) minute=$$ ;; esac
         media_minute=$((30 + minute % span))
     fi
@@ -358,7 +365,7 @@ fi
 # Планировщик перезапускается, когда обновление везёт его файл, — этого и
 # достаточно: отметки нет только у тех, у кого чистка ещё не проходила.
 _cl_done="${ZAPRET2_DIR}/state/ip-hosts-cleanup.done"
-if [ ! -f "$_cl_done" ] && [ -r "${ZAPRET2_DIR}/lib/utils.sh" ]; then
+if [ "${Z2K_PLATFORM:-}" != openwrt ] && [ ! -f "$_cl_done" ] && [ -r "${ZAPRET2_DIR}/lib/utils.sh" ]; then
     mkdir -p "${ZAPRET2_DIR}/state" 2>/dev/null
     # Отметку ставим ПОСЛЕ чистки и только при её успехе: иначе оборванный
     # прогон закрыл бы себе путь навсегда, а записи остались бы висеть.
@@ -600,7 +607,7 @@ while true; do
     # забытый включённым на ночь без единого рестарта, растёт без предела:
     # замеренные 475 МБ за 17 часов при 500 МБ ОЗУ — это OOM, ради которого
     # потолок и заводили. Дёшево: при выключенной отладке verb выходит сразу.
-    if [ -x /opt/etc/init.d/S99zapret2 ]; then
+    if [ "${Z2K_PLATFORM:-}" != openwrt ] && [ -x /opt/etc/init.d/S99zapret2 ]; then
         last_dbg=$(last_fired_in "$TMP_STATE" debug-rotate-epoch)
         case "$last_dbg" in ''|*[!0-9]*) last_dbg=0 ;; esac
         if [ "$((now_epoch - last_dbg))" -ge 55 ]; then

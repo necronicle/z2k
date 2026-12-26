@@ -2930,6 +2930,9 @@ Z2K_REGISTRY
     # Preserve them across regeneration, including custom reseller endpoints.
     if [ -f "$_cfg_target" ]; then
         grep -E '^Z2K_(RELAY_URL|RELAY_SECRET|WARP_VPS_PROXY|VPS_GH_IP|OPKG_VPS)=' "$_cfg_target" >> "$config_file" || true
+        if [ "${Z2K_PLATFORM:-}" = openwrt ]; then
+            grep -E '^(WAN_IFACE|DISABLE_IPV4)=' "$_cfg_target" >> "$config_file" || true
+        fi
     fi
 
     # Подмена одним rename: на той же ФС это атомарно, и сорсящий init-скрипт

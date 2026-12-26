@@ -39,7 +39,10 @@ FAKE_DIR="${ZAPRET_BASE}/files/fake"
 #
 # Чужая база без явного INIT_SCRIPT — значит регистраций мы не знаем: проверка
 # пропускается, а не выдумывает их из соседней установки.
-if [ -n "${INIT_SCRIPT:-}" ]; then
+if [ -f "$ZAPRET_BASE/.z2k-openwrt" ]; then
+    # procd запускает движок с готовой картой, читать rc.common не нужно.
+    INIT_SCRIPT="$ZAPRET_BASE/etc/nfq-blobs"
+elif [ -n "${INIT_SCRIPT:-}" ]; then
     :
 elif [ "$ZAPRET_BASE" = "/opt/zapret2" ]; then
     INIT_SCRIPT="/opt/etc/init.d/S99zapret2"

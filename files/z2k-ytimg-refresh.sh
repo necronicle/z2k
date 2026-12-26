@@ -5,6 +5,11 @@ umask 077
 host=i.ytimg.com
 url="https://$host/vi/dQw4w9WgXcQ/mqdefault.jpg"
 zd=${ZAPRET2_DIR:-/opt/zapret2}
+if [ -f "$zd/.z2k-openwrt" ]; then
+    . "$zd/lib/openwrt/env.sh"
+    . "$zd/lib/openwrt/dns.sh"
+    ow_dns_enabled || exit 1
+fi
 state=${Z2K_YTIMG_STATE_DIR:-/opt/etc/z2k/ytimg}
 mode=${1:-check}
 if [ "$mode" = check ] && [ -s /tmp/z2k-media/pid ]; then
@@ -16,7 +21,16 @@ case "$mode" in check|remove|candidates|apply|restore) ;; *) exit 2 ;; esac
 mkdir -p "$state"
 exec 9>> "$state/lock"
 command -v flock >/dev/null 2>&1 || { echo "ytimg: нужен пакет Entware flock" >&2; exit 1; }
-flock -w 120 9 || exit 1
+if [ "${Z2K_PLATFORM:-}" = openwrt ]; then
+    tries=0
+    until busybox flock -n 9; do
+        [ "$tries" -lt 120 ] || exit 1
+        tries=$((tries+1))
+        sleep 1
+    done
+else
+    flock -w 120 9 || exit 1
+fi
 work=$(mktemp -d "${TMPDIR:-/tmp}/z2k-ytimg.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
@@ -24,7 +38,10 @@ trap 'exit 1' HUP INT TERM
 printf '\377\330\377' > "$work/jpeg-start"
 printf '\377\331' > "$work/jpeg-end"
 
-ndm() { LD_LIBRARY_PATH='' ndmc -c "$1"; }
+ndm() {
+    if [ "${Z2K_PLATFORM:-}" = openwrt ]; then ow_dns_command "$1"
+    else LD_LIBRARY_PATH='' ndmc -c "$1"; fi
+}
 records() {
     ndm 'show running-config' > "$work/config" || return 1
     [ -s "$work/config" ] || return 1

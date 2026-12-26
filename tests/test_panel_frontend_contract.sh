@@ -628,6 +628,37 @@ const SCENARIOS = {
   // /status не прочитался: панель не знает, что включено. Текст об этом уже
   // был, а кнопки туннеля под ним оставались живыми — клик по «Отключить»
   // реально валил туннель.
+  openwrt_toggles: {
+    hash: "#/toggles",
+    setup() {
+      document.documentElement.dataset.platform = "openwrt";
+      for (const s of ["#panel-session-ttl-card", "#policy-card", '#app>[data-key="customd"]']) {
+        q(s).remove = function () { this.isConnected = false; };
+      }
+      ROUTER = async () => STATUS;
+    },
+    async run() {
+      await sleep(100);
+      check("OpenWrt загружает состояние", CALLS["/status"] > 0, JSON.stringify(CALLS));
+      check("OpenWrt не опрашивает NDM", !CALLS["/auth/session-ttl"] && !CALLS["/policy/status"], JSON.stringify(CALLS));
+      for (const s of ["#panel-session-ttl-card", "#policy-card", '#app>[data-key="customd"]']) {
+        check("OpenWrt скрывает " + s, !q(s).isConnected, s);
+      }
+      const box = q('#app>[data-key="dynamic_ttl"]>input');
+      check("Общий переключатель доступен на OpenWrt", box.dataset.wired === "1", JSON.stringify(box.dataset));
+    },
+  },
+  openwrt_warp: {
+    hash: "#/warp",
+    setup() {
+      document.documentElement.dataset.platform = "openwrt";
+      SCENARIOS.warp_wdtt_toggle.setup();
+    },
+    async run() {
+      await sleep(100);
+      check("OpenWrt показывает WARP без WDTT", CALLS["/warp/status"] > 0 && q("#warp-wdtt-row").hidden, JSON.stringify(CALLS));
+    },
+  },
   toggles_status_failed: {
     hash: "#/toggles",
     setup() {
@@ -1257,7 +1288,7 @@ run_scen() {
 for scen in stale_apply poller_gone outage job_refused state_race state_resort_race \
             update_check_failed update_history_modal update_history_empty update_history_failed \
             update_whats_new \
-            toggles_status_failed toggles_left_page \
+            toggles_status_failed toggles_left_page openwrt_toggles openwrt_warp \
             autohostlist_warn autohostlist_accept autohostlist_escape \
             autohostlist_dismiss autohostlist_off other_toggle_no_warn \
             warp_edge_status warp_wdtt_toggle warp_interrupt_toggle warp_interrupt_transport warp_foreign_job_blocks \
