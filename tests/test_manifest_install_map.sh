@@ -63,6 +63,28 @@ _n=$(printf '%s\n' "$OUT" | grep '^N' | cut -d' ' -f2)
 if [ "${_n:-0}" -gt 100 ]; then ok "карта покрывает всё дерево ($_n целей)"
 else no "карта покрывает всё дерево" ">100 целей" "$_n"; fi
 
+# В репетиции обновления Keenetic модули OpenWrt проверяются по исходным
+# файлам кандидата. Нельзя ни требовать их установки, ни пропускать сверку.
+python3 - <<'PY'
+import json, pathlib
+p = 'lib/openwrt/control.sh'
+h = json.loads(pathlib.Path('UPDATES.json').read_text())['files_sha256'][p]
+for name, digest, targets in [
+    ('correct', h, {}), ('corrupt', '0'*64, {}),
+    ('wrong-platform', h, {p: [str(pathlib.Path(p).resolve())]})
+]:
+    with open(name+'.json', 'w') as f:
+        f.write('{\n  "files_sha256": {\n    '+json.dumps(p)+': '+json.dumps(digest)+'\n  },\n')
+        f.write('  "install_map": '+json.dumps(targets)+'\n}\n')
+PY
+if sh scripts/rehearse_check_sha.sh correct.json; then ok "репетиция принимает модули OpenWrt в кандидате"
+else no "репетиция OpenWrt" "файл проверен" "ошибка"; fi
+for sample in corrupt wrong-platform; do
+    if sh scripts/rehearse_check_sha.sh "$sample.json" >/dev/null; then
+        no "репетиция OpenWrt ($sample)" "отказ" "принято"
+    else ok "репетиция отклоняет $sample"; fi
+done
+
 # Апдейтер читает карту своим sed'ом, а не python'ом: расхождение здесь —
 # это доставка мимо цели на живом роутере.
 rd() { sh -c "Z2K_AU_SOURCE_ONLY=1 . ./lib/auto_update.sh 2>/dev/null
