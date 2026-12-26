@@ -34,7 +34,39 @@
 <link rel="mask-icon" href="favicon.svg?v=p-89.16" color="#1AC3B4">
 </head>
 <body>
+<div class="winter-sky" aria-hidden="true"></div>
 <header class="topbar">
+  <svg class="winter-lights" width="100%" height="48" aria-hidden="true">
+    <defs>
+      <radialGradient id="light-halo">
+        <stop stop-color="#ffda89" stop-opacity=".6"/>
+        <stop offset=".48" stop-color="#ffca76" stop-opacity=".12"/>
+        <stop offset="1" stop-color="#ffb34e" stop-opacity="0"/>
+      </radialGradient>
+      <g id="winter-bulb">
+        <circle r="12" fill="url(#light-halo)"/>
+        <circle r="2.3" fill="#fff2c4"/>
+      </g>
+      <g id="winter-star">
+        <circle r="17" fill="url(#light-halo)"/>
+        <path fill="#ffedae" d="M0-9Q1-1 7 0Q1 1 0 9Q-1 1-7 0Q-1-1 0-9Z"/>
+      </g>
+      <pattern id="strand" width="240" height="48" patternUnits="userSpaceOnUse">
+        <path d="M0 0Q120 38 240 0M62 14v14m120-14v8" fill="none" stroke="#c79f61" stroke-opacity=".65"/>
+        <g class="bulbs">
+          <use href="#winter-bulb" x="24" y="7"/>
+          <use href="#winter-star" x="62" y="30"/>
+          <use href="#winter-bulb" x="144" y="18"/>
+          <use href="#winter-bulb" x="218" y="6"/>
+        </g>
+        <g class="bulbs">
+          <use href="#winter-bulb" x="96" y="18"/>
+          <use href="#winter-bulb" x="182" y="23"/>
+        </g>
+      </pattern>
+    </defs>
+    <rect width="100%" height="48" fill="url(#strand)"/>
+  </svg>
   <a href="#/dashboard" class="brand" aria-label="z2k — antiDPI для Keenetic">
     <svg viewBox="100 20 460 110" width="200" height="48" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
       <!-- mark (фирменный квадрат с Z-маршрутом) -->
@@ -65,6 +97,22 @@
       </g>
       <!-- tagline — text-muted -->
       <text x="278" y="112" class="brand-tagline" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" font-weight="500" letter-spacing="2.6">ANTIDPI · KEENETIC</text>
+      <g class="winter-logo">
+        <path fill="#f4fcff" stroke="#bdddea" stroke-width="1.5" d="M274 41q0-9 9-8t17-2q12-3 16 4t8 2v7q-2 5-6 0-7-4-17 0t-19-1q-6 6-8-2M340 41q-3-8 8-7t14-2q15-2 18 6t-14 4q-9-2-14 3t-12-4"/>
+        <g id="winter-hat" transform="translate(0 11) rotate(-12 197 31)">
+          <defs>
+            <linearGradient id="hat-fabric" x2=".95" y2=".24">
+              <stop stop-color="#ff6672"/><stop offset=".7" stop-color="#dc233e"/><stop offset="1" stop-color="#a61e36"/>
+            </linearGradient>
+          </defs>
+          <path fill="url(#hat-fabric)" d="M151 28Q155-6 206-5Q226-5 246 31L239 37Q220 15 214 21L220 30Z"/>
+          <path fill="#ae203c" d="M198 26Q216 2 240 31L216 25Z"/>
+          <g fill="#fff" stroke="#c4dce6" stroke-width="2">
+            <rect x="145" y="21" width="80" height="17" rx="8"/>
+            <circle cx="244" cy="36" r="11"/>
+          </g>
+        </g>
+      </g>
     </svg>
   </a>
   <button class="menu-toggle" id="menu-toggle" type="button" aria-label="Открыть меню" aria-expanded="false" aria-controls="nav">
@@ -135,6 +183,12 @@
     </button>
   </nav>
   <div class="theme-toggle" role="group" aria-label="Тема">
+    <button id="winter-toggle" hidden type="button" aria-label="Праздничное оформление" title="Праздничное оформление">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+        <path id="ice-axis" d="M12 2v20M9 4l3 3 3-3M9 20l3-3 3 3"/>
+        <use href="#ice-axis" transform="rotate(60 12 12)"/><use href="#ice-axis" transform="rotate(120 12 12)"/>
+      </svg>
+    </button>
     <button data-theme-btn="light" type="button" aria-label="Светлая тема" title="Светлая">
       <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
     </button>

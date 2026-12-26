@@ -1315,7 +1315,7 @@ download_init_script() {
         install.sh uninstall.sh lighttpd.conf \
         init.d/S96z2k-webpanel \
         cgi/api.sh cgi/auth.sh cgi/actions.sh \
-        www/index.html www/app.js www/style.css www/favicon.svg \
+        www/index.html www/app.js www/style.css www/favicon.svg www/winter.webp \
         www/js/chrome.js \
         www/js/core/api.js \
         www/js/core/auth.js \
@@ -1370,7 +1370,7 @@ download_init_script() {
             # пока остальные зеркала уже актуальны. Тогда не доезжает ровно
             # один файл из двадцати одного.
             case "$wp_file" in
-                www/fonts/*|www/favicon.svg)
+                www/fonts/*|www/favicon.svg|www/winter.webp)
                     print_warning "Не удалось загрузить webpanel/${wp_file} (опциональный компонент)" ;;
                 *)
                     die "Не удалось загрузить webpanel/${wp_file} — без него панель не работает" ;;

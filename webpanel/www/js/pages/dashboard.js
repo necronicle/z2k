@@ -7,8 +7,13 @@ import { refreshUpdateBanner } from "./update.js";
 
 export async function renderDashboard() {
   $app.innerHTML = `
+    <div class="winter-wish">
+      <span class="winter-snow" aria-hidden="true"></span>
+      <span class="winter-message"></span>
+      <button type="button" class="winter-spark" title="Запустить салют" aria-label="Запустить салют"></button>
+    </div>
     <div id="update-banner" hidden></div>
-    <h1 class="page-title">Дашборд</h1>
+    <h1 class="page-title"><span class="dashboard-heading">Дашборд</span></h1>
     <div id="media-warnings" class="card" role="status" hidden></div>
     <div class="card" id="status-card">
       <h3>Состояние</h3>

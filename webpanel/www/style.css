@@ -3071,3 +3071,176 @@ input[type="checkbox"] { accent-color: var(--accent); }
 #media-warnings a:hover, #media-warnings a:focus-visible { text-decoration-thickness:2px; }
 #media-warnings p { margin:8px 0 0; font-size:13px; }
 .media-warning-list { white-space:pre-line; overflow-wrap:anywhere; font-size:14px; }
+
+/* Сезонная палитра наследуется только при включённом оформлении. */
+.winter-sky, .winter-logo, .winter-lights, .winter-wish,
+.theme-toggle #winter-toggle[hidden] { display: none; }
+:root:not([data-theme="light"]) .winter {
+  --bg: #080f1a;
+  --bg-card: #101c2b;
+  --bg-card-hover: #1a2d41;
+  --text: #edf6ff;
+  --text-muted: #9cafc5;
+  --border: #243449;
+}
+.winter #nav a.active {
+  background: linear-gradient(110deg, #16bbaa26, #20cbb515);
+}
+.winter .brand svg { overflow: visible; }
+.winter .winter-logo, .winter .winter-lights, .winter .winter-sky { display: block; }
+.winter-lights, .winter-sky, .winter-fireworks, .winter-snow { pointer-events: none; }
+.winter-lights {
+  position: absolute;
+  top: 0;
+  left: 204px;
+  width: calc(100% - 364px);
+  mask-image: linear-gradient(90deg, transparent, black 6% 94%, transparent);
+}
+[data-theme="light"] .winter-lights { filter: saturate(1.35) brightness(.86); }
+[data-theme="light"] #winter-bulb circle:last-child,
+[data-theme="light"] #winter-star path { fill: #d99d3a; }
+.bulbs { animation: bulbs-glow 3s ease-in-out infinite alternate; }
+.bulbs + .bulbs { animation-delay: -3s; }
+@keyframes bulbs-glow { to { opacity: .55; } }
+.winter-sky {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background: radial-gradient(ellipse at 28% 0%, #14c9c025, transparent 55%),
+              radial-gradient(ellipse at right 26%, #4772ef1c, transparent 55%);
+}
+/* Поздравление сохраняет пропорции при сворачивании меню.
+   Звезда в исходной панораме расположена в точке 74.8% × 24.2%. */
+.winter[data-page="dashboard"] #app { container-type: inline-size; }
+.winter .winter-wish {
+  position: relative;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  aspect-ratio: 4.42;
+  padding-inline: 4.6%;
+  border-radius: 20px;
+  margin-bottom: 16px;
+  background: url("winter.webp") center / cover no-repeat,
+              linear-gradient(120deg, #04152a, #114d64 65%, #2c416c);
+  box-shadow: inset 0 0 0 1px #b8edff30, 0 6px 24px #00193512;
+}
+.winter-message {
+  position: relative;
+  width: 53%;
+  font-size: 36px;
+  font-size: 4.65cqw;
+  font-weight: 600;
+  line-height: 1.05;
+  letter-spacing: -.035em;
+  text-wrap: balance;
+  color: #f7fcff;
+  text-shadow: 0 2px 12px #000b22bf;
+}
+.winter-message::before { content: var(--winter-greeting); }
+.winter-spark {
+  position: absolute;
+  left: 74.8%;
+  top: 12%;
+  transform: translate(-50%, -50%);
+  width: 44px;
+  height: 44px;
+  border: none;
+  background: radial-gradient(circle, #ffffec 2%, #ffce6a66 16%, transparent 69%);
+  border-radius: 50%;
+  cursor: pointer;
+  animation: star-glow 2.4s ease-in-out infinite alternate;
+}
+.winter-spark:hover, .winter-spark:focus-visible {
+  animation: none;
+  filter: brightness(1.6);
+  box-shadow: 0 0 25px #ffe3847a;
+}
+@keyframes star-glow { from { opacity: .2; } to { opacity: 1; } }
+.winter-snow, .winter-snow::before, .winter-snow::after {
+  position: absolute;
+  inset: 0;
+}
+.winter-snow::before, .winter-snow::after {
+  content: "";
+  inset: -240px -32px 0 0;
+  background-image:
+    radial-gradient(circle at 12% 18%, white .7px, transparent 1.4px),
+    radial-gradient(circle at 39% 69%, white 1.2px, transparent 2px),
+    radial-gradient(circle at 90% 36%, white .9px, transparent 1.7px),
+    radial-gradient(circle at 65% 95%, white 1px, transparent 2px),
+    radial-gradient(circle at 22% 51%, white .8px, transparent 1.7px);
+  background-size: 217px 240px, 331px 240px, 197px 240px, 371px 240px, 267px 240px;
+  opacity: .7;
+  animation: winter-fall 9s linear infinite;
+  mask-image: linear-gradient(90deg, #0006, black 55%);
+}
+.winter-snow::before {
+  background-size: 149px 240px, 327px 240px, 173px 240px, 239px 240px, 113px 240px;
+  opacity: .42;
+  animation-duration: 16s;
+}
+@keyframes winter-fall {
+  50% { transform: translate(-30px, 120px); }
+  to { transform: translateY(240px); }
+}
+/* Заголовок остаётся доступен для скринридеров и индикатора операций. */
+.winter .dashboard-heading {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+.winter[data-page="dashboard"] .page-title { margin: 0; }
+.winter[data-page="dashboard"] .page-locked-pill { margin-bottom: 16px; }
+.winter[data-page="dashboard"] .card, .winter .update-banner { border-radius: 15px; }
+.winter .update-banner-ok { border-left: 1px solid var(--border); }
+.winter .update-banner-ok .update-banner-text > span:first-child::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin: 0 9px 2px 0;
+  background: var(--good);
+  border-radius: 50%;
+}
+.winter #status-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.winter #status-grid .status-cell { background: transparent; border: none; padding: 0; }
+.winter #status-grid .label { font-size: 13px; letter-spacing: 0; text-transform: none; }
+.winter #status-grid .value { font-size: 15px; }
+@container (min-width: 490px) {
+  .winter #status-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@container (min-width: 860px) {
+  .winter #status-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
+@container (max-width: 680px) {
+  .winter .winter-wish { aspect-ratio: 3.3; background-size: 120% auto; background-position: 65% center; }
+  .winter-spark { left: 76.8%; top: 16%; }
+  .winter-message { font-size: 5.4cqw; width: 58%; }
+}
+@container (max-width: 480px) {
+  .winter .winter-wish {
+    aspect-ratio: 2.24;
+    background-size: 160% auto;
+    background-position: 66% center;
+    border-radius: 16px;
+  }
+  .winter-spark { left: 80%; top: 19%; }
+  .winter-snow { background: linear-gradient(90deg, #01142cbb 15%, #00122999 48%, transparent 70%); }
+  .winter-message { font-size: 6.1cqw; width: 64%; }
+}
+@media (max-width: 767px), (max-height: 500px) {
+  .winter-lights { left: 190px; width: calc(100% - 248px); }
+}
+.winter-fireworks {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+@media (prefers-reduced-motion: reduce) {
+  .winter-snow::before, .winter-snow::after, .bulbs { animation: none; }
+  .winter-spark { display: none; }
+}

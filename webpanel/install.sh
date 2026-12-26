@@ -656,6 +656,11 @@ fi
 if [ -f "$SRC_DIR/www/favicon.svg" ]; then
     cp -f "$SRC_DIR/www/favicon.svg" "$STAGE_WWW/favicon.svg"
 fi
+# Оформление необязательно. Без панорамы остаётся градиент из CSS.
+if [ -f "$SRC_DIR/www/winter.webp" ]; then
+    cp -f "$SRC_DIR/www/winter.webp" "$STAGE_WWW/winter.webp" &&
+        chmod 644 "$STAGE_WWW/winter.webp" || true
+fi
 # Шрифты панели. Копируются каталогом, а не поимённо: список файлов задаётся
 # в style.css (@font-face), и поимённый cp разошёлся бы с ним при первой же
 # правке — тихо, потому что браузер молча откатится на системный шрифт.
