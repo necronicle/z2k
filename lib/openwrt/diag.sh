@@ -26,7 +26,8 @@ else
     echo 'NFQUEUE не подключена'
 fi
 if nft list table inet z2k >/dev/null 2>&1; then
-    nft list table inet z2k | awk '/queue (num )?[0-9]+/ {n++; for(i=1;i<NF;i++) if($i=="packets") p+=$(i+1)}
+    # nft может вывести «queue flags bypass to 200» вместо «queue num 200 bypass».
+    nft list table inet z2k | awk '/[[:space:]]queue[[:space:]]/ {n++; for(i=1;i<NF;i++) if($i=="packets") p+=$(i+1)}
         END {print "nftables inet z2k — правил очереди", n+0, "пакетов", p+0}'
 else
     echo 'Нет таблицы inet z2k'

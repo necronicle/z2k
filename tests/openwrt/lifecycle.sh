@@ -33,15 +33,29 @@ api() {
 status_is() {
     [ "$(api status | jsonfilter -e '@.service')" = "$1" ]
 }
-job() {
+run_job() {
     local id
     id=$(api "$1" -d "${2:-}" | jsonfilter -e '@.job')
     case "$id" in ''|*[!0-9]*) fail "no job for $1" ;; esac
     wait_for test -s "/tmp/z2k-job-$id.exit"
-    if [ "$(cat "/tmp/z2k-job-$id.exit")" != 0 ]; then
-        grep '^\[FAIL\]' "/tmp/z2k-job-$id.log" || :
-        tail -5 "/tmp/z2k-job-$id.log"
+    job_rc=$(cat "/tmp/z2k-job-$id.exit")
+    job_log="/tmp/z2k-job-$id.log"
+}
+job() {
+    run_job "$@"
+    if [ "$job_rc" != 0 ]; then
+        grep '^\[FAIL\]' "$job_log" || :
+        tail -5 "$job_log"
         fail "job $1"
+    fi
+}
+reject_job() {
+    local reason=$1
+    shift
+    run_job "$@"
+    if [ "$job_rc" = 0 ] || grep -qF 'Готово ✓' "$job_log" || ! grep -qF "$reason" "$job_log"; then
+        tail -8 "$job_log"
+        fail "expected $1 to fail with $reason"
     fi
 }
 protected() {
@@ -88,6 +102,46 @@ sh /fixture/z2k.sh check | grep -q 'p-900.1'
 [ -s /tmp/used-shared-fetch ]
 rm /tmp/fail-direct
 [ ! -e "$z" ]
+step "nfnetlink_queue present but nft queue unavailable"
+(
+    . /fixture/lib/openwrt/packages.sh
+    OW_PM=$pm
+    die() { fail "$*"; }
+    [ -e /proc/net/netfilter/nfnetlink_queue ] || fail 'missing base queue'
+    # Ядро у контейнеров общее. Имитируем отсутствие выражения и его
+    # появление после установки пакета, не выгружая модули хоста.
+    before=$(nft list tables)
+    nft() {
+        case " $* " in *" queue "*) [ ! -e /tmp/no-queue ] || return 1 ;; esac
+        command nft "$@"
+    }
+    modprobe() { return 1; }
+    install_queue() {
+        case " $* " in
+            *" kmod-nft-queue "*) [ "$broken" = 1 ] || rm -f /tmp/no-queue ;;
+            *) fail "unexpected package request $*" ;;
+        esac
+    }
+    opkg() {
+        case "$1" in
+            status) command opkg "$@" ;;
+            update) return 0 ;;
+            install) install_queue "$@" ;;
+            *) fail "unexpected opkg $*" ;;
+        esac
+    }
+    apk() { if [ "$1" = info ]; then command apk "$@"; else install_queue "$@"; fi; }
+    touch /tmp/no-queue
+    broken=0
+    ow_dependencies
+    [ ! -e /tmp/no-queue ] || fail "missing nft queue was ignored by $pm"
+    broken=1
+    touch /tmp/no-queue
+    if (ow_dependencies) >/tmp/deps.log 2>&1; then fail 'accepted unusable nft queue'; fi
+    tail -1 /tmp/deps.log | grep -qF kmod-nft-queue || fail 'no package hint'
+    rm /tmp/no-queue
+    [ "$before" = "$(nft list tables)" ] || fail 'package check changed nftables'
+)
 step "foreign installation"
 mkdir -p "$z"
 echo keep > "$z/foreign"
@@ -199,6 +253,7 @@ wait_for probe
 seq_after=$(awk '$1==200 {print $8}' /proc/net/netfilter/nfnetlink_queue)
 [ "$seq_after" -gt "$seq_before" ] || fail 'NFQUEUE did not process traffic'
 nft list chain inet z2k outgoing | grep -Eq 'tcp dport .*counter packets [1-9].*queue .*200'
+z2k diag | grep -Eq 'правил очереди 4 пакетов [1-9][0-9]*$' || fail 'diagnostics missed active queue rules'
 kill "$server"
 wait "$server" || :
 step "panel service control"
@@ -208,10 +263,43 @@ absent nft list table inet z2k
 status_is stopped
 rm -f /tmp/z2k-gv-ips.txt
 job service/start
-wait_for queued
+queued || fail 'panel finished before NFQUEUE was ready'
 [ -s /tmp/z2k-gv-ips.txt ]
+step "panel reports failed nft transaction"
+mv /usr/sbin/nft /usr/sbin/nft.real
+cat >/usr/sbin/nft <<'EOF'
+#!/bin/sh
+if [ "$1" = -f ] && grep -q 'queue num 200 bypass' "$2"; then
+    echo "queue: Could not process rule: No such file or directory" >&2
+    exit 1
+fi
+exec /usr/sbin/nft.real "$@"
+EOF
+chmod +x /usr/sbin/nft
+reject_job 'queue: Could not process rule' toggle/dynamic-ttl value=0
+wait_for absent queued
+reject_job 'queue: Could not process rule' service/start
+grep -qF kmod-nft-queue "$job_log" || fail 'no package hint after nft failure'
+absent queued
+mv /usr/sbin/nft.real /usr/sbin/nft
+step "procd running without the configured queue"
+mv "$z/nfq2/nfqws2" "$z/nfq2/nfqws2.real"
+cat >"$z/nfq2/nfqws2" <<'EOF'
+#!/bin/sh
+case " $* " in *" --dry-run "*) exec "$0.real" "$@" ;; esac
+exec sleep 60
+EOF
+chmod +x "$z/nfq2/nfqws2"
+reject_job 'NFQUEUE' service/restart
+/etc/init.d/z2k running engine || fail 'engine not running'
+absent queued
+job service/stop
+mv "$z/nfq2/nfqws2.real" "$z/nfq2/nfqws2"
+step "panel service recovery"
+job service/start
+queued
 job service/restart
-wait_for status_is active
+status_is active || fail 'panel reported a premature restart'
 step "regenerate shared profiles"
 job toggle/category-discord-voice value=0
 wait_for status_is active

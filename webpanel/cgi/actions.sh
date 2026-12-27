@@ -714,7 +714,6 @@ _strategy_pool_save_locked() {
     # panel says «применена» while the daemon keeps the previous strategy — the
     # exact «переключил, а не применилось» the toggle handlers were fixed for.
     restart_service_if_running
-    return 0
 }
 
 strategy_pool_save() {
@@ -731,7 +730,6 @@ _strategy_pool_reset_locked() {
     rm -f "$CUSTOM_STRAT_DIR/$1.txt" || return 1
     regenerate_config || return 1
     restart_service_if_running
-    return 0
 }
 
 strategy_pool_reset() {
@@ -748,7 +746,7 @@ restart_service_if_running() {
         # Output goes to caller's stdout/stderr — svc_action_async
         # tees those into the job log so UI shows live progress.
         ensure_init_exec
-        "$INIT_SCRIPT" restart 2>&1 || true
+        "$INIT_SCRIPT" restart 2>&1 || [ "${Z2K_PLATFORM:-}" != openwrt ]
     else
         echo "Сервис не запущен — пропускаю restart"
     fi
@@ -1023,14 +1021,9 @@ toggle_customd() {
         is_running && _running=1
         [ "$_running" = "1" ] && "$INIT_SCRIPT" stop 2>&1
         set_flag "DISABLE_CUSTOM" "1" "$CONFIG_FILE" || return 1
-        [ "$_running" = "1" ] && "$INIT_SCRIPT" start 2>&1
-        # Итог тумблера — записанный флаг, а не код init-скрипта. Без этого
-        # return на остановленном сервисе AND-list отдавал 1 при УСПЕШНОМ
-        # выключении, код уезжал в .exit джоба, и панель откатывала галочку с
-        # «Не получилось» поверх записанного DISABLE_CUSTOM=1. Ветка включения
-        # ниже тоже не смотрит на код рестарта (restart_service_if_running
-        # глушит его сама).
-        return 0
+        if [ "$_running" = "1" ]; then
+            "$INIT_SCRIPT" start 2>&1 || [ "${Z2K_PLATFORM:-}" != openwrt ]
+        fi
     else
         set_flag "DISABLE_CUSTOM" "0" "$CONFIG_FILE" || return 1
         restart_service_if_running

@@ -15,8 +15,28 @@ ow_opkg_add() {
     opkg install "$@"
 }
 
+# Файл в /proc создаёт nfnetlink_queue. Для самого правила нужен ещё
+# nft_queue. У встроенных модулей modprobe может вернуть ошибку, поэтому
+# проверяем правило в транзакции без применения и без привязки к трафику.
+ow_check_queue() {
+    local table="z2k_probe_$$"
+    [ -e /proc/net/netfilter/nfnetlink_queue ] || modprobe nfnetlink_queue 2>/dev/null || :
+    modprobe nft_queue 2>/dev/null || :
+    [ -e /proc/net/netfilter/nfnetlink_queue ] &&
+        nft -c "create table inet $table; add chain inet $table test; add rule inet $table test queue num 0 bypass"
+}
+
 ow_dependencies() {
-    local pkgs="" dep new_http=0
+    if ow_check_queue 2>/dev/null; then
+        ow_install_packages
+    else
+        ow_install_packages kmod-nft-queue
+        ow_check_queue || die "Очередь nftables недоступна. Проверьте пакет kmod-nft-queue и версию ядра OpenWrt."
+    fi
+}
+
+ow_install_packages() {
+    local pkgs="${1:-}" dep new_http=0
     for dep in curl pgrep; do
         command -v "$dep" >/dev/null && continue
         case "$dep" in pgrep) pkgs="$pkgs procps-ng-pgrep" ;; *) pkgs="$pkgs $dep" ;; esac
@@ -42,12 +62,8 @@ ow_dependencies() {
         [ -e /usr/lib/libz.so.1 ] || pkgs="$pkgs zlib"
     fi
     command -v fw4 >/dev/null || die "Требуется OpenWrt с firewall4"
-    if [ ! -e /proc/net/netfilter/nfnetlink_queue ]; then
-        modprobe nft_queue 2>/dev/null || true
-        [ -e /proc/net/netfilter/nfnetlink_queue ] || pkgs="$pkgs kmod-nft-queue"
-    fi
     if [ -n "$pkgs" ]; then
-        echo "Зависимости OpenWrt:$pkgs"
+        echo "Зависимости OpenWrt: ${pkgs# }"
         local rc=0
         case "$OW_PM" in
             apk) apk -U add $pkgs ;;
