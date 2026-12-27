@@ -18,6 +18,8 @@ HOOK="$SCRIPT_DIR/files/ndm/93-z2k-warp.sh"
 SB="$(mktemp -d)"
 trap 'rm -rf "$SB"' EXIT
 mkdir -p "$SB/bin" "$SB/z2k"
+export WARP_OP_DIR="$SB/runtime"
+REAL_SED=$(command -v sed); export REAL_SED
 cp "$SCRIPT_DIR/files/z2k-warp.sh" "$SB/z2k/z2k-warp.sh"
 printf "v1\nmyip.ru\n" > "$SB/domains.v1"
 
@@ -87,6 +89,20 @@ run iptables mangle
 assert_eq "mangle: WDTT policy survives interface recreation" "1" "$(grep -c -- '-A Z2K_WARP -i wdtt0 -j MARK ' "$SB/ipt.log")"
 
 mkdir -p "$SB/sys/class/net/wdtt0"
+# Меняем флаг именно между первой проверкой и захватом op.lock.
+cat > "$SB/bin/sed" <<'STUB'
+#!/bin/sh
+case "$*" in
+    *iface*device.json*) printf 'GAME_WARP_ENABLED=0\n' > "$ZAPRET2_DIR/config" ;;
+esac
+exec "$REAL_SED" "$@"
+STUB
+chmod +x "$SB/bin/sed"
+run iptables filter
+rm -f "$SB/bin/sed"
+assert_eq "NDM после disable не возвращает DNS и FORWARD" 0 "$(wc -l < "$SB/ipt.log" | tr -d ' ')"
+assert_eq "NDM действительно увидел выключение" GAME_WARP_ENABLED=0 "$(cat "$SB/z2k/config")"
+
 printf 'GAME_WARP_ENABLED=0\nZ2K_WARP_WDTT=1\n' > "$SB/z2k/config"
 run iptables mangle
 assert_eq "mangle: WDTT option is inert while WARP is off" "0" "$(grep -c -- '-A Z2K_WARP -i wdtt0 -j MARK ' "$SB/ipt.log")"

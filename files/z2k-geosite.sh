@@ -143,7 +143,9 @@ TMP_DIR="/tmp/z2k-geosite.$$"
 cleanup() {
     [ -n "${TMP_DIR:-}" ] && [ -d "$TMP_DIR" ] && rm -rf "$TMP_DIR"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 die() {
     echo "z2k-geosite: $1" >&2
@@ -603,6 +605,35 @@ filter_google_domains() {
     ' "$1"
 }
 
+# For night-time fetches, record each publication before moving the candidate.
+# The source link in the record stays live until the publication rename.
+# See restart_for_updated_lists in z2k-update-lists.sh for acknowledgement.
+geosite_publish_list() {
+    local candidate="$2" target="$3" change staged=""
+    # Postprocessing runs in /tmp. Stage it on the target filesystem so
+    # disappearance of the candidate and publication are one rename.
+    if [ "${candidate%/*}" != "${target%/*}" ]; then
+        staged=$(mktemp "${target}.new.XXXXXX") || return 1
+        if ! mv -f "$candidate" "$staged"; then
+            rm -f "$staged"
+            return 1
+        fi
+        candidate="$staged"
+    fi
+    case "$candidate" in /*) ;; *) candidate="$PWD/$candidate" ;; esac
+    change=$(mktemp -d "$ZAPRET2_DIR/.update-lists-changed.XXXXXXXXXX") || {
+        [ -z "$staged" ] || rm -f "$staged"
+        return 1
+    }
+    if ln -s "$candidate" "$change/source" && mv -f "$candidate" "$target"; then
+        return 0
+    fi
+    rm -f "$change/source"
+    rmdir "$change"
+    [ -z "$staged" ] || rm -f "$staged"
+    return 1
+}
+
 # Also run offline, before daemon startup: a 304 or failed download must not
 # preserve bad entries from an older installation. Only inclusion lists belong
 # here, never user extra-domains, exclusions, fake SNI candidates or strategies.
@@ -618,7 +649,7 @@ clean_google_domains() {
         fi
         if cmp -s "$list" "$tmp"; then
             rm -f "$tmp"
-        elif chmod 644 "$tmp" && mv -f "$tmp" "$list"; then
+        elif chmod 644 "$tmp" && "${geosite_publish:-mv}" -f "$tmp" "$list"; then
             geosite_changed=1
             log "Removed Google domains (except Meet) from $list"
         else
@@ -783,7 +814,7 @@ apply_new_list() {
     fi
     if cmp -s "$target_tmp" "$target"; then
         rm -f "$target_tmp"
-    elif [ -d "$target" ] || ! chmod 644 "$target_tmp" || ! mv -f "$target_tmp" "$target"; then
+    elif [ -d "$target" ] || ! chmod 644 "$target_tmp" || ! "${geosite_publish:-mv}" -f "$target_tmp" "$target"; then
         log "  $asset: failed to write $target"
         rm -f "$target_tmp"
         _z2k_geosite_reject "$asset"
@@ -838,7 +869,7 @@ subtract_googlevideo_from_yt() {
     grep -qixF googlevideo.com "$gv_filtered" || echo googlevideo.com >> "$gv_filtered" || return 1
     sed '/^$/d' "$gv_filtered" > "$TMP_DIR/gv.ready" || return 1
     if [ ! -f "$gv_target" ] || ! cmp -s "$gv_target" "$TMP_DIR/gv.ready"; then
-        [ ! -d "$gv_target" ] && mv "$TMP_DIR/gv.ready" "$gv_target" || return 1
+        [ ! -d "$gv_target" ] && "${geosite_publish:-mv}" -f "$TMP_DIR/gv.ready" "$gv_target" || return 1
         geosite_changed=1
         log "YT_GV: applied, ensured video cache suffixes"
     fi
@@ -872,7 +903,7 @@ subtract_googlevideo_from_yt() {
     fi
     removed=$((before - after))
     if [ "$removed" -gt 0 ]; then
-        mv "$filtered" "$yt_target" || {
+        "${geosite_publish:-mv}" -f "$filtered" "$yt_target" || {
             log "YT subtract: rename failed"
             return 1
         }
@@ -902,7 +933,7 @@ inject_yt_login_domains() {
         [ -n "$missing" ] || continue
         tmp=$(mktemp "${list}.new.XXXXXX") || { failed=1; continue; }
         # shellcheck disable=SC2086 # fixed list of domains separated by spaces
-        if cp -p "$list" "$tmp" && printf '%s\n' $missing >> "$tmp" && mv -f "$tmp" "$list"; then
+        if cp -p "$list" "$tmp" && printf '%s\n' $missing >> "$tmp" && "${geosite_publish:-mv}" -f "$tmp" "$list"; then
             geosite_changed=1
             log "YT login: injected sign-in domains into ${list#"$EXTRA"/}"
         else
@@ -987,7 +1018,7 @@ subtract_yt_from_rkn() {
 
     removed=$((before - after))
     if [ "$removed" -gt 0 ]; then
-        mv "$filtered" "$rkn_target" || {
+        "${geosite_publish:-mv}" -f "$filtered" "$rkn_target" || {
             log "RKN subtract: rename failed"
             return 1
         }
@@ -1060,7 +1091,7 @@ subtract_false_positive_from_rkn() {
     fi
     removed=$((before - after))
     if [ "$removed" -gt 0 ]; then
-        mv "$filtered" "$rkn_target" || {
+        "${geosite_publish:-mv}" -f "$filtered" "$rkn_target" || {
             log "RKN false-positive subtract: rename failed"
             rm -f "$exclude"
             return 1
@@ -1356,6 +1387,7 @@ usage() {
 
 cmd="${1:-fetch}"
 [ $# -gt 0 ] && shift
+geosite_publish='mv'
 case "$cmd" in
     fetch)
         geosite_report=0
@@ -1363,7 +1395,7 @@ case "$cmd" in
         for arg in "$@"; do
             case "$arg" in
                 --force|-f) FORCE_REFETCH=1 ;;
-                --report) geosite_report=1 ;;
+                --report) geosite_report=1; geosite_publish=geosite_publish_list ;;
                 *) die "unknown fetch arg: $arg" ;;
             esac
         done

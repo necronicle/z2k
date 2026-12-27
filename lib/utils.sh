@@ -456,58 +456,64 @@ set_flag() {
     # вид завязаны проверки вида `grep -q "^ENABLED=1"` в files/000-zapret2.sh и
     # z2k-nfqueue-selfheal.sh. Один ключ не должен выглядеть в конфиге
     # по-разному в зависимости от того, кто его последним трогал.
-    local _val _tmp _sf_rc
+    local _val
     case "$val" in
         ''|*[!A-Za-z0-9_.-]*) _val="'$(printf '%s' "$val" | sed "s/'/'\\\\''/g")'" ;;
         *) _val="$val" ;;
     esac
-    # ЗАМОК ВОКРУГ ЧТЕНИЯ-ИЗМЕНЕНИЯ-ЗАПИСИ.
-    #
-    # Раньше grep решал, править существующую строку или дописать новую, а sed -i
-    # переписывал файл целиком. Между этими шагами другой процесс успевал
-    # сделать ровно то же самое, и его правка исчезает: sed -i на BusyBox пишет
-    # временный файл и переименовывает его поверх, то есть побеждает тот, кто
-    # закончил вторым, а первый флаг возвращается к прежнему значению.
-    #
-    # Это не редкость. В конфиг через set_flag пишут больше десятка тумблеров
-    # вебпанели, меню и сам планировщик; человек щёлкает переключатели подряд,
-    # каждый уходит отдельным CGI-запросом, и один из них откатывается сам собой
-    # через секунду. Списки в панели от этого уже защищены (_list_lock в
-    # webpanel/cgi/actions.sh), а главный конфиг — единственное, что писалось
-    # без всякой защиты вообще.
-    #
-    # Чиним здесь, а не в четырнадцати вызовах: set_flag — единственная дверь к
-    # этой записи, и замок в ней закрывает заодно меню, которое к _list_lock
-    # доступа не имеет.
-    #
-    # Имя замка НАМЕРЕННО отличается от того, что берёт _list_lock: если когда-
-    # нибудь вызывающий возьмёт список под замок и внутри позовёт set_flag на тот
-    # же путь, одинаковое имя дало бы взаимную блокировку намертво, а разное —
-    # просто два независимых замка.
-    local _lk="${file}.z2k-flaglock" _n=0
+    z2k_with_config_lock "$file" _z2k_write_flag "$key" "$_val" "$file"
+}
+
+# Один замок на всё чтение/изменение/публикацию. Вложенные вызовы в той же
+# оболочке (категория → set_flag → генерация) уже защищены внешним обработчиком.
+# Не экспортируем владельца в init, фоновые задания и другие CGI.
+z2k_with_config_lock() (
+    local _target="$1" _lk="$1.z2k-flaglock" _n=0 _owner _me _rest
+    shift
+    if [ "${_z2k_locked_file:-}" = "$_target" ]; then
+        "$@"
+        exit $?
+    fi
+    # В ash $$ внутри подоболочки может принадлежать уже завершившемуся CGI.
+    _me=$$
+    if [ -r /proc/self/stat ]; then read -r _me _rest < /proc/self/stat || _me=$$; fi
     while ! mkdir "$_lk" 2>/dev/null; do
-        # Держатель мог уйти вместе с убитым CGI. Замок старше минуты — битый:
-        # критическая секция здесь это единицы миллисекунд.
-        if [ -n "$(find "$_lk" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then
-            rmdir "$_lk" 2>/dev/null
-            continue
-        fi
+        for _owner in "$_lk"/[0-9]*; do
+            [ -d "$_owner" ] || continue
+            case "${_owner##*/}" in *[!0-9]*) continue ;; esac
+            if ! kill -0 "${_owner##*/}" 2>/dev/null && rmdir "$_owner" 2>/dev/null; then
+                rmdir "$_lk" 2>/dev/null || :
+                continue 2
+            fi
+        done
+        # Не отбираем пустой замок у старой версии set_flag при обновлении.
+        if [ -n "$(find "$_lk" -maxdepth 0 -mmin +1 2>/dev/null)" ] &&
+           rmdir "$_lk" 2>/dev/null; then continue; fi
         _n=$((_n + 1))
-        if [ "$_n" -gt 100 ]; then
-            echo "config busy: $file" >&2
-            return 1
-        fi
+        [ "$_n" -le 100 ] || { echo "config busy: $_target" >&2; exit 1; }
         usleep 20000 2>/dev/null || sleep 1
     done
-
-    # Сначала занимаем свой замок, затем проверяем встречный. Восстановление
-    # и панель делают симметричную проверку до снимка config. Если обе записи
-    # стартуют одновременно, одна отступит до замены файла.
-    if [ "$file" = "$ZAPRET2_DIR/config" ] && [ -d "${STRATEGY_CONFIG_LOCK:-/tmp/z2k-strategy-config.lock}" ]; then
-        rmdir "$_lk" 2>/dev/null
-        echo "config busy: $file" >&2
-        return 1
+    mkdir "$_lk/$_me" || { rmdir "$_lk" 2>/dev/null; exit 1; }
+    trap 'rmdir "$_lk/$_me" "$_lk" 2>/dev/null || :' EXIT
+    trap 'exit 1' HUP INT TERM
+    # Между mkdir мог вмешаться уборщик старого пустого каталога.
+    for _owner in "$_lk"/[0-9]*; do
+        [ "$_owner" = "$_lk/$_me" ] || exit 1
+    done
+    # Стратегия и TCP16 берут встречный замок и проверяют наш до снимка.
+    # Генератор внутри самой стратегии уже владеет обоими.
+    if [ "$_target" = "$ZAPRET2_DIR/config" ] &&
+       [ -d "${STRATEGY_CONFIG_LOCK:-/tmp/z2k-strategy-config.lock}" ] &&
+       [ "${STRATEGY_CONFIG_LOCK_HELD:-}" != "${STRATEGY_CONFIG_LOCK:-/tmp/z2k-strategy-config.lock}" ]; then
+        echo "config busy: $_target" >&2
+        exit 1
     fi
+    local _z2k_locked_file="$_target"
+    "$@"
+)
+
+_z2k_write_flag() {
+    local key="$1" _val="$2" file="$3" _tmp _sf_rc
     # При отсутствии LF дописывание через >> склеивало две настройки.
     # ENVIRON сохраняет обратные слэши буквально, в отличие от awk -v.
     _sf_rc=1
@@ -523,7 +529,6 @@ set_flag() {
             rm -f "$_tmp"
         fi
     fi
-    rmdir "$_lk" 2>/dev/null
     return $_sf_rc
 }
 

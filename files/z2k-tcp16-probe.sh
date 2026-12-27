@@ -323,6 +323,11 @@ reconcile_config() {
         sleep 1
     done
     echo "$$" > "$_scl/pid"
+    if [ -d "$CONFIG.z2k-flaglock" ]; then
+        rm -rf "$_scl" 2>/dev/null
+        echo "конфигурация занята — пересборку отложил" >&2
+        return 1
+    fi
     # Сохранённые настройки генератор читает из целевого файла, поэтому
     # временный начинается копией работающего.
     _tmpcfg="$CONFIG.tcp16.$$"

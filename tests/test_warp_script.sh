@@ -5,7 +5,7 @@
 # движок. Контракт, который держат тесты:
 #   install  — бинарь на место + register; ничего не запускает;
 #   enable   — флаг=1, ipset'ы, S51 start, ждёт ready, маршрут; rc 0/2/1;
-#   disable  — маршрут снять, S51 stop, флаг=0;
+#   disable  — флаг=0, маршрут снять, S51 stop;
 #   remove   — disable + бинарь удалён, device.json остаётся;
 #   selfheal — маршрут ставится/снимается по status.json;
 #   status   — одна строка key=value;
@@ -22,6 +22,7 @@ assert_eq() {
 }
 SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 SB="$(mktemp -d)"
+export STRATEGY_CONFIG_LOCK="$SB/strategy.lock"
 trap 'rm -rf "$SB"' EXIT
 mkdir -p "$SB/bin" "$SB/z2k/lists/warp/games" "$SB/etc" "$SB/sbin" "$SB/tmp"
 mkdir -p "$SB/z2k/lib"
@@ -53,14 +54,17 @@ cat > "$SB/bin/ip6tables" <<EOF
 [ -f "$SB/no6" ] && exit 1
 echo "\$*" >> "$SB/ipt6.log"
 rule=\$(echo "\$*" | sed 's/ -[ACDI] / /')
-case "\$*" in *NFQUEUE*) [ -f "$SB/noqueue" ] && exit 1 ;; esac
+case "\$*" in
+    *NFQUEUE*) [ -f "$SB/noqueue" ] && exit 1 ;;
+    *" -D PREROUTING "*"-j Z2K_WARP") [ -f "$SB/ip6.delete.fail" ] && exit 1 ;;
+esac
 case "\$*" in
     *" -C "*) grep -qxF -- "\$rule" "$SB/ipt6.rules" 2>/dev/null; exit \$? ;;
     *" -A "*|*" -I "*) echo "\$rule" >> "$SB/ipt6.rules" ;;
     *" -D "*) grep -vxF -- "\$rule" "$SB/ipt6.rules" > "$SB/ipt6.rules.n" 2>/dev/null; mv -f "$SB/ipt6.rules.n" "$SB/ipt6.rules" ;;
     *" -F "*) set -- \$*; grep -v "^-w -t \$3 \$5 " "$SB/ipt6.rules" > "$SB/ipt6.rules.n" 2>/dev/null; mv -f "$SB/ipt6.rules.n" "$SB/ipt6.rules" ;;
     # Как ip6tables 1.4.21: --ctrepldst печатается без маски.
-    "-w -t "*" -S "*) set -- \$*; [ "\$5" = Z2K_WARP ] && echo "-N Z2K_WARP"; sed -n "s/^-w -t \$3 \$5 /-A \$5 /p" "$SB/ipt6.rules" 2>/dev/null | sed 's#--ctrepldst \([0-9a-f:]*\)/128 #--ctrepldst \1 #' ;;
+    "-w -t "*" -S "*) set -- \$*; [ "\$5" = Z2K_WARP ] && echo "-N Z2K_WARP"; sed -n "s/^-w -t \$3 \$5 /-A \$5 /p" "$SB/ipt6.rules" 2>/dev/null | sed 's#--ctrepldst \([0-9a-f:]*\)/128 #--ctrepldst \1 #; s/ --nflog-range 4096$//' ;;
 esac
 exit 0
 EOF
@@ -68,6 +72,9 @@ cat > "$SB/bin/ip" <<EOF
 #!/bin/sh
 echo "\$*" >> "$SB/ip.log"
 case "\$*" in
+    "-6 route replace default dev z2ktun0 table 989") touch "$SB/route6" ;;
+    "-6 route flush table 989") [ -f "$SB/ip6.flush.fail" ] && exit 1; rm -f "$SB/route6" ;;
+    "-6 route show table 989") [ ! -f "$SB/route6" ] || echo 'default dev z2ktun0' ;;
     "rule show"*) cat "$SB/rules" 2>/dev/null ;;
     "rule add"*) echo "\$*" >> "$SB/rules" ;;
     "rule del"*) : > "$SB/rules" ;;
@@ -146,8 +153,8 @@ printf '1.2.3.0/24\n' > "$SB/z2k/lists/warp/my.txt"
 W() { # запуск скрипта с окружением песочницы
     Z2K_STUB_PATH="$SB/bin" ZAPRET2_DIR="$SB/z2k" CONFIG_FILE="$SB/z2k/config" \
     WARP_BIN="$SB/sbin/z2k-warpd" WARP_INIT="$SB/bin/S51" WARP_DEVICE="$SB/etc/device.json" \
-    WARP_DOMAINS="$SB/tmp/domains.v1" WARP_STATUS="$SB/tmp/status.json" WARP_LISTS_DIR="$SB/z2k/lists/warp" WARP_READY_WAIT="${RW:-1}" \
-    WARP_NDM_HOOK="$SB/bin/warp-hook" \
+    WARP_DOMAINS="$SB/tmp/domains.v1" WARP_DOMAINS_EXCL="$SB/tmp/domains-excl.v1" WARP_STATUS="$SB/tmp/status.json" WARP_LISTS_DIR="$SB/z2k/lists/warp" WARP_READY_WAIT="${RW:-1}" \
+    WARP_NDM_HOOK="$SB/bin/warp-hook" WARP_DOMAIN_STATUS="$SB/tmp/domain-status.json" \
     WARP_OP_LOCK_WAIT="${LW:-5}" \
     WARP_LOG="$SB/tmp/engine.log" \
     WARP_FETCH_STUB="$SB/bin/z2k-warpd-stub" \
@@ -395,13 +402,32 @@ for family in ipt ipt6; do
     assert_eq "$family: полный снимок обходится без поштучных проверок" 0 \
         "$(grep -c -- '-t filter -C .*--sport 53' "$SB/$family.log")"
 done
+# Посторонний NFLOG в обеих таблицах не переводит проверку на поштучный
+# обход. Когда рядом появляется собственная старая копия, удаляем только её.
+FOREIGN_NFLOG='-w -t filter OUTPUT -p tcp --dport 22 -j NFLOG --nflog-group 200'
+OLD_NFLOG='-w -t filter OUTPUT -o br+ -p udp --sport 53 -j NFLOG --nflog-group 189 --nflog-range 4096'
+for family in ipt ipt6; do printf '%s\n' "$FOREIGN_NFLOG" >> "$SB/$family.rules"; done
+clearlogs; W selfheal >/dev/null 2>&1
+for family in ipt ipt6; do
+    assert_eq "$family: посторонний NFLOG сохраняет проверку снимком" 0 \
+        "$(grep -c -- '-t filter -C .*--sport 53' "$SB/$family.log")"
+    printf '%s\n' "$OLD_NFLOG" >> "$SB/$family.rules"
+done
+clearlogs; W selfheal >/dev/null 2>&1
+for family in ipt ipt6; do
+    assert_eq "$family: собственная старая копия удалена" 0 \
+        "$(grep -cxF -- "$OLD_NFLOG" "$SB/$family.rules")"
+    assert_eq "$family: посторонняя копия сохранена" 1 \
+        "$(grep -cxF -- "$FOREIGN_NFLOG" "$SB/$family.rules")"
+done
 grep -v 'OUTPUT -o br+ -p udp --sport 53' "$SB/ipt.rules" > "$SB/ipt.trim"
 mv "$SB/ipt.trim" "$SB/ipt.rules"
 clearlogs; W selfheal >/dev/null 2>&1
 assert_eq "самолечение возвращает пропавшее правило" 1 \
     "$(grep -c -- '-I OUTPUT -o br+ -p udp --sport 53 .*NFQUEUE' "$SB/ipt.log")"
 W disable >/dev/null 2>&1
-assert_eq "disable: DNS queue removed" "0" "$(grep -c -- 'NFQUEUE\|NFLOG' "$SB/ipt.rules")"
+assert_eq "disable: WARP DNS queue removed" "0" "$(grep -c -- '--sport 53.*NFQUEUE\|--sport 53.*NFLOG' "$SB/ipt.rules")"
+assert_eq "disable: foreign NFLOG stays" "1" "$(grep -cxF -- "$FOREIGN_NFLOG" "$SB/ipt.rules")"
 
 # ---------- соединение держит маршрут ----------
 # Путь решает первый пакет: пакеты соединения через WARP (ответный адрес —
@@ -474,7 +500,24 @@ assert_eq "ipv6 lists: not in IPv4 set" "0" "$(grep -c 'add z2k_warp_new 2a00' "
 assert_eq "ipv6 lists: whole-network entry gone" "0" "$(grep -c -- 'PREROUTING -i br+ -j Z2K_WARP' "$SB/ipt6.rules")"
 # Выключение: и правила устройств от warpd, и цепочка, и наборы z2kd6_.
 echo '-w -t mangle PREROUTING -m mac --mac-source AA:BB:CC:DD:EE:01 -m set --match-set z2kd6_192.168.1.10 dst -j Z2K_WARP' >> "$SB/ipt6.rules"
-touch "$SB/client-set6"; clearlogs; W disable >/dev/null 2>&1
+touch "$SB/client-set6" "$SB/ip6.delete.fail" "$SB/ip6.flush.fail"
+clearlogs
+rc=0; W disable >/dev/null 2>&1 || rc=$?
+assert_eq "ipv6 disable: cleanup failure reported" "1" "$rc"
+assert_eq "ipv6 disable: preference remains off" "0" "$(flag)"
+assert_eq "ipv6 disable: pending cleanup kept" "yes" "$([ -f "$SB/tmp/disable-pending" ] && echo yes)"
+assert_eq "ipv6 disable: injected deletion failure leaves the jump" "1" "$(grep -c -- 'z2kd6_.* -j Z2K_WARP' "$SB/ipt6.rules")"
+rm -f "$SB/ip6.delete.fail"
+rc=0; W selfheal >/dev/null 2>&1 || rc=$?
+assert_eq "ipv6 disable: isolated route flush failure reported" "1" "$rc"
+assert_eq "ipv6 disable: failed route flush leaves the route" "yes" "$([ -f "$SB/route6" ] && echo yes)"
+rm -f "$SB/ip6.flush.fail"
+clearlogs
+rc=0; W selfheal >/dev/null 2>&1 || rc=$?
+assert_eq "ipv6 disable: retry succeeds" "0" "$rc"
+assert_eq "ipv6 disable: retry clears pending" "no" "$([ -f "$SB/tmp/disable-pending" ] && echo yes || echo no)"
+assert_eq "ipv6 disable: retry removes the route" "no" "$([ -f "$SB/route6" ] && echo yes || echo no)"
+assert_eq "ipv6 disable: retry does not start the daemon" "0" "$(grep -c '^start' "$SB/s51.log")"
 assert_eq "ipv6 disable: every jump removed" "0" "$(grep -c -- '-j Z2K_WARP' "$SB/ipt6.rules")"
 assert_eq "ipv6 disable: chain deleted" "1" "$(grep -c -- '-t mangle -X Z2K_WARP' "$SB/ipt6.log")"
 assert_eq "ipv6 disable: warpd IPv6 set destroyed" "1" "$(grep -c '^destroy z2kd6_192.168.1.10' "$SB/ipset.log")"

@@ -2,6 +2,7 @@
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
+export STRATEGY_CONFIG_LOCK="$tmp/strategy.lock"
 trap 'rm -rf "$tmp"' EXIT
 . "$ROOT/lib/utils.sh"
 CONFIG_FILE=$tmp/config
@@ -20,7 +21,7 @@ chmod +x "$INIT_SCRIPT"
 cat > "$tmp/z2k-config-validator.sh" <<'VALIDATOR'
 exit "${VALIDATOR_RC:-0}"
 VALIDATOR
-eval "$(sed -n '/^toggle_category() {/,/^}/p' "$ROOT/webpanel/cgi/actions.sh")"
+. "$ROOT/webpanel/cgi/actions.sh"
 is_running() { [ "${RUNNING:-1}" = 1 ]; }
 ensure_init_exec() { :; }
 regenerate_config() { return "${GEN_RC:-0}"; }

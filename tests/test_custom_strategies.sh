@@ -291,7 +291,7 @@ for _fn in $(grep -oE '^toggle_[a-z_]+\(\)' "$ACTIONS" | sed 's/()//'); do
     _key=${_fn#toggle_}
     _body=$(awk "/^${_fn}\(\)/,/^}/" "$ACTIONS")
     case "$_key" in
-        category_*) _body=$(awk '/^toggle_category\(\)/,/^}/' "$ACTIONS") ;;
+        category_*) _body=$(awk '/^_category_apply\(\)/,/^}/' "$ACTIONS") ;;
     esac
     _code=нет; printf '%s' "$_body" | grep -Eq 'restart_service_if_running|\$INIT_SCRIPT" start' && _code=да
     _ui=нет; case "$_ui_list" in *"$_key"*) _ui=да ;; esac

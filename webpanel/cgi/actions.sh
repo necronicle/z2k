@@ -1014,10 +1014,9 @@ toggle_game_warp() {
             echo "Прервано: запущено другое действие с WARP"
             return 3
         fi
-        if [ "$rc" != "0" ]; then
-            echo "WARP не установлен — нажмите «Установить» в разделе WARP" >&2
-            return 1
-        fi
+        # Причину пишет сам контроллер. В том числе config busy при
+        # параллельной смене стратегии, когда движок уже установлен.
+        [ "$rc" = 0 ] || return 1
     else
         sh "$WARP_SCRIPT" disable; rc=$?
         if warp_rc_superseded "$rc"; then
@@ -1140,8 +1139,16 @@ toggle_customd() {
 }
 
 # Category changes must tear down the old custom daemons before changing flags.
-# svc_action_async supplies the existing global service-action lock.
+# Захватываем замок до снимка и остановки. Фоновые задачи CGI независимы.
 toggle_category() {
+    if ! command -v z2k_with_config_lock >/dev/null 2>&1; then
+        [ -r "$ZAPRET2_DIR/lib/utils.sh" ] || return 1
+        . "$ZAPRET2_DIR/lib/utils.sh"
+    fi
+    z2k_with_config_lock "$CONFIG_FILE" _category_apply "$@"
+}
+
+_category_apply() {
     local category="$1" want="$2" backup running=0 rc=0 validator
     case "$category" in YOUTUBE|RKN|DISCORD_VOICE) ;; *) return 1 ;; esac
     case "$want" in 0|1) ;; *) return 1 ;; esac
@@ -1158,7 +1165,13 @@ toggle_category() {
             return 1
         fi
     fi
-    if ! set_flag "Z2K_CATEGORY_$category" "$want" "$CONFIG_FILE" || ! regenerate_config; then
+    if ! set_flag "Z2K_CATEGORY_$category" "$want" "$CONFIG_FILE"; then
+        # Записи не было. Нечего восстанавливать поверх работающего файла.
+        rm -f "$backup"
+        if [ "$running" = 1 ]; then "$INIT_SCRIPT" start 2>&1 || return 1; fi
+        return 1
+    fi
+    if ! regenerate_config; then
         rc=2
     else
         ZAPRET_BASE="$ZAPRET2_DIR" sh "$validator" "$CONFIG_FILE" || rc=$?
@@ -1172,7 +1185,7 @@ toggle_category() {
         fi
     fi
     if [ "$rc" = 2 ]; then
-        if ! cp -p "$backup" "$CONFIG_FILE"; then
+        if ! mv -f "$backup" "$CONFIG_FILE"; then
             echo "Не удалось восстановить config; резервная копия: $backup" >&2
             return 1
         fi
@@ -2669,10 +2682,7 @@ tunnel_enable() {
     # auto-restarting on real crashes.
     local cfg="${ZAPRET2_DIR}/config"
     if [ -f "$cfg" ]; then
-        if grep -q '^TG_PROXY_USER_DISABLED=' "$cfg"; then
-            echo "Снимаю флаг TG_PROXY_USER_DISABLED → 0 в /opt/zapret2/config"
-            sed -i 's/^TG_PROXY_USER_DISABLED=.*/TG_PROXY_USER_DISABLED=0/' "$cfg"
-        fi
+        set_flag TG_PROXY_USER_DISABLED 0 "$cfg" || return 1
     fi
     if [ "${Z2K_PLATFORM:-}" = openwrt ]; then
         /etc/init.d/z2k-telegram start
@@ -2702,13 +2712,7 @@ tunnel_disable() {
     # реальный прогресс, не «пустую секцию между разделителями».
     local cfg="${ZAPRET2_DIR}/config"
     if [ -f "$cfg" ]; then
-        if grep -q '^TG_PROXY_USER_DISABLED=' "$cfg"; then
-            echo "Устанавливаю TG_PROXY_USER_DISABLED=1 в /opt/zapret2/config"
-            sed -i 's/^TG_PROXY_USER_DISABLED=.*/TG_PROXY_USER_DISABLED=1/' "$cfg"
-        else
-            echo "Добавляю TG_PROXY_USER_DISABLED=1 в /opt/zapret2/config"
-            echo "TG_PROXY_USER_DISABLED=1" >> "$cfg"
-        fi
+        set_flag TG_PROXY_USER_DISABLED 1 "$cfg" || return 1
     else
         echo "Конфиг /opt/zapret2/config не найден — флаг не записан"
     fi

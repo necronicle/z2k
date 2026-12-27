@@ -30,6 +30,18 @@ SYS_CLASS_NET="${SYS_CLASS_NET:-/sys/class/net}"
 iface=$(sed -n 's/.*"iface"[[:space:]]*:[[:space:]]*"\(z2ktun[0-9]*\)".*/\1/p' "$DEVICE_JSON" 2>/dev/null | head -1)
 [ -n "$iface" ] || exit 0
 
+# NDM мог проверить флаг до завершения disable. После захвата общего
+# замка проверяем его ещё раз. Вызов из selfheal уже держит этот замок.
+WARP_DEVICE="$DEVICE_JSON"
+Z2K_WARP_SOURCE_ONLY=1
+. "${WARP_SCRIPT:-$ZAPRET2_DIR/z2k-warp.sh}" || exit 1
+if [ ! -d "${Z2K_WARP_PARENT_LOCK:-}" ]; then
+    warp_op_lock managed || exit 1
+    trap 'warp_op_unlock || :' EXIT
+    trap 'exit 1' HUP INT TERM
+fi
+[ "$(warp_flag)" = 1 ] || exit 0
+
 # -w обязателен: без него вставка, гоняющаяся с churn'ом NDM, молча падает с EBUSY.
 # shellcheck disable=SC2154 # type/table приходят из окружения NDM
 if [ "$type" = "ip6tables" ]; then
@@ -46,7 +58,7 @@ fi
 DNS_QUEUE="NFQUEUE --queue-num 189 --queue-bypass"
 DNS_COPY="NFLOG --nflog-group 189 --nflog-range 4096"
 dns_capture() {
-    wdtt_ifaces=$(sh "${WARP_SCRIPT:-$ZAPRET2_DIR/z2k-warp.sh}" wdtt-ifaces) || return 1
+    wdtt_ifaces=$(warp_wdtt_ifaces) || return 1
     for out in br+ nwg+ $wdtt_ifaces; do
         for ch in OUTPUT FORWARD; do
             for proto in udp tcp; do
@@ -85,7 +97,7 @@ if [ "$type" = "ip6tables" ]; then
             ;;
         mangle)
             [ -n "$addr6" ] || exit 0
-            WARP_DEVICE="$DEVICE_JSON" sh "${WARP_SCRIPT:-$ZAPRET2_DIR/z2k-warp.sh}" policy-sync || exit 1
+            warp_policy_sync || exit 1
             ipt -t mangle -C FORWARD -o "$iface" -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu \
                 || ipt -t mangle -A FORWARD -o "$iface" -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
             ipt -t mangle -C FORWARD -i "$iface" -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1220 \
@@ -105,7 +117,7 @@ case "$table" in
     mangle)
         # Use exactly the live policy: destination AND selected source,
         # including DNS rules. Never resurrect pre-86.5 whole-device marks.
-        WARP_DEVICE="$DEVICE_JSON" sh "${WARP_SCRIPT:-$ZAPRET2_DIR/z2k-warp.sh}" policy-sync || exit 1
+        warp_policy_sync || exit 1
         # MSS ЗАЖИМАЕМ В ОБЕ СТОРОНЫ, и второе правило не зеркально первому.
         #
         # Замер на роутере владельца 2026-08-25, живой трафик телефона:

@@ -6,7 +6,7 @@
 # реконнект, status.json. Здесь — только то, что честно shell:
 #   install   скачать бинарь под арку + зарегистрировать устройство; НИЧЕГО не запускает
 #   enable    флаг=1, ipset'ы, S51 start, дождаться ready, маршрут
-#   disable   маршрут снять, S51 stop, флаг=0 — RSS ноль
+#   disable   флаг=0, маршрут снять, S51 stop — RSS ноль
 #   remove    disable + бинарь удалён; device.json (1 КБ) остаётся, чтобы
 #             повторная установка не заводила новое устройство у Cloudflare
 #   ipset     перезагрузить оба ipset'а (z2k_warp из списков, z2k_warp_src из devices.txt)
@@ -404,10 +404,10 @@ warp_excl_load() {
 # не удалив новый замок в гонке двух уборщиков.
 warp_ipset_all() (
     local pending="${WARP_DOMAINS}.reload-pending" lock="${WARP_DOMAINS}.reload-lock"
-    local waited=0 owner pid me rest
+    local waited=0 owner pid me rest action="${1:-}" generation="${2:-}"
     # $$ в подоболочке принадлежит родителю, который может завершиться раньше.
     read -r me rest < /proc/self/stat || me=$$
-    mkdir -p "$(dirname "$pending")" || exit 1
+    mkdir -p "$(dirname "$pending")" "$WARP_OP_DIR" || exit 1
     # Запрос, пришедший после чтения исходников первым процессом, обязан
     # пережить его успешный swap, даже если ожидание замка истекло.
     touch "$pending.request" || exit 1
@@ -430,8 +430,14 @@ warp_ipset_all() (
         rmdir "$lock/$me" 2>/dev/null
         exit 1
     fi
-    trap 'rmdir "$lock/$me" "$lock" 2>/dev/null || :' EXIT
+    local op_locked=0
+    trap '[ "$op_locked" = 0 ] || warp_op_unlock; rmdir "$lock/$me" "$lock" 2>/dev/null || :' EXIT
     trap 'exit 1' HUP INT TERM
+    # Сначала reload-lock, затем op.lock. Ожидание загрузки не блокирует
+    # выключение. Перед применением проверяем, актуален ли ещё запрос.
+    warp_op_lock managed "$me" || exit 1
+    op_locked=1
+    if [ -n "$action" ]; then warp_action_current "$action" "$generation" || exit 3; fi
     # Пустой набор допустим. Повтор нужен только после оборванной загрузки.
     mv -f "$pending.request" "$pending" 2>/dev/null || touch "$pending" || exit 1
     warp_ipset_apply || exit 1
@@ -469,12 +475,14 @@ warp_dns_client_sets() {
 }
 
 warp_dns_sets_destroy() {
+    local failed=0
     warp_dns_client_sets | while read -r set client; do
-        ipset destroy "$set" 2>/dev/null
-    done
+        ipset destroy "$set" 2>/dev/null || exit 1
+    done || failed=1
     warp_dns_client_sets6 | while read -r set; do
-        ipset destroy "$set" 2>/dev/null
-    done
+        ipset destroy "$set" 2>/dev/null || exit 1
+    done || failed=1
+    return "$failed"
 }
 
 # Fixed standalone names plus actual server pins from AWG Manager. Never infer
@@ -519,9 +527,10 @@ _warp_rule_purge() {
     local ipt="$1" t="$2" ch="$3" i=0
     shift 3
     while [ "$i" -lt 8 ] && "$ipt" -w -t "$t" -C "$ch" "$@" 2>/dev/null; do
-        "$ipt" -w -t "$t" -D "$ch" "$@" 2>/dev/null || break
+        "$ipt" -w -t "$t" -D "$ch" "$@" 2>/dev/null || return 1
         i=$((i + 1))
     done
+    [ "$i" -lt 8 ] || ! "$ipt" -w -t "$t" -C "$ch" "$@" 2>/dev/null
 }
 
 # Совпадение правила ответа DNS: цепочка, выход, протокол.
@@ -537,12 +546,15 @@ warp_dns_match() {
 # pins. Cleanup must remain possible after the manager config is removed or
 # becomes unreadable.
 warp_dns_capture_outputs() {
-    local ch ipt
-    for ipt in $(warp_dns_capture_tools); do
-        for ch in OUTPUT FORWARD; do
-            "$ipt" -w -t filter -S "$ch" 2>/dev/null
+    local ch ipt snapshot
+    snapshot=$(
+        for ipt in $(warp_dns_capture_tools); do
+            for ch in OUTPUT FORWARD; do
+                "$ipt" -w -t filter -S "$ch" 2>/dev/null || exit 1
+            done
         done
-    done | awk '
+    ) || return 1
+    printf '%s\n' "$snapshot" | awk '
         /--sport 53 / && ((/-j NFLOG / && /--nflog-group 189( |$)/) || (/-j NFQUEUE / && /--queue-num 189( |$)/)) {
             for (i=1;i<NF;i++) if ($i=="-o" && $(i+1) ~ /^[a-zA-Z][a-zA-Z0-9_.+-]*$/) print $(i+1)
         }' | LC_ALL=C sort -u
@@ -555,20 +567,26 @@ warp_dns_complete() {
     local output forward
     output=$("$1" -w -t filter -S OUTPUT 2>/dev/null) || return 1
     forward=$("$1" -w -t filter -S FORWARD 2>/dev/null) || return 1
-    printf '%s\n' "$output" "$forward" | LC_ALL=C awk -v outputs="$2" -v target="$WARP_DNS_QUEUE" '
+    printf '%s\n' "$output" "$forward" | LC_ALL=C awk -v outputs="$2" -v queue="$WARP_DNS_QUEUE" -v copy="$WARP_DNS_COPY" '
         BEGIN {
             n=split(outputs,dev," ")
+            # iptables-nft omits the deprecated range from its snapshot.
+            display_copy=copy
+            sub(/ --nflog-range [0-9]+$/, "", display_copy)
             for(i=1;i<=n;i++) for(j=1;j<=2;j++) {
                 proto=(j==1?"udp":"tcp")
                 matchpart=" -o " dev[i] " -p " proto " --sport 53"
-                want["-A OUTPUT" matchpart " -j " target]=1
-                want["-A FORWARD" matchpart " -m conntrack --ctstate ESTABLISHED -j " target]=1
+                output="-A OUTPUT" matchpart " -j "
+                forward="-A FORWARD" matchpart " -m conntrack --ctstate ESTABLISHED -j "
+                want[output queue]=want[forward queue]=1
+                old[output copy]=old[forward copy]=1
+                old[output display_copy]=old[forward display_copy]=1
             }
         }
-        /-j NFLOG / { bad=1 }
-        /-j NFQUEUE / {
+        /-j NF(LOG|QUEUE) / {
             sub(/-p udp -m udp /,"-p udp ")
             sub(/-p tcp -m tcp /,"-p tcp ")
+            if ($0 in old) bad=1
             delete want[$0]
         }
         END {
@@ -611,8 +629,8 @@ warp_dns_capture_up() {
 }
 
 warp_dns_capture_down() {
-    local ch proto out ifaces ipt m target
-    if [ "$#" -gt 0 ]; then ifaces="$*"; else ifaces=$(warp_dns_capture_outputs); fi
+    local ch proto out ifaces ipt m target failed=0
+    if [ "$#" -gt 0 ]; then ifaces="$*"; else ifaces=$(warp_dns_capture_outputs) || return 1; fi
     for ipt in $(warp_dns_capture_tools); do
         for out in $ifaces; do
             for ch in OUTPUT FORWARD; do
@@ -620,12 +638,13 @@ warp_dns_capture_down() {
                     m=$(warp_dns_match "$ch" "$out" "$proto")
                     for target in "$WARP_DNS_QUEUE" "$WARP_DNS_COPY"; do
                         # shellcheck disable=SC2086 # fixed generated rule arguments
-                        _warp_rule_purge "$ipt" filter "$ch" $m -j $target
+                        _warp_rule_purge "$ipt" filter "$ch" $m -j $target || failed=1
                     done
                 done
             done
         done
     done
+    return "$failed"
 }
 
 # ---- маршрутизация --------------------------------------------------------------
@@ -1235,41 +1254,59 @@ warp_route6_up() {
 
 warp_route6_down() {
     if [ "${Z2K_PLATFORM:-}" = openwrt ] && [ ! -f /var/run/z2k-warp.routing ]; then return 0; fi
-    local i=0
+    local i=0 verify="${1:-}" failed=0
     while [ "$i" -lt 8 ] && ip -6 rule del fwmark "$WARP_MARK/$WARP_MARK" table "$WARP_TABLE" 2>/dev/null; do i=$((i + 1)); done
-    ip -6 route flush table "$WARP_TABLE" 2>/dev/null
-    return 0
+    if ! ip -6 route flush table "$WARP_TABLE" 2>/dev/null && [ "$verify" = verify ]; then
+        [ -z "$(ip -6 route show table "$WARP_TABLE" 2>/dev/null)" ] || failed=1
+    fi
+    if [ "$verify" = verify ] && ip -6 rule show 2>/dev/null \
+        | grep -Eq "fwmark $WARP_MARK(/$WARP_MARK)? (.* )?lookup $WARP_TABLE( |$)"; then
+        failed=1
+    fi
+    return "$failed"
 }
 
 # IPv6 напрямую: метки сняты, маршрут снят. Цепочка остаётся пустой: в неё
 # прыгают правила устройств, которые ставит warpd, и пустая цепочка — это
 # «никуда не уводить», а не ошибка вставки.
 warp_policy6_down() {
-    warp_route6_down
-    warp_ip6_ok || return 0
-    ipt6 -t mangle -F Z2K_WARP 2>/dev/null
+    local failed=0 r
+    warp_route6_down "${1:-}" || failed=1
+    if ! warp_ip6_ok; then
+        # IPv6 filter can exist without a mangle table. Only an existing
+        # WARP mangle chain makes an unavailable PREROUTING a cleanup error.
+        ipt6 -t mangle -S Z2K_WARP >/dev/null 2>&1 && failed=1
+        return "$failed"
+    fi
+    if ! ipt6 -t mangle -F Z2K_WARP 2>/dev/null && ipt6 -t mangle -S Z2K_WARP >/dev/null 2>&1; then
+        failed=1
+    fi
     _warp_entries6_current | while IFS= read -r r; do
         [ -n "$r" ] || continue
         r=$(printf '%s\n' "$r" | warp_ct_mask)
         # shellcheck disable=SC2086 # rule printed by ip6tables -S
-        ipt6 -t mangle -D PREROUTING $r -j Z2K_WARP 2>/dev/null
-    done
-    return 0
+        ipt6 -t mangle -D PREROUTING $r -j Z2K_WARP 2>/dev/null || exit 1
+    done || failed=1
+    return "$failed"
 }
 
 # Правила устройств от warpd — только при выключении: без них цепочка не
 # нужна, и наборы z2kd6_ можно уничтожить.
 warp_policy6_clear() {
-    warp_policy6_down
-    warp_ip6_ok || return 0
-    ipt6 -t mangle -S PREROUTING 2>/dev/null | sed -n 's/^-A PREROUTING \(.* -j Z2K_WARP\)$/\1/p' \
+    local r rules failed=0
+    warp_policy6_down verify || failed=1
+    warp_ip6_ok || return "$failed"
+    rules=$(ipt6 -t mangle -S PREROUTING 2>/dev/null) || return 1
+    printf '%s\n' "$rules" | sed -n 's/^-A PREROUTING \(.* -j Z2K_WARP\)$/\1/p' \
         | while IFS= read -r r; do
             r=$(printf '%s\n' "$r" | warp_ct_mask)
             # shellcheck disable=SC2086 # rule printed by ip6tables -S
-            ipt6 -t mangle -D PREROUTING $r 2>/dev/null
-        done
-    ipt6 -t mangle -X Z2K_WARP 2>/dev/null
-    return 0
+            ipt6 -t mangle -D PREROUTING $r 2>/dev/null || exit 1
+        done || failed=1
+    if ! ipt6 -t mangle -X Z2K_WARP 2>/dev/null && ipt6 -t mangle -S Z2K_WARP >/dev/null 2>&1; then
+        failed=1
+    fi
+    return "$failed"
 }
 
 warp_policy6_sync() {
@@ -1308,7 +1345,7 @@ warp_forward_ensure() {
     iptables -w -t filter -C FORWARD -o "$iface" -m mark --mark "$WARP_MARK/$WARP_MARK" -j ACCEPT 2>/dev/null \
         && iptables -w -t filter -C FORWARD -i "$iface" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT 2>/dev/null \
         && return 0
-    type=iptables table=filter sh "$WARP_NDM_HOOK" >/dev/null 2>&1
+    Z2K_WARP_PARENT_LOCK="${WARP_OP_LOCK_OWNER:-}" type=iptables table=filter sh "$WARP_NDM_HOOK" >/dev/null 2>&1
 }
 
 warp_pbr_down() {
@@ -1316,23 +1353,30 @@ warp_pbr_down() {
         ow_warp_forward down || return 1
         [ -f /var/run/z2k-warp.routing ] || return 0
     fi
-    local set client
+    local set client failed=0
     # Empty the gate first, including observer rules that race teardown.
-    iptables -w -t mangle -F Z2K_WARP 2>/dev/null
-    warp_policy_legacy_clear
-    warp_sticky_entry_clear
+    iptables -w -t mangle -F Z2K_WARP 2>/dev/null \
+        || { ! iptables -w -t mangle -S Z2K_WARP >/dev/null 2>&1 || failed=1; }
+    warp_policy_legacy_clear || failed=1
+    warp_sticky_entry_clear || failed=1
     while iptables -w -t mangle -C PREROUTING -m set --match-set "$WARP_IPSET" dst -j Z2K_WARP 2>/dev/null; do
-        iptables -w -t mangle -D PREROUTING -m set --match-set "$WARP_IPSET" dst -j Z2K_WARP 2>/dev/null || break
+        iptables -w -t mangle -D PREROUTING -m set --match-set "$WARP_IPSET" dst -j Z2K_WARP 2>/dev/null || { failed=1; break; }
     done
     warp_dns_client_sets | while read -r set client; do
         while iptables -w -t mangle -C PREROUTING -s "$client/32" -m set --match-set "$set" dst -j Z2K_WARP 2>/dev/null; do
-            iptables -w -t mangle -D PREROUTING -s "$client/32" -m set --match-set "$set" dst -j Z2K_WARP 2>/dev/null || break
+            iptables -w -t mangle -D PREROUTING -s "$client/32" -m set --match-set "$set" dst -j Z2K_WARP 2>/dev/null || exit 1
         done
-    done
-    ip rule del fwmark "$WARP_MARK/$WARP_MARK" table "$WARP_TABLE" 2>/dev/null
-    ip rule del fwmark "$WARP_MARK" table "$WARP_TABLE" 2>/dev/null
-    ip route flush table "$WARP_TABLE" 2>/dev/null
-    warp_policy6_down
+    done || failed=1
+    if ! ip rule del fwmark "$WARP_MARK/$WARP_MARK" table "$WARP_TABLE" 2>/dev/null; then
+        ip rule del fwmark "$WARP_MARK" table "$WARP_TABLE" 2>/dev/null \
+            || { if ip rule show 2>/dev/null | grep -q "fwmark $WARP_MARK.*lookup $WARP_TABLE"; then failed=1; fi; }
+    else
+        ip rule del fwmark "$WARP_MARK" table "$WARP_TABLE" 2>/dev/null || :
+    fi
+    ip route flush table "$WARP_TABLE" 2>/dev/null \
+        || { [ -z "$(ip route show table "$WARP_TABLE" 2>/dev/null)" ] || failed=1; }
+    warp_policy6_down || failed=1
+    return "$failed"
 }
 
 # ---- установка / удаление -------------------------------------------------------
@@ -1498,201 +1542,276 @@ warp_unpin_legacy() {
     return 0
 }
 
-# ---- действия с туннелем перебивают друг друга ---------------------------------
-#
-# Включение ждёт готовности до WARP_READY_WAIT секунд, смена транспорта — столько
-# же после перезапуска. Пока одно такое ожидание висело, панель держала весь
-# раздел под замком: ни выключить, ни выбрать другой транспорт человек не мог,
-# хотя именно это и нужно, когда включение не поднимается.
-#
-# Теперь ПОСЛЕДНЕЕ действие главнее. Каждое записывает свой pid в WARP_OP_FILE;
-# ожидание готовности сверяет его на каждом круге и, увидев чужой, выходит с
-# кодом 3 ничего больше не трогая. Короткие участки, меняющие состояние (флаг,
-# демон, маршрут), идут под замком: иначе прерванное включение могло бы
-# запустить демон уже после того, как выключение его остановило. Держатель
-# замка, которого перебили, прав на продолжение не имеет — если он застрял,
-# новое действие его снимает.
+# ---- Действия с туннелем ------------------------------------------------------
+# Ручной запрос занимает op.lock, сохраняет настройку и только потом
+# публикует номер принятой операции. Фон запоминает этот номер и сверяет
+# его под тем же замком после сетевых запросов и ожидания reload-lock.
 WARP_OP_DIR="${WARP_OP_DIR:-$(dirname "$WARP_STATUS")}"
 WARP_OP_FILE="$WARP_OP_DIR/op"
+WARP_OP_REQUEST="$WARP_OP_DIR/op.request"
 WARP_OP_LOCK="$WARP_OP_DIR/op.lock"
-WARP_OP_LOCK_WAIT="${WARP_OP_LOCK_WAIT:-5}"   # секунд ждать застрявшего держателя
+WARP_OP_LOCK_WAIT="${WARP_OP_LOCK_WAIT:-5}"
+WARP_DISABLE_PENDING="$WARP_OP_DIR/disable-pending"
 
-warp_op_begin() {
-    mkdir -p "$WARP_OP_DIR" 2>/dev/null
-    printf '%s\n' "$$" > "$WARP_OP_FILE"
+warp_op_snapshot() { cat "$WARP_OP_FILE" 2>/dev/null || :; }
+warp_op_requested() { [ "$(cat "$WARP_OP_REQUEST" 2>/dev/null)" = "$WARP_OP_ID" ]; }
+
+warp_op_process_id() {
+    local pid="$1" stat
+    if [ -r "/proc/$pid/stat" ] && read -r stat < "/proc/$pid/stat"; then
+        # Поле 22 — время старта. Имя процесса в скобках может содержать пробелы.
+        set -- ${stat##*) }
+        printf '%s.%s\n' "$pid" "${20}"
+    else
+        printf '%s\n' "$pid"
+    fi
 }
 
-# Всё ещё ли это действие последнее.
-warp_op_current() { [ "$(cat "$WARP_OP_FILE" 2>/dev/null)" = "$$" ]; }
-
-warp_op_end() {
-    warp_op_current && rm -f "$WARP_OP_FILE" 2>/dev/null
-    return 0
+warp_op_write() {
+    printf '%s\n' "$WARP_OP_ID" > "$1.$$" && mv -f "$1.$$" "$1"
 }
 
-# Идёт ли сейчас другое действие с WARP (держит замок или ждёт готовности).
 warp_op_active() {
-    local pid
-    for pid in $(cat "$WARP_OP_LOCK/pid" "$WARP_OP_FILE" 2>/dev/null); do
-        [ -n "$pid" ] && [ "$pid" != "$$" ] && kill -0 "$pid" 2>/dev/null && return 0
-    done
-    return 1
+    local id pid
+    id=$(warp_op_snapshot)
+    pid=${id%%.*}
+    [ -n "$pid" ] && [ "$pid" != "$$" ] && [ -f "$WARP_OP_DIR/active.$id" ] \
+        && kill -0 "$pid" 2>/dev/null && [ "$(warp_op_process_id "$pid")" = "$id" ]
 }
 
 warp_op_lock() {
-    local waited=0 holder
+    local waited=0 owner holder mode="$1" me="${2:-$$}"
+    mkdir -p "$WARP_OP_DIR" || return 1
     while ! mkdir "$WARP_OP_LOCK" 2>/dev/null; do
-        holder=$(cat "$WARP_OP_LOCK/pid" 2>/dev/null)
-        # Держатель умер, не сняв замок (его убили вместе с задачей) — замок битый.
-        if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then
-            rm -rf "$WARP_OP_LOCK" 2>/dev/null
-            continue
-        fi
-        if [ "$waited" -ge "$WARP_OP_LOCK_WAIT" ]; then
-            # Снимать чужой замок вправе только последнее действие. Перебитое
-            # само уступает: иначе старое выключение, застав новое включение в
-            # долгом участке, убило бы его и выключило туннель вопреки
-            # последнему нажатию.
-            warp_op_current || return 1
-            # Застрял — и уже перебит нами: снимаем его вместе с замком.
-            if [ -n "$holder" ] && [ "$holder" != "$$" ]; then
+        for owner in "$WARP_OP_LOCK"/[0-9]*; do
+            [ -d "$owner" ] || continue
+            kill -0 "${owner##*/}" 2>/dev/null || rmdir "$owner" 2>/dev/null
+        done
+        if [ -f "$WARP_OP_LOCK/pid" ]; then
+            # Замок, оставленный старой версией после обновления скрипта.
+            holder=$(cat "$WARP_OP_LOCK/pid" 2>/dev/null)
+            if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then
+                rm -f "$WARP_OP_LOCK/pid"
+            elif [ "$waited" -ge "$WARP_OP_LOCK_WAIT" ] && [ "$mode" = manual ] && warp_op_requested; then
                 _wlog "предыдущее действие с WARP не отвечает (pid $holder) — прерываю"
-                kill "$holder" 2>/dev/null
+                [ -z "$holder" ] || kill "$holder" 2>/dev/null
+                rm -f "$WARP_OP_LOCK/pid"
             fi
-            rm -rf "$WARP_OP_LOCK" 2>/dev/null
-            continue
+            rmdir "$WARP_OP_LOCK" 2>/dev/null && continue
         fi
+        [ "$waited" -lt "$WARP_OP_LOCK_WAIT" ] || return 1
         sleep 1; waited=$((waited + 1))
+        rmdir "$WARP_OP_LOCK" 2>/dev/null || :
     done
-    printf '%s\n' "$$" > "$WARP_OP_LOCK/pid"
-    return 0
+    WARP_OP_LOCK_OWNER="$WARP_OP_LOCK/$me"
+    mkdir "$WARP_OP_LOCK_OWNER" || return 1
+    # Если уборщик вклинился между двумя mkdir, пропускаем только владельца
+    # единственного каталога PID. Снимать каталог другого процесса нельзя.
+    set -- "$WARP_OP_LOCK"/[0-9]*
+    if [ "$#" != 1 ] || [ "$1" != "$WARP_OP_LOCK_OWNER" ]; then
+        rmdir "$WARP_OP_LOCK_OWNER" 2>/dev/null
+        return 1
+    fi
 }
 
-warp_op_unlock() { rm -rf "$WARP_OP_LOCK" 2>/dev/null; return 0; }
+warp_op_unlock() {
+    rmdir "$WARP_OP_LOCK_OWNER" "$WARP_OP_LOCK" 2>/dev/null
+}
 
 warp_op_superseded() {
     _wlog "прервано: запущено другое действие с WARP"
     return 3
 }
 
+warp_manual_lock() {
+    WARP_OP_ID=$(warp_op_process_id "$$")
+    mkdir -p "$WARP_OP_DIR" && warp_op_write "$WARP_OP_REQUEST" || return 1
+    if ! warp_op_lock manual; then
+        warp_op_requested || { warp_op_superseded; return 3; }
+        _wlog "другое действие с WARP ещё выполняется"
+        return 1
+    fi
+    if ! warp_op_requested; then
+        warp_op_unlock
+        warp_op_superseded
+        return 3
+    fi
+}
+
+warp_action_current() {
+    [ "$(warp_op_snapshot)" = "$2" ] && [ "$(warp_flag)" = 1 ] || return 1
+    case "$1" in
+        automatic|selfheal) ! warp_op_active ;;
+        *) return 0 ;;
+    esac
+}
+
 warp_enable_failed() {
-    if [ "$1" = "1" ]; then
-        logger -t z2k-warp "Automatic restore failed: $2" 2>/dev/null || true
+    if [ "$1" = automatic ]; then
+        logger -t z2k-warp "Automatic restore failed: $2" 2>/dev/null || :
     else
         _wlog "$2"
-        warp_set_flag 0
+        [ "$1" != enable ] || warp_set_flag 0
     fi
     warp_op_unlock
-    warp_op_end
     return 1
 }
 
 warp_enable() {
-    local automatic=0
-    if [ "${1:-}" = "--if-idle" ] || [ "${Z2K_WARP_IF_IDLE:-0}" = "1" ]; then
-        automatic=1
-        warp_op_active && return 0
-    fi
-    warp_op_begin
-    warp_op_lock || { warp_op_superseded; return 3; }
-    warp_op_current || { warp_op_unlock; warp_op_superseded; return 3; }
-    if [ "${Z2K_PLATFORM:-}" = openwrt ] && ! ow_warp_claim; then
-        warp_op_unlock; warp_op_end; return 1
-    fi
-    # Firewall recovery follows the saved preference, even when setup fails.
-    if [ "$automatic" = "1" ]; then
-        if [ "$(warp_flag)" != "1" ]; then
+    if [ "${1:-}" = "--if-idle" ] || [ "${Z2K_WARP_IF_IDLE:-0}" = 1 ]; then
+        [ "$(warp_flag)" = 1 ] && ! warp_op_active || return 0
+        warp_op_lock managed || return 1
+        if [ "$(warp_flag)" != 1 ] || warp_op_active; then
             warp_op_unlock
-            warp_op_end
             return 0
         fi
-    else
-        warp_set_flag 1 || { warp_op_unlock; warp_op_end; return 1; }
+        warp_enable_current automatic "$(warp_op_snapshot)"
+        return $?
     fi
+    warp_manual_lock || return $?
+    if [ "${Z2K_PLATFORM:-}" = openwrt ] && ! ow_warp_claim; then
+        warp_op_unlock
+        return 1
+    fi
+    if ! warp_set_flag 1 || ! warp_mark_active; then
+        warp_op_unlock
+        return 1
+    fi
+    rm -f "$WARP_DISABLE_PENDING"
+    warp_manual_enable_current enable
+}
+
+warp_mark_active() {
+    touch "$WARP_OP_DIR/active.$WARP_OP_ID" || return 1
+    warp_op_write "$WARP_OP_FILE" || { rm -f "$WARP_OP_DIR/active.$WARP_OP_ID"; return 1; }
+}
+
+warp_manual_enable_current() {
+    local rc=0
+    warp_enable_current "$1" "$WARP_OP_ID" || rc=$?
+    rm -f "$WARP_OP_DIR/active.$WARP_OP_ID"
+    return "$rc"
+}
+
+warp_enable_lock() {
+    if ! warp_op_lock managed; then
+        warp_action_current "$@" || { warp_op_superseded; return 3; }
+        return 1
+    fi
+    warp_action_current "$@" || { warp_op_unlock; warp_op_superseded; return 3; }
+}
+
+# На входе держим op.lock. Снимаем его на время ожидания reload-lock и
+# готовности туннеля. Restart продолжает с тем же номером операции и флагом.
+warp_enable_current() {
+    local action="$1" generation="$2" waited=0 reload_rc=0
     warp_unpin_legacy
-    [ -x "$WARP_BIN" ] || { warp_enable_failed "$automatic" "движок не установлен — нажмите «Установить»"; return 1; }
-    warp_ipset_all || { warp_enable_failed "$automatic" "WARP destination sets or policy unavailable"; return 1; }
-    ipset list -n "$WARP_IPSET" >/dev/null 2>&1 || { warp_enable_failed "$automatic" "cannot create ipset $WARP_IPSET"; return 1; }
+    [ -x "$WARP_BIN" ] || { warp_enable_failed "$action" "движок не установлен — нажмите «Установить»"; return 1; }
+    warp_op_unlock
+    warp_ipset_all "$action" "$generation" || reload_rc=$?
+    [ "$reload_rc" != 3 ] || { warp_op_superseded; return 3; }
+    warp_enable_lock "$action" "$generation" || return $?
+    if [ "$reload_rc" != 0 ]; then
+        warp_enable_failed "$action" "WARP destination sets or policy unavailable"
+        return 1
+    fi
+    ipset list -n "$WARP_IPSET" >/dev/null 2>&1 || { warp_enable_failed "$action" "cannot create ipset $WARP_IPSET"; return 1; }
     warp_dns_capture_up
     warp_daemon_running || sh "$WARP_INIT" start >/dev/null 2>&1
     warp_op_unlock
-    local waited=0
     while [ "$waited" -lt "$WARP_READY_WAIT" ]; do
-        warp_op_current || { warp_op_superseded; return 3; }
+        warp_action_current "$action" "$generation" || { warp_op_superseded; return 3; }
         warp_ready && break
         sleep 2; waited=$((waited + 2))
     done
-    warp_op_lock || { warp_op_superseded; return 3; }
-    warp_op_current || { warp_op_unlock; warp_op_superseded; return 3; }
+    warp_enable_lock "$action" "$generation" || return $?
     if warp_ready; then
         if ! warp_pbr_up && [ "${Z2K_PLATFORM:-}" = openwrt ]; then
             warp_pbr_down
             warp_op_unlock
-            warp_op_end
             _wlog "Маршрутизация WARP не запустилась. Проверьте LAN, fw4 и таблицу $WARP_TABLE."
             return 1
         fi
         warp_op_unlock
-        warp_op_end
         _wlog "WARP ready: $(_json_str "$WARP_STATUS" transport) $(_json_str "$WARP_STATUS" endpoint)"
         return 0
     fi
     warp_op_unlock
-    warp_op_end
-    # Не ready — так и говорим. Подбор плеча десинка отсюда УДАЛЁН: туннель не
-    # имеет права крутить ротацию обхода ради себя, а брошенный подбор оставлял
-    # хост закреплённым навсегда. Движок ищет рабочий транспорт сам, лестницей.
     _wlog "причина: $(_json_str "$WARP_STATUS" last_error)"
     return 2
 }
 
-# Выключение — выход из любого зависшего состояния: оно короткое и снимает
-# застрявшего держателя замка. Перебитым оно бывает, только если после него
-# уже нажали что-то ещё — тогда главнее то нажатие.
-warp_disable() {
-    warp_op_begin
-    warp_op_lock || { warp_op_superseded; return 3; }
-    warp_op_current || { warp_op_unlock; warp_op_superseded; return 3; }
-    if [ "${Z2K_PLATFORM:-}" = openwrt ] && [ ! -f /var/run/z2k-warp.resources ]; then
-        warp_set_flag 0 || { warp_op_unlock; warp_op_end; return 1; }
-        warp_op_unlock
-        warp_op_end
-        return 0
+warp_disable_cleanup() {
+    local failed=0 stop_rc=0 routing_owned=0
+    if [ "${Z2K_PLATFORM:-}" = openwrt ]; then
+        if [ ! -f /var/run/z2k-warp.resources ]; then
+            rm -f "$WARP_DISABLE_PENDING"
+            return $?
+        fi
+        [ ! -f /var/run/z2k-warp.routing ] || routing_owned=1
     fi
     warp_unpin_legacy
-    warp_pbr_down
-    warp_dns_capture_down
-    [ -x "$WARP_INIT" ] && sh "$WARP_INIT" stop >/dev/null 2>&1
-    # The observer may have learned a last answer during stop; remove any
-    # client rule it added after the first fail-open teardown.
-    warp_pbr_down
-    warp_policy6_clear
-    warp_dns_sets_destroy
+    warp_pbr_down || failed=1
+    warp_dns_capture_down || failed=1
+    if [ -x "$WARP_INIT" ]; then sh "$WARP_INIT" stop >/dev/null 2>&1 || stop_rc=$?; fi
+    # OpenWrt uninstall removes the procd entry before cleaning WARP resources.
+    if [ "$stop_rc" != 0 ] && { [ "${Z2K_PLATFORM:-}" != openwrt ] || [ "$stop_rc" != 127 ] || warp_daemon_running; }; then
+        failed=1
+    fi
+    # procd's stop hook clears the ownership marker. Keep it until the
+    # controller finishes verifying and, if needed, retrying route cleanup.
+    if [ "$routing_owned" = 1 ] && [ ! -f /var/run/z2k-warp.routing ]; then
+        touch /var/run/z2k-warp.routing || failed=1
+    fi
+    # The observer may have learned a last answer while stopping.
+    warp_pbr_down || failed=1
+    warp_policy6_clear || failed=1
+    warp_dns_sets_destroy || failed=1
+    if [ "$failed" = 1 ]; then
+        _wlog "выключение сохранено, очистка WARP будет повторена"
+        return 1
+    fi
     if [ "${Z2K_PLATFORM:-}" = openwrt ]; then rm -f /var/run/z2k-warp.routing; fi
-    warp_set_flag 0 || { warp_op_unlock; warp_op_end; return 1; }
-    warp_op_unlock
-    warp_op_end
-    return 0
+    rm -f "$WARP_DISABLE_PENDING"
 }
 
-# Перезапуск движка с новыми настройками — смена транспорта в панели.
-# Маршрут снимается ДО остановки: пока движок встаёт заново, трафик идёт
-# напрямую, а не в интерфейс, которого уже нет. Дальше — обычное включение со
-# своим ожиданием готовности и теми же кодами 0/1/2/3. У выключенного WARP
-# перезапускать нечего: выбор применится при включении.
-warp_restart() {
-    warp_op_begin
-    warp_op_lock || { warp_op_superseded; return 3; }
-    warp_op_current || { warp_op_unlock; warp_op_superseded; return 3; }
-    if [ "$(warp_flag)" != "1" ]; then
+warp_disable() {
+    local rc=0 pending=0
+    warp_manual_lock || return $?
+    [ ! -f "$WARP_DISABLE_PENDING" ] || pending=1
+    if ! touch "$WARP_DISABLE_PENDING"; then
         warp_op_unlock
-        warp_op_end
+        return 1
+    fi
+    if ! warp_set_flag 0; then
+        [ "$pending" = 1 ] || rm -f "$WARP_DISABLE_PENDING"
+        warp_op_unlock
+        return 1
+    fi
+    warp_op_write "$WARP_OP_FILE" || rc=1
+    warp_disable_cleanup || rc=1
+    warp_op_unlock
+    return "$rc"
+}
+
+warp_restart() {
+    warp_manual_lock || return $?
+    if [ "$(warp_flag)" != 1 ]; then
+        warp_op_unlock
         return 0
     fi
+    if ! warp_mark_active; then
+        warp_op_unlock
+        return 1
+    fi
     warp_pbr_down
-    [ -x "$WARP_INIT" ] && sh "$WARP_INIT" stop >/dev/null 2>&1
-    warp_op_unlock
-    warp_enable
+    if [ -x "$WARP_INIT" ] && ! sh "$WARP_INIT" stop >/dev/null 2>&1; then
+        rm -f "$WARP_OP_DIR/active.$WARP_OP_ID"
+        warp_op_unlock
+        _wlog "движок WARP не остановился"
+        return 1
+    fi
+    warp_manual_enable_current restart
 }
 
 # Ключ WARP+ со stdin — в движок тоже через stdin (z2k-warpd license): в
@@ -1713,7 +1832,7 @@ warp_license() {
 }
 
 warp_remove() {
-    warp_disable
+    warp_disable || return $?
     rm -f "$WARP_BIN" "$WARP_BIN".new.* 2>/dev/null
     if [ "${Z2K_PLATFORM:-}" = openwrt ]; then
         ow_warp_unbind_cache
@@ -1733,41 +1852,80 @@ warp_remove() {
 }
 
 # ---- самолечение: маршрут по факту, а не по надежде -----------------------------
+warp_reload_needed() {
+    [ ! -s "$WARP_DOMAINS" ] || [ ! -s "$WARP_DOMAINS_EXCL" ] \
+        || [ -f "${WARP_DOMAINS}.reload-pending" ] || [ -f "${WARP_DOMAINS}.reload-pending.request" ] \
+        || ! ipset list -n "$WARP_IPSET" >/dev/null 2>&1
+}
+
+# S51/procd могут стартовать на пустом /tmp. Если Go уже завершил наблюдатель
+# из-за отсутствующего файла, после успешной подготовки правил нужен запуск
+# нового процесса. Остальные ошибки наблюдателя остаются в его ведении.
+warp_observer_missing_rules() {
+    [ "$(_json_raw "$WARP_DOMAIN_STATUS" active)" = false ] || return 1
+    case "$(_json_str "$WARP_DOMAIN_STATUS" error)" in
+        "open $WARP_DOMAINS: no such file or directory") return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 warp_selfheal() {
-    [ "$(warp_flag)" = "1" ] || return 0
-    [ -x "$WARP_BIN" ] || return 0
-    if [ "${Z2K_PLATFORM:-}" = openwrt ]; then ow_warp_claim || return 1; fi
-    warp_dns_capture_up
-    # НЕТ КЛЮЧА УСТРОЙСТВА — ПЕРЕЗАПУСКАТЬ БЕСПОЛЕЗНО.
-    #
-    # Движок без device.json падает на старте всегда: «fatal: device.json ...
-    # no such file». Проверялись флаг, бинарь и живость демона — и ни разу
-    # наличие ключа, поэтому selfheal поднимал заведомого покойника каждые
-    # 25 с, а починить это могла только кнопка «Установить» руками.
-    # Регистрация живёт в warp_install, и сюда её приводит та же функция.
-    if [ ! -s "$WARP_DEVICE" ]; then
-        warp_register_due || return 0
-        mkdir -p "$(dirname "$WARP_REG_STAMP")" 2>/dev/null
-        date +%s > "$WARP_REG_STAMP" 2>/dev/null
-        # Лог selfheal шедулер выбрасывает в /dev/null, поэтому пишем в журнал
-        # движка — туда же смотрят и диагностика, и человек.
-        { _wlog "нет ключа устройства — пробую зарегистрировать"; warp_register; } >>"$WARP_LOG" 2>&1 \
-            && sh "$WARP_INIT" start >/dev/null 2>&1
+    local generation reload_failed=0 rc=0
+    if [ "$(warp_flag)" != 1 ] && [ ! -f "$WARP_DISABLE_PENDING" ]; then return 0; fi
+    warp_op_lock managed || return 1
+    if [ "$(warp_flag)" != 1 ]; then
+        if [ -f "$WARP_DISABLE_PENDING" ]; then warp_disable_cleanup || rc=1; fi
+        warp_op_unlock
+        return "$rc"
+    fi
+    if [ ! -x "$WARP_BIN" ] || warp_op_active; then
+        warp_op_unlock
         return 0
     fi
-    warp_daemon_running || { warp_note_death; sh "$WARP_INIT" start >/dev/null 2>&1; return 0; }
-    if warp_ready; then
-        local reload_failed=0
-        if [ -f "${WARP_DOMAINS}.reload-pending" ] || [ -f "${WARP_DOMAINS}.reload-pending.request" ] || ! ipset list -n "$WARP_IPSET" >/dev/null 2>&1; then
-            warp_ipset_all || reload_failed=1
-        fi
+    generation=$(warp_op_snapshot)
+    if [ ! -s "$WARP_DEVICE" ]; then
+        if ! warp_register_due; then warp_op_unlock; return 0; fi
+        mkdir -p "$(dirname "$WARP_REG_STAMP")" 2>/dev/null
+        date +%s > "$WARP_REG_STAMP" 2>/dev/null
+        warp_op_unlock
+        # Во время запроса к Cloudflare выключение может пройти целиком.
+        { _wlog "нет ключа устройства — пробую зарегистрировать"; warp_register; } >>"$WARP_LOG" 2>&1 || return 0
+        warp_op_lock managed || return 1
+        if ! warp_action_current selfheal "$generation"; then warp_op_unlock; return 0; fi
+    fi
+    if warp_reload_needed; then
+        warp_op_unlock
+        warp_ipset_all selfheal "$generation" || reload_failed=1
+        warp_op_lock managed || return 1
+        if ! warp_action_current selfheal "$generation"; then warp_op_unlock; return 0; fi
+    fi
+    warp_selfheal_apply "$reload_failed" || rc=1
+    warp_op_unlock
+    return "$rc"
+}
+
+warp_selfheal_apply() {
+    local reload_failed="$1" rc=0 running=0
+    if [ "${Z2K_PLATFORM:-}" = openwrt ]; then ow_warp_claim || return 1; fi
+    warp_daemon_running && running=1
+    if [ "$reload_failed" = 0 ] && [ "$running" = 1 ] && warp_observer_missing_rules; then
+        warp_pbr_down
+        sh "$WARP_INIT" stop >/dev/null 2>&1 || return 1
+        rm -f "$WARP_DOMAIN_STATUS"
+        running=0
+    fi
+    warp_dns_capture_up || rc=1
+    if [ "$running" = 0 ]; then
+        [ "$reload_failed" = 0 ] || return 1
+        warp_note_death
+        sh "$WARP_INIT" start >/dev/null 2>&1 || return 1
+    elif warp_ready; then
         warp_pbr_up || return 1
         warp_forward_ensure || return 1
-        return "$reload_failed"
     else
-        warp_pbr_down            # fail open: напрямую лучше, чем в чёрную дыру
+        warp_pbr_down || return 1
     fi
-    return 0
+    [ "$reload_failed" = 0 ] && [ "$rc" = 0 ]
 }
 
 # Движок исчез, а в его логе нет ни «stopped», ни «fatal» — оставить след

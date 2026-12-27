@@ -126,7 +126,9 @@ daemon_watchdog() {
     fi
     printf '%s' "$now" > "$WD_LAST" 2>/dev/null
     log "движок мёртв: $reason — перезапускаю службу"
-    "$INIT_SCRIPT" restart >/dev/null 2>&1
+    # Pass the observed PID: init checks it again under the stop lock.
+    Z2K_WATCHDOG_PIDFILE="$pidfile" Z2K_WATCHDOG_PID="$pid" \
+        "$INIT_SCRIPT" restart >/dev/null 2>&1
     return 0
 }
 daemon_watchdog && exit 0
@@ -165,7 +167,8 @@ fastnat_write() (
     mkdir "$lock/$$" 2>/dev/null || exit 0
     trap 'rmdir "$lock/$$" "$lock" 2>/dev/null || :' EXIT
     set -- "$lock"/[0-9]*
-    [ "$#" = 1 ] && [ "$1" = "$lock/$$" ] && is_nfqws2_running || exit 0
+    [ "$#" = 1 ] && [ "$1" = "$lock/$$" ] || exit 0
+    [ "$(cfg_val ENABLED)" = 1 ] && is_nfqws2_running || exit 0
     echo 0 > "$NF_SYSCTL_DIR/$_k" 2>/dev/null && log "$_k был '$_v' -> 0 (возвращён без регена)"
 )
 fastnat_reassert() {

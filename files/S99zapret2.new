@@ -2167,7 +2167,7 @@ stop_all_nfqws()
     fi
 
     # �������� ��� PID �����
-    rm -f $PIDDIR/nfqws2_*.pid 2>/dev/null
+    rm -f "$PIDDIR"/nfqws2_*.pid "$PIDDIR/nfqws2.pid" 2>/dev/null
 }
 
 # ==============================================================================
@@ -3549,7 +3549,7 @@ _z2k_conntrack_apply() {
             '') continue ;;
             *) rc=1; continue ;;
         esac
-        [ -w "$d/nf_conntrack_$key" ] || continue
+        [ -e "$d/nf_conntrack_$key" ] || continue
         printf '%s\n' "$value" > "$d/nf_conntrack_$key" || rc=1
     done <<EOF
 $saved
@@ -3559,13 +3559,13 @@ EOF
 
 z2k_conntrack_tune_start()
 {
-    _z2k_conntrack_locked _z2k_conntrack_apply || return 1
+    _z2k_conntrack_apply "$1" || return 1
     z2k_fastroute_retire_once
 }
 
 z2k_conntrack_tune_stop()
 {
-    _z2k_conntrack_locked _z2k_conntrack_unapply
+    _z2k_conntrack_unapply "$1"
 }
 
 _z2k_conntrack_unapply() {
@@ -3733,6 +3733,7 @@ z2k_fw_snapshot()
 
 start_fw()
 {
+    local state="${1:-}" rollback="${2:-0}"
     echo "Applying zapret2 firewall rules"
 
     # DEBUG: проверить FWTYPE после linux_fwtype
@@ -3748,8 +3749,11 @@ start_fw()
 
     # Использовать официальную функцию из common/linux_fw.sh
     z2k_connmark_init
-    if ! z2k_conntrack_tune_start; then
+    if ! z2k_conntrack_tune_start "$state"; then
         echo "ERROR: conntrack tuning could not be saved or applied" >&2
+        if [ "$rollback" = 1 ] && ! _z2k_conntrack_restore 0 "$state"; then
+            echo "ERROR: failed to restore conntrack after firewall setup failure" >&2
+        fi
         return 1
     fi
     # Upstream returns 0 after running all rules. Keep individual queue
@@ -3777,6 +3781,9 @@ start_fw()
         if [ "$z2k_nfq_rc" != 0 ]; then
             echo "ERROR: NFQUEUE firewall setup failed (rc=$z2k_nfq_rc)" >&2
             logger -t z2k "NFQUEUE firewall setup failed (rc=$z2k_nfq_rc)" || :
+            if [ "$rollback" = 1 ] && ! stop_fw "$state"; then
+                echo "ERROR: failed to clean up firewall after setup failure" >&2
+            fi
             return "$z2k_nfq_rc"
         fi
     fi
@@ -3808,7 +3815,7 @@ start_fw()
 
 stop_fw()
 {
-    local conntrack_rc=0
+    local state="${1:-}" rc=0
     echo "Removing zapret2 firewall rules"
 
     # Определить тип firewall
@@ -3820,9 +3827,9 @@ stop_fw()
     z2k_gvsub_fw_stop
     z2k_udp_masquerade_fix_stop
     z2k_policy_connmark_stop
-    zapret_unapply_firewall
+    zapret_unapply_firewall || rc=1
     z2k_sweep_orphan_nfqueue
-    z2k_conntrack_tune_stop || conntrack_rc=$?
+    z2k_conntrack_tune_stop "$state" || rc=1
 
     # PPE-разгрузка снимается вместе с остальным. Раньше не снималась НИКЕМ:
     # её ставят установщик, панель, меню, планировщик и хук NDM, а убирает
@@ -3834,7 +3841,7 @@ stop_fw()
           z2k_ppe_remove_rules ) >/dev/null 2>&1
     fi
 
-    return "$conntrack_rc"
+    return "$rc"
 }
 
 # ------------------------------------------------------------------------------
@@ -3925,9 +3932,9 @@ z2k_sweep_orphan_nfqueue()
 
 restart_fw()
 {
-    stop_fw || return 1
+    stop_fw "$1" || return 1
     sleep 1
-    start_fw
+    start_fw "$1" 1
 }
 
 # ==============================================================================
@@ -4108,6 +4115,7 @@ _z2k_disarm_stock_lighttpd()
 
 start()
 {
+    local state="${1:-}"
     # ДО проверки ENABLED: мина наша независимо от того, включён ли обход.
     _z2k_disarm_stock_lighttpd
 
@@ -4122,7 +4130,7 @@ start()
     load_modules || echo "Warning: Some modules failed to load"
 
     # 2. ��������� firewall �������
-    if [ "$INIT_APPLY_FW" = "1" ] && ! start_fw; then
+    if [ "$INIT_APPLY_FW" = "1" ] && ! start_fw "$state" 1; then
         echo "ERROR: zapret2 service NOT started — firewall setup failed" >&2
         return 1
     fi
@@ -4166,6 +4174,11 @@ start()
     _z2k_restore_state_after_rerun_v1
 
     if ! start_daemons; then
+        traffic_debug_tcpdump_stop
+        stop_daemons
+        if [ "$INIT_APPLY_FW" = "1" ] && ! stop_fw "$state"; then
+            echo "ERROR: failed to clean up firewall after daemon startup failure" >&2
+        fi
         echo "ERROR: zapret2 service NOT started — обход не работает"
         echo "Проверьте конфигурацию: sh /opt/zapret2/z2k-config-validator.sh"
         return 1
@@ -4185,11 +4198,12 @@ start()
 
 stop()
 {
+    local state="$1"
     echo "Stopping zapret2 service"
 
     # stop_daemons удалит PID-файлы. Зафиксировать переход нужно до этого,
     # иначе start примет оставшиеся значения legacy за пользовательские.
-    _z2k_conntrack_locked _z2k_conntrack_save 1 "${INIT_APPLY_FW:-0}" || return 1
+    _z2k_conntrack_save 1 "${INIT_APPLY_FW:-0}" "$state" || return 1
 
     traffic_debug_tcpdump_stop
     # Orchestrator stop removed: upstream daemon удалён 2026-05-07.
@@ -4204,11 +4218,9 @@ stop()
     sync_autohostlist_to_rkn
 
     # 2. ������� firewall �������
-    if [ "$INIT_APPLY_FW" = "1" ]; then
-        stop_fw || return 1
-    else
-        # INIT_APPLY_FW мог измениться после старта.
-        z2k_conntrack_tune_stop || return 1
+    # Снимок также переживает изменение INIT_APPLY_FW после запуска.
+    if [ "$INIT_APPLY_FW" = "1" ] || [ -e "$state" ]; then
+        stop_fw "$state" || return 1
     fi
 
     echo "zapret2 service stopped"
@@ -4217,11 +4229,103 @@ stop()
 
 restart()
 {
-    stop || return 1
+    stop "$1" || return 1
     # stop() now waits for the daemon to actually exit, so this is a short settle
     # for the netfilter teardown rather than a blind guess at death latency.
     if z2k_fracsleep_avail; then usleep 200000 2>/dev/null || sleep 1; else sleep 1; fi
-    start
+    start "$1"
+}
+
+_z2k_service_running()
+{
+    local pidfile pid binary exe
+    binary=$(readlink -f "$NFQWS2") || return 1
+    for pidfile in "$PIDDIR"/nfqws2_*.pid "$PIDDIR/nfqws2.pid"; do
+        [ -f "$pidfile" ] || continue
+        pid=$(cat "$pidfile" 2>/dev/null) || continue
+        case "$pid" in ''|0*|*[!0-9]*) continue ;; esac
+        z2k_pid_running "$pid" || continue
+        exe=$(readlink "/proc/$pid/exe" 2>/dev/null) || continue
+        [ "${exe% (deleted)}" = "$binary" ] && return 0
+    done
+    return 1
+}
+
+_z2k_recovery_enabled()
+(
+    # Init may have read the config before waiting for stop to finish.
+    ENABLED=
+    . "$ZAPRET_CONFIG" && [ "$ENABLED" = 1 ]
+)
+
+# Lifecycle operations and direct FastNAT selfheal use the conntrack snapshot
+# lock. NDM takes its event-coalescing lock before calling init.
+_z2k_service_action()
+{
+    local action="$1" state="$3" marker
+    local pending="${ZAPRET2_DIR:-/opt/zapret2}/.update-lists-restart-pending"
+    # The snapshot lock sets a private umask. Keep the caller's permissions for
+    # everything created by the service. mktemp still protects the snapshot.
+    umask "$2"
+    case "$action" in
+        start)
+            if [ "$ENABLED" = 1 ] && _z2k_service_running; then
+                _z2k_disarm_stock_lighttpd
+                echo "zapret2 service already running"
+                return 0
+            fi
+            start "$state"
+            ;;
+        start_fw)
+            if [ "${Z2K_NDM_REPAIR:-0}" = 1 ]; then
+                _z2k_recovery_enabled && _z2k_service_running || return 0
+                start_fw "$state"
+            elif _z2k_service_running; then
+                start_fw "$state"
+            else
+                start_fw "$state" 1
+            fi
+            ;;
+        restart)
+            if [ -n "${Z2K_WATCHDOG_PIDFILE:-}" ]; then
+                _z2k_recovery_enabled || return 0
+                [ -n "${Z2K_WATCHDOG_PID:-}" ] || return 0
+                [ "$(cat "$Z2K_WATCHDOG_PIDFILE" 2>/dev/null)" = "$Z2K_WATCHDOG_PID" ] || return 0
+            fi
+            case "${Z2K_RESTART_IF_RUNNING:-}" in
+                1) _z2k_recovery_enabled && _z2k_service_running || return 3 ;;
+                0)
+                    _z2k_recovery_enabled || return 3
+                    # A direct init stop leaves ENABLED alone, but cancels
+                    # retries even if the updater already read the marker.
+                    if ! _z2k_service_running; then
+                        for marker in "$pending" "$pending".*; do
+                            [ ! -d "$marker" ] || break
+                        done
+                        [ -d "$marker" ] || return 3
+                    fi
+                    ;;
+            esac
+            # Record the list updater's restart attempt after acquiring the lock.
+            if [ -n "${Z2K_LISTS_RESTART_PENDING:-}" ]; then
+                mkdir -m 700 "$Z2K_LISTS_RESTART_PENDING" || return 1
+            fi
+            restart "$state"
+            ;;
+        stop)
+            stop "$state" || return 1
+            # Internal restart calls stop() directly and keeps its retry.
+            for marker in "$pending" "$pending".*; do
+                [ ! -d "$marker" ] || rmdir "$marker" || return 1
+            done
+            ;;
+        stop_fw|restart_fw)
+            "$action" "$state"
+            ;;
+        start_daemons|stop_daemons|restart_daemons)
+            "$action"
+            ;;
+    esac
 }
 
 status()
@@ -4270,35 +4374,11 @@ case "$1" in
 esac
 
 case "$1" in
-    start)
-        start
-        ;;
-    stop)
-        stop
-        ;;
-    restart)
-        restart
+    start|stop|restart|start_fw|stop_fw|restart_fw|start_daemons|stop_daemons|restart_daemons)
+        _z2k_conntrack_locked _z2k_service_action "$1" "$(umask)"
         ;;
     status)
         status
-        ;;
-    start_fw)
-        start_fw
-        ;;
-    stop_fw)
-        stop_fw
-        ;;
-    restart_fw)
-        restart_fw
-        ;;
-    start_daemons)
-        start_daemons
-        ;;
-    stop_daemons)
-        stop_daemons
-        ;;
-    restart_daemons)
-        restart_daemons
         ;;
     reload_ifsets)
         reload_ifsets

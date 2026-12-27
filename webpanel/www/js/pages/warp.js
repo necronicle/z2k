@@ -441,7 +441,8 @@ async function warpGameToggle(box) {
   try {
     await apiPost("/warp/games/toggle", { name: name, value: wanted });
   } catch (e) {
-    box.checked = !box.checked;   // revert: the server did not accept it
+    if (e.saved) await loadWarpGames();
+    else box.checked = !box.checked;
     toastErr("Ошибка: ", e);
     box.disabled = false;
     return;
@@ -835,7 +836,8 @@ async function warpExcludeSave() {
     loadWarpExclude();
     loadWarpStatus();
   } catch (e) {
-    toastErr("Не сохранилось: ", e);
+    if (e.saved) loadWarpExclude();
+    toastErr(e.saved ? "" : "Не сохранилось: ", e);
   } finally {
     btn.disabled = false;
   }
@@ -952,7 +954,8 @@ async function warpOwnToggle(box) {
   try {
     await apiPost("/warp/list/toggle", { name, value: wanted });
   } catch (e) {
-    box.checked = !box.checked;
+    if (e.saved) await loadWarpLists();
+    else box.checked = !box.checked;
     toastErr("Ошибка: ", e);
     box.disabled = false;
     return;
@@ -1013,6 +1016,10 @@ async function warpEditorSave() {
     loadWarpLists();
     loadWarpStatus();
   } catch (e) {
+    if (e.saved) {
+      card.dataset.mode = "replace";
+      loadWarpLists();
+    }
     toastErr("Ошибка: ", e);
   } finally {
     btn.disabled = false;
@@ -1085,6 +1092,7 @@ async function warpImport(e) {
     loadWarpLists();
     loadWarpStatus();
   } catch (err) {
+    if (err.saved) loadWarpLists();
     toast("Ошибка импорта: " + errMsg(err), "bad");
   } finally {
     if (btn) btn.disabled = false;
@@ -1118,6 +1126,11 @@ async function warpDelete(name) {
     loadWarpLists();
     loadWarpStatus();
   } catch (e) {
+    if (e.saved) {
+      const card = document.getElementById("warp-editor-card");
+      if (card && card.dataset.name === name) card.hidden = true;
+      loadWarpLists();
+    }
     toastErr("Ошибка: ", e);
   }
 }

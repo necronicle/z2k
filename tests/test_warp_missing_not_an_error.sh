@@ -99,7 +99,16 @@ case "$1" in
     start) rm -f "$SB/stopped" ;;
     stop) touch "$SB/stopped" ;;
     restart)
+        if [ -n "${Z2K_RESTART_IF_RUNNING:-}" ]; then
+            grep -qx ENABLED=0 "$SB/opt/zapret2/config" 2>/dev/null && exit 3
+            [ "$Z2K_RESTART_IF_RUNNING" != 1 ] || [ ! -f "$SB/stopped" ] || exit 3
+            mkdir "$Z2K_LISTS_RESTART_PENDING" || exit 1
+        fi
         echo restart >> "$SB/restarted"
+        if [ -f "$SB/publish-during-restart" ]; then
+            rm "$SB/publish-during-restart"
+            ZAPRET2_DIR="$SB/opt/zapret2" sh "$SB/opt/zapret2/z2k-geosite.sh" fetch --report || exit 1
+        fi
         if [ -f "$SB/silent-failure" ]; then
             touch "$SB/stopped"
             exit 0
@@ -317,6 +326,142 @@ printf '3\n' | ow_cli menu >/dev/null
 assert_eq "OpenWrt: остановка из меню отменяет повтор" yes "$([ ! -d "$PENDING" ] && [ -f "$SB/stopped" ] && echo yes)"
 printf '2\n' | ow_cli menu >/dev/null
 assert_eq "OpenWrt: запуск из меню восстанавливает ENABLED" ENABLED=1 "$(cat "$ZAPRET2_DIR/config")"
+
+# The real geosite writer can publish before it emits --report. The same ETag
+# and an existing .asset prevent the next run from publishing the list again.
+export GEO_RKN="$ZAPRET2_DIR/extra_strats/TCP/RKN/List.txt"
+export REAL_MV
+REAL_MV=$(command -v mv)
+sed -e 's|^TMP_DIR=.*|TMP_DIR="$SB/geosite.$$"|' \
+    -e 's|/opt/etc/\.z2k-instagram-purge-2026-05-28.done|$SB/purge.done|' \
+    "$SCRIPT_DIR/files/z2k-geosite.sh" > "$ZAPRET2_DIR/z2k-geosite.sh"
+geo_extra="$ZAPRET2_DIR/extra_strats"
+mkdir -p "$geo_extra/TCP/RKN" "$geo_extra/TCP/YT" "$geo_extra/UDP/YT" "$geo_extra/TCP/YT_GV"
+printf 'previous.example\n' > "$GEO_RKN"
+printf 'ru-blocked.txt\n' > "$GEO_RKN.asset"
+printf 'googlevideo.com\n' > "$geo_extra/TCP/YT_GV/List.txt"
+for list in TCP/YT/List.txt UDP/YT/List.txt; do
+    printf 'youtube.com\naccounts.youtube.com\noauth2.googleapis.com\n' > "$geo_extra/$list"
+    printf 'youtube.txt\n' > "$geo_extra/$list.asset"
+done
+for list in TCP/RKN/Discord.txt TCP_Discord.txt; do
+    printf 'discord.com\n' > "$geo_extra/$list"
+    printf 'discord.txt\n' > "$geo_extra/$list.asset"
+done
+cat > "$SB/bin/curl" <<'EOF'
+#!/bin/sh
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        -o) out=$2; shift ;;
+        --etag-compare) compare=$2; shift ;;
+        --etag-save) save=$2; shift ;;
+        https://*) url=$1 ;;
+    esac
+    shift
+done
+version=$(cat "$SB/geo-version")
+if [ "${url##*/}" = ru-blocked.txt ] && [ "$(cat "$compare" 2>/dev/null)" != "$version" ]; then
+    printf '%s.example\n' "$version" > "$out"
+    printf '%s\n' "$version" > "$save"
+    printf '200 0.01'
+else
+    printf '304 0.01'
+fi
+EOF
+cat > "$SB/bin/mv" <<'EOF'
+#!/bin/sh
+for dest do :; done
+if [ "$dest" = "$GEO_RKN" ] && [ -f "$SB/pause-before-mv" ]; then
+    touch "$SB/waiting-for-mv"
+    read -r release < "$SB/resume-mv"
+fi
+"$REAL_MV" "$@" || exit 1
+if [ "$dest" = "$GEO_RKN" ] && [ -f "$SB/abort-geosite" ]; then
+    rm "$SB/abort-geosite"
+    kill -KILL "$PPID"
+fi
+EOF
+chmod +x "$SB/bin/curl" "$SB/bin/mv"
+cp "$CF_LIST" "$SB/cf-upstream"
+
+interrupt_after_geosite() (
+    z2k_fetch() {
+        [ "$1" != https://www.cloudflare.com/ips-v4 ] || exit 143
+        return 1
+    }
+    Z2K_PLATFORM=openwrt main
+)
+
+before_retry=$(restarts)
+echo before-report > "$SB/geo-version"
+touch "$SB/abort-geosite"
+interrupt_after_geosite >/dev/null 2>&1
+assert_eq "обрыв до отчёта: код остановленного обновлятора" 143 "$?"
+assert_eq "обрыв до отчёта: настоящий geosite успел опубликовать список" before-report.example "$(cat "$GEO_RKN")"
+assert_eq "обрыв до отчёта: текущий прогон не дошёл до рестарта" "$before_retry" "$(restarts)"
+Z2K_PLATFORM=openwrt main >/dev/null 2>&1
+assert_eq "после обрыва до отчёта ответ 304 применяет список" "$((before_retry + 1))" "$(restarts)"
+Z2K_PLATFORM=openwrt main >/dev/null 2>&1
+assert_eq "применённый список не вызывает новый рестарт при 304" "$((before_retry + 1))" "$(restarts)"
+
+before_retry=$(restarts)
+echo after-report > "$SB/geo-version"
+interrupt_after_geosite >/dev/null 2>&1
+assert_eq "обрыв после отчёта: опубликована новая версия" after-report.example "$(cat "$GEO_RKN")"
+Z2K_PLATFORM=openwrt main >/dev/null 2>&1
+assert_eq "после обрыва за отчётом ответ 304 применяет список" "$((before_retry + 1))" "$(restarts)"
+
+before_retry=$(restarts)
+echo cli-stop > "$SB/geo-version"
+interrupt_after_geosite >/dev/null 2>&1
+ow_cli stop
+Z2K_PLATFORM=openwrt main >/dev/null 2>&1
+assert_eq "CLI stop до обработки 304 оставляет службу остановленной" "$before_retry" "$(restarts)"
+assert_eq "после 304 движок отсутствует" yes "$([ -f "$SB/stopped" ] && echo yes)"
+ow_cli start
+
+before_retry=$(restarts)
+printf '3.3.3.0/24\n' >> "$SB/cf-upstream"
+(
+    update_warp_game_list() { exit 143; }
+    Z2K_PLATFORM=openwrt main
+) >/dev/null 2>&1
+assert_eq "обрыв перед рестартом: список Cloudflare опубликован" 3.3.3.0/24 "$(tail -n 1 "$CF_LIST")"
+Z2K_PLATFORM=openwrt main >/dev/null 2>&1
+assert_eq "неизменившийся список Cloudflare применяется после обрыва" "$((before_retry + 1))" "$(restarts)"
+
+before_retry=$(restarts)
+echo during-restart > "$SB/geo-version"
+touch "$SB/publish-during-restart"
+Z2K_PLATFORM=openwrt restart_for_updated_lists 1 >/dev/null 2>&1
+assert_eq "новая версия опубликована во время старого рестарта" during-restart.example "$(cat "$GEO_RKN")"
+Z2K_PLATFORM=openwrt main >/dev/null 2>&1
+assert_eq "старый рестарт не снимает новую публикацию" "$((before_retry + 2))" "$(restarts)"
+
+before_retry=$(restarts)
+echo delayed-mv > "$SB/geo-version"
+mkfifo "$SB/resume-mv"
+touch "$SB/pause-before-mv"
+(
+    export ZAPRET2_DIR
+    exec sh "$ZAPRET2_DIR/z2k-geosite.sh" fetch --report
+) >"$SB/delayed-report" 2>&1 &
+geosite_pid=$!
+for n in 1 2 3 4 5; do
+    [ ! -f "$SB/waiting-for-mv" ] || break
+    sleep 1
+done
+if [ -f "$SB/waiting-for-mv" ]; then
+    Z2K_PLATFORM=openwrt restart_for_updated_lists 1 >/dev/null 2>&1
+    printf 'continue\n' > "$SB/resume-mv"
+    wait "$geosite_pid"
+    Z2K_PLATFORM=openwrt main >/dev/null 2>&1
+    assert_eq "запись до mv не подтверждается предыдущим рестартом" "$((before_retry + 2))" "$(restarts)"
+else
+    kill "$geosite_pid" 2>/dev/null || :
+    assert_eq "geosite дошёл до барьера перед mv" yes no
+fi
+rm -f "$SB/pause-before-mv"
 
 # Тот же результат фильтрации не требует записи даже при изменениях сырого списка.
 GAME="$ZAPRET2_DIR/lists/warp/games/Steam.txt"

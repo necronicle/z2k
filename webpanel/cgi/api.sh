@@ -122,13 +122,14 @@ au_schedule_json() {
 }
 
 json_fail() {
-    # usage: json_fail <http-status-line> <msg>
+    # usage: json_fail <http-status-line> <msg> [saved]
     local status="$1" msg="$2"
     printf 'Status: %s\r\n' "$status"
     printf 'Content-Type: application/json; charset=utf-8\r\n'
     printf 'Cache-Control: no-store\r\n\r\n'
     printf '{"ok":false,"error":'
     json_string "$msg"
+    [ "${3:-}" != saved ] || printf ',"saved":true,"applied":false'
     printf '}\n'
     exit 0
 }
@@ -872,7 +873,9 @@ EOF_FLAGS
         fi
         _err_f="/tmp/z2k-wexcl-err.$$"
         result=$(read_body_raw | warp_exclude_save 2>"$_err_f") || {
+            w_rc=$?
             _err=$(cat "$_err_f" 2>/dev/null); rm -f "$_err_f"
+            [ "$w_rc" != 5 ] || json_fail "500 Internal Server Error" "Исключения сохранены, но WARP не применил изменения" saved
             json_fail "400 Bad Request" "${_err:-save failed}"
         }
         rm -f "$_err_f"
@@ -1060,7 +1063,7 @@ EOF_FLAGS
         _err=$(warp_game_toggle "$g_name" "$g_val" 2>&1) || json_fail "400 Bad Request" "${_err:-toggle failed}"
         # Same live-apply path the list editor uses: the set is rebuilt on the
         # spot, so a switch takes effect without a restart.
-        warp_ipset_reload_if_enabled || json_fail "500 Internal Server Error" "Выбор сохранён, но WARP не применил изменения"
+        warp_ipset_reload_if_enabled || json_fail "500 Internal Server Error" "Выбор сохранён, но WARP не применил изменения" saved
         json_header
         printf '{"ok":true,"name":'; json_string "$g_name"
         printf ',"enabled":%s}\n' "$g_val"
@@ -1127,7 +1130,7 @@ EOF_FLAGS
         result=$(read_body_raw | warp_list_save "$w_name" "$w_mode" 2>"$_err_f") || {
             w_rc=$?
             _err=$(cat "$_err_f" 2>/dev/null); rm -f "$_err_f"
-            [ "$w_rc" != 5 ] || json_fail "500 Internal Server Error" "Список сохранён, но WARP не применил изменения"
+            [ "$w_rc" != 5 ] || json_fail "500 Internal Server Error" "Список сохранён, но WARP не применил изменения" saved
             json_fail "400 Bad Request" "${_err:-save failed}"
         }
         rm -f "$_err_f"
@@ -1157,7 +1160,7 @@ EOF_FLAGS
             *) json_fail "400 Bad Request" "value must be 0 or 1" ;;
         esac
         _err=$(warp_list_toggle "$l_name" "$l_val" 2>&1) || json_fail "400 Bad Request" "${_err:-toggle failed}"
-        warp_ipset_reload_if_enabled || json_fail "500 Internal Server Error" "Выбор сохранён, но WARP не применил изменения"
+        warp_ipset_reload_if_enabled || json_fail "500 Internal Server Error" "Выбор сохранён, но WARP не применил изменения" saved
         json_header
         printf '{"ok":true,"name":'; json_string "$l_name"
         printf ',"on":%s}\n' "$l_val"
@@ -1169,7 +1172,7 @@ EOF_FLAGS
         w_name=$(form_value "$body" "name")
         [ -z "$w_name" ] && json_fail "400 Bad Request" "name required"
         warp_list_delete "$w_name" || {
-            [ "$?" != 5 ] || json_fail "500 Internal Server Error" "Список удалён, но WARP не применил изменения"
+            [ "$?" != 5 ] || json_fail "500 Internal Server Error" "Список удалён, но WARP не применил изменения" saved
             json_fail "400 Bad Request" "Не удалось удалить список"
         }
         json_ok

@@ -331,6 +331,28 @@ before_pid=$(pidof nfqws2)
 apply_lists 1
 queued
 [ "$(pidof nfqws2)" != "$before_pid" ] || fail 'list reload skipped after CLI start'
+step "interrupted list update before restart"
+publish_test_list() (
+    Z2K_UL_SOURCE_ONLY=1
+    . "$z/z2k-update-lists.sh"
+    candidate=$(mktemp "$z/lists/.test-list.XXXXXX")
+    printf '%s\n' "$1" > "$candidate"
+    publish_updated_list "$candidate" "$z/lists/.test-list"
+)
+before_pid=$(pidof nfqws2)
+publish_test_list first
+apply_lists 0
+queued || fail 'queue unavailable after publishing lists'
+[ "$(pidof nfqws2)" != "$before_pid" ] || fail 'no restart after interrupted publication'
+publish_test_list second
+z2k stop
+apply_lists 0
+wait_for absent queued
+absent /etc/init.d/z2k running engine
+absent nft list table inet z2k
+rm "$z/lists/.test-list"
+z2k start
+queued
 step "regenerate shared profiles"
 job toggle/category-discord-voice value=0
 wait_for status_is active
@@ -379,6 +401,50 @@ nft list set inet z2k wan4 | grep -q '"lo"'
 ip link del wan0
 [ "$(nft list table inet z2k | grep -c 'queue .*200')" = 8 ]
 nft list chain inet fixture preserved >/dev/null
+step "WAN hotplug concurrent with CLI stop"
+mv /bin/ubus /bin/ubus.real
+cat >/bin/ubus <<'EOF'
+#!/bin/sh
+if [ "${Z2K_TEST_PAUSE_HOTPLUG:-0}" = 1 ] && [ "$1 $2 $3" = 'call service list' ]; then
+    /bin/ubus.real "$@" || exit 1
+    touch /tmp/z2k-hotplug-checked
+    seconds=0
+    while [ ! -f /tmp/z2k-hotplug-continue ]; do
+        seconds=$((seconds + 1))
+        [ "$seconds" -lt 20 ] || exit 1
+        sleep 1
+    done
+    exit 0
+fi
+exec /bin/ubus.real "$@"
+EOF
+chmod +x /bin/ubus
+for action in ifup ifdown ifupdate; do
+    rm -f /tmp/z2k-hotplug-checked /tmp/z2k-hotplug-continue
+    ACTION="$action" INTERFACE=wan Z2K_TEST_PAUSE_HOTPLUG=1 sh /etc/hotplug.d/iface/97-z2k &
+    hotplug_pid=$!
+    wait_for test -f /tmp/z2k-hotplug-checked
+    # If hotplug did not take the service lock, force stop to finish before
+    # the hotplug handler consumes a successful procd running response.
+    if (exec 7>"$z/.service.lock"; busybox flock -n 7); then
+        z2k stop
+        touch /tmp/z2k-hotplug-continue
+    else
+        z2k stop &
+        stop_pid=$!
+        touch /tmp/z2k-hotplug-continue
+        wait "$stop_pid"
+    fi
+    wait "$hotplug_pid"
+    absent nft list table inet z2k || fail "hotplug $action restored nft rules after stop"
+    wait_for absent queued
+    absent /etc/init.d/z2k running engine
+    z2k start
+    queued || fail "queue missing on start after $action"
+    nft list set inet z2k wan4 | grep -q '"lo"'
+done
+mv /bin/ubus.real /bin/ubus
+rm -f /tmp/z2k-hotplug-checked /tmp/z2k-hotplug-continue
 step "netifd LAN and Telegram"
 ip link add lan0 type dummy
 ip link set lan0 up

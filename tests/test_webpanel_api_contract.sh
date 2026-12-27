@@ -492,6 +492,17 @@ assert_eq "данные сохранены для повтора" "8.8.8.8" "$(c
 printf 'name=custom&value=0' > "$SB/off"
 RAW=$(cgi POST /warp/list/toggle "" "$SB/off")
 assert_contains "ошибка применения переключателя" "500 Internal Server Error" "$RAW"
+assert_contains "выбор записан до ошибки применения" '"saved":true,"applied":false' "$RAW"
+mkdir -p "$WARP_LISTS_DIR/games"
+cp "$SB/routes" "$WARP_LISTS_DIR/games/Steam.txt"
+printf 'name=Steam&value=1' > "$SB/game-on"
+RAW=$(cgi POST /warp/games/toggle "" "$SB/game-on")
+assert_contains "игра сохранена при ошибке применения" '"saved":true,"applied":false' "$RAW"
+assert_eq "игра осталась включена" Steam "$(cat "$WARP_LISTS_DIR/.enabled")"
+RAW=$(cgi POST /warp/exclude/save "" "$SB/routes")
+assert_contains "ошибка применения исключений, а не разбора" "500 Internal Server Error" "$RAW"
+assert_contains "исключения сохранены" '"saved":true,"applied":false' "$RAW"
+assert_eq "файл исключений опубликован" "8.8.8.8" "$(cat "$WARP_LISTS_DIR/exclude.txt")"
 RAW=$(cgi POST /warp/list/delete "" "$SB/off")
 assert_contains "ошибка применения удаления" "500 Internal Server Error" "$RAW"
 printf 'mac=aa:bb:cc:dd:ee:ff&value=1\n' > "$SB/tg.body"

@@ -71,9 +71,9 @@ assert_eq "и молчит"                        ""         "$_out"
 
 # --- 4. Уборка подключена к обеим кнопкам -------------------------------------
 assert_eq "enable зовёт уборку" "1" \
-    "$(sed -n '/^warp_enable() {/,/^}/p' "$W" | grep -c 'warp_unpin_legacy')"
+    "$(sed -n '/^warp_enable_current() {/,/^}/p' "$W" | grep -c 'warp_unpin_legacy')"
 assert_eq "disable тоже"        "1" \
-    "$(sed -n '/^warp_disable() {/,/^}/p' "$W" | grep -c 'warp_unpin_legacy')"
+    "$(sed -n '/^warp_disable_cleanup() {/,/^}/p' "$W" | grep -c 'warp_unpin_legacy')"
 
 printf '\nPASSED: %d\nFAILED: %d\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

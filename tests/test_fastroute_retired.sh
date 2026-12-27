@@ -58,7 +58,7 @@ run() {
         FNS="$FNS" TUNE_FN="$2" D2KD_RUNNING="${3:-0}" "$TEST_SH" -c '
         pidof() { [ "$1" = d2kd ] && [ "$D2KD_RUNNING" = 1 ] && echo 123; }
         . "$FNS"
-        "$TUNE_FN"
+        _z2k_conntrack_locked "$TUNE_FN"
     ' >"$TMP/out" 2>&1
 }
 
@@ -218,10 +218,13 @@ z2k_udp_masquerade_fix_stop() { :; }
 z2k_policy_connmark_stop() { :; }
 zapret_unapply_firewall() { :; }
 z2k_sweep_orphan_nfqueue() { :; }
-start() { z2k_conntrack_tune_start; }
+start() { z2k_conntrack_tune_start "$1"; }
 z2k_fracsleep_avail() { return 0; }
 usleep() { :; }
-case "$1" in start_fw) start ;; restart) restart ;; stop) stop ;; esac
+case "$1" in
+    start_fw) _z2k_conntrack_locked start ;;
+    restart|stop) _z2k_conntrack_locked "$1" ;;
+esac
 EOF
     } > "$_live.next"
     mv -f "$_live.next" "$_live" || _rc=1

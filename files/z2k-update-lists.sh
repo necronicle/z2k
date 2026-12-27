@@ -851,6 +851,29 @@ update_warp_game_list() {
 # ОСНОВНОЙ ПРОЦЕСС
 # ==============================================================================
 
+publish_updated_list() {
+    local candidate="$1" target="$2" change
+    change=$(mktemp -d "$ZAPRET2_DIR/.update-lists-changed.XXXXXXXXXX") || return 1
+    if ln -s "$candidate" "$change/source" && mv -f "$candidate" "$target"; then
+        return 0
+    fi
+    rm -f "$change/source"
+    rmdir "$change"
+    return 1
+}
+
+clear_applied_list_updates() {
+    local record failed=0
+    for record do
+        rm -f "$record/source" || failed=1
+        if [ -d "$record" ] && ! rmdir "$record" 2>/dev/null && [ -d "$record" ]; then
+            failed=1
+        fi
+    done
+    [ "$failed" = 0 ] || log_msg "FAIL: could not clear pending list reload"
+    return "$failed"
+}
+
 restart_for_updated_lists() {
     if [ "${Z2K_PLATFORM:-}" = openwrt ]; then
         ow_with_service_lock _restart_for_updated_lists "$1"
@@ -861,9 +884,26 @@ restart_for_updated_lists() {
 
 _restart_for_updated_lists() {
     local changed="$1" pending="${ZAPRET2_DIR}/.update-lists-restart-pending"
-    local running=0 disabled=0
+    local running=0 disabled=0 retry=0 record
 
-    if [ "$changed" = "0" ] && [ ! -d "$pending" ]; then
+    # Acknowledgement covers only this snapshot. A geosite fetch or Cloudflare
+    # update can publish during restart, without holding the service lock.
+    # A symlink whose candidate still exists belongs to an unfinished rename.
+    set --
+    for record in "$ZAPRET2_DIR"/.update-lists-changed.*; do
+        if [ -L "$record/source" ] && [ ! -e "$record/source" ] && [ -L "$record/source" ]; then
+            set -- "$@" "$record"
+        fi
+    done
+    # Older versions and OpenWrt use the fixed path. On Keenetic each attempt
+    # gets its own path so an older success cannot erase a newer failure.
+    for record in "$pending" "$pending".*; do
+        if [ -d "$record" ]; then
+            retry=1
+            set -- "$@" "$record"
+        fi
+    done
+    if [ "$changed" = "0" ] && [ "$#" = 0 ]; then
         log_msg "No changes detected"
         return 0
     fi
@@ -883,22 +923,54 @@ _restart_for_updated_lists() {
         running=1
     fi
 
-    if [ "$disabled" = "1" ] || { [ -x "$INIT_SCRIPT" ] && [ "$running" = "0" ] && [ ! -d "$pending" ]; }; then
+    if [ "$disabled" = "1" ] || { [ -x "$INIT_SCRIPT" ] && [ "$running" = "0" ] && [ "$retry" = 0 ]; }; then
         log_msg "Service is off; updated lists will be loaded at next start"
-        [ ! -d "$pending" ] || rmdir "$pending"
-        return $?
+        clear_applied_list_updates "$@"
+        return
     fi
 
-    # A failed restart can leave the service stopped. On the next run the
-    # lists already match the files on disk, so only this marker tells us to
-    # retry, even if the updater returned 304s and status reports stopped.
-    local failed=0
-    if [ ! -d "$pending" ] && ! mkdir "$pending"; then
+    if [ ! -x "$INIT_SCRIPT" ]; then
+        log_msg "FAIL: Service init script is unavailable"
+        return 1
+    fi
+    # Only an attempted restart can authorize recovery from a stopped state.
+    local new_pending="" rc=0
+    if [ "${Z2K_PLATFORM:-}" = openwrt ]; then
+        if [ ! -d "$pending" ]; then
+            mkdir "$pending" && new_pending="$pending"
+        else
+            new_pending="$pending"
+        fi
+    else
+        # Init creates this directory while holding its lifecycle lock.
+        # A concurrent updater must not acknowledge a queued attempt.
+        new_pending=$(mktemp -u "$pending.XXXXXXXXXX")
+    fi
+    if [ -z "$new_pending" ]; then
         log_msg "FAIL: could not save pending list reload"
-        failed=1
+        return 1
     fi
     log_msg "Restarting service to load updated lists..."
-    if [ ! -x "$INIT_SCRIPT" ] || ! "$INIT_SCRIPT" restart >>"$LOG_FILE" 2>&1; then
+    if [ "${Z2K_PLATFORM:-}" = openwrt ]; then
+        "$INIT_SCRIPT" restart >>"$LOG_FILE" 2>&1 || rc=$?
+    else
+        Z2K_RESTART_IF_RUNNING=$((1 - retry)) Z2K_LISTS_RESTART_PENDING="$new_pending" \
+            "$INIT_SCRIPT" restart >>"$LOG_FILE" 2>&1 || rc=$?
+        if [ "$rc" = 3 ]; then
+            log_msg "Service is off; updated lists will be loaded at next start"
+            clear_applied_list_updates "$@" "$new_pending"
+            return
+        fi
+    fi
+    if [ -d "$new_pending" ]; then
+        # The new attempt supersedes older retries, including when it fails.
+        # Keep every publication until engine readiness is confirmed below.
+        for record do
+            [ "$record" != "$new_pending" ] || continue
+            case "$record" in "$pending"|"$pending".*) rmdir "$record" 2>/dev/null || : ;; esac
+        done
+    fi
+    if [ "$rc" != 0 ]; then
         log_msg "FAIL: Service restart failed"
         return 1
     fi
@@ -918,12 +990,8 @@ _restart_for_updated_lists() {
         log_msg "FAIL: service not running after restart"
         return 1
     fi
-    if [ -d "$pending" ] && ! rmdir "$pending"; then
-        log_msg "FAIL: could not clear pending list reload"
-        return 1
-    fi
+    clear_applied_list_updates "$@" "$new_pending" || return 1
     log_msg "Service restarted successfully"
-    return "$failed"
 }
 
 main() {
@@ -1036,12 +1104,11 @@ main() {
         fi
 
         mkdir -p "$(dirname "$dest")" 2>/dev/null
-        if [ -d "$dest" ] || ! mv -f "$tmp" "$dest"; then
+        if [ -d "$dest" ] || ! publish_updated_list "$tmp" "$dest"; then
             log_msg "FAIL: cf_cidrs_v4 mv tmp → dest failed"
             _etag_cleanup "$tmp"
             return 1
         fi
-        changed=1
         _etag_finalize "$tmp" "$dest" || { _etag_cleanup "$tmp"; return 1; }
         _etag_cleanup "$tmp"
         log_msg "OK: cf_cidrs_v4 updated ($total_lines lines)"

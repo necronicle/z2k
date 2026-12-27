@@ -41,6 +41,7 @@ UTILS="$HERE/lib/utils.sh"
 [ -f "$ACTIONS" ] || { printf '[FAIL] missing %s\n' "$ACTIONS"; exit 1; }
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/wpafix.XXXXXX") || exit 1
+export STRATEGY_CONFIG_LOCK="$TMP/strategy.lock"
 # Мусор в НАСТОЯЩЕМ /tmp: пути job_log и теней зашиты в обработчиках, подменить
 # их нечем, поэтому имена уникальны и снимаются здесь же.
 ORPH="/tmp/z2k-strat-shadow.wpafixold$$"
