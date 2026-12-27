@@ -24,19 +24,19 @@ extract_fn() {
 }
 FNS="$TMP/fns.sh"
 {
-    extract_fn _z2k_conntrack_locked "$INIT"; echo
-    extract_fn _z2k_conntrack_restore "$INIT"; echo
-    extract_fn _z2k_conntrack_apply "$INIT"; echo
-    extract_fn z2k_fastroute_retire_once "$INIT"; echo
-    extract_fn z2k_conntrack_tune_start  "$INIT"; echo
-    extract_fn z2k_conntrack_tune_stop   "$INIT"; echo
+    for fn in _z2k_conntrack_locked _z2k_conntrack_legacy_defaults _z2k_conntrack_legacy_active \
+              _z2k_conntrack_save _z2k_conntrack_restore _z2k_conntrack_apply _z2k_conntrack_unapply \
+              z2k_fastroute_retire_once z2k_conntrack_tune_start z2k_conntrack_tune_stop; do
+        extract_fn "$fn" "$INIT"
+        echo
+    done
 } > "$FNS"
 for f in z2k_fastroute_retire_once z2k_conntrack_tune_start z2k_conntrack_tune_stop; do
     grep -q "^$f()" "$FNS" && ok "extracted $f()" || no "extracted $f()" "a definition" "none"
 done
 
 mk_sysctl() {
-    rm -rf "$TMP/nf" "$TMP/z2k"; mkdir -p "$TMP/nf" "$TMP/z2k/state"
+    rm -rf "$TMP/nf" "$TMP/z2k" "$TMP/fw"; mkdir -p "$TMP/nf" "$TMP/z2k/state" "$TMP/fw"
     rm -f "$STATE"
     echo 0 > "$TMP/nf/nf_conntrack_tcp_be_liberal"
     echo 1 > "$TMP/nf/nf_conntrack_checksum"
@@ -54,7 +54,8 @@ run() {
     local hwdir="$TMP/hw_nat_absent"
     [ "$1" = "1" ] && { hwdir="$TMP/hw_nat"; mkdir -p "$hwdir"; }
     Z2K_NF_SYSCTL="$TMP/nf" Z2K_HWNAT_DIR="$hwdir" ZAPRET2_DIR="$TMP/z2k" \
-        Z2K_CONNTRACK_STATE="$STATE" FNS="$FNS" TUNE_FN="$2" D2KD_RUNNING="${3:-0}" "$TEST_SH" -c '
+        Z2K_FW_STATE="$TMP/fw" Z2K_CONNTRACK_STATE="$STATE" PIDDIR="$TMP/run" INIT_APPLY_FW=1 \
+        FNS="$FNS" TUNE_FN="$2" D2KD_RUNNING="${3:-0}" "$TEST_SH" -c '
         pidof() { [ "$1" = d2kd ] && [ "$D2KD_RUNNING" = 1 ] && echo 123; }
         . "$FNS"
         "$TUNE_FN"
@@ -111,6 +112,10 @@ run 0 z2k_conntrack_tune_start
 run 0 z2k_conntrack_tune_stop
 [ "$(conntrack_vals)" = '0 0 0 2' ] && [ ! -e "$STATE" ] && ok "stop вернул исходный снимок" \
     || no "stop вернул исходный снимок" '0 0 0 2 без снимка' "$(conntrack_vals)"
+printf '3\n' > "$TMP/nf/nf_conntrack_fastnat_xfrm"
+run 0 z2k_conntrack_tune_stop
+[ "$(conntrack_vals)" = '0 0 0 3' ] && [ ! -e "$STATE" ] && ok "повторный stop сохранил ручные настройки" \
+    || no "повторный stop" '0 0 0 3 без снимка' "$(conntrack_vals)"
 
 # Параллельный start_fw из NDM и планировщика используют один снимок.
 mk_sysctl 1
@@ -163,7 +168,91 @@ run 0 z2k_conntrack_tune_stop
 [ "$(conntrack_vals)" = '0 1 1 1' ] && [ ! -e "$STATE" ] && ok "повторный stop закончил восстановление" \
     || no "повторный stop" '0 1 1 1 без снимка' "$(conntrack_vals)"
 
-# 8. Ни тумблера, ни ключа, ни маршрута API больше нет.
+# 8. Апдейтер p-89.20 сначала заменяет init, затем вызывает restart новым
+# файлом. Рабочие значения остаются в ядре от старого start_fw.
+upgrade_case() { # <имя> <ключ firewall: 0|1> <d2kd: 0|1> <ранний start_fw: 0|1> <ожидание>
+    local _pid _rc=0 _live="$TMP/S99zapret2" _got
+    mk_sysctl 1
+    mkdir -p "$TMP/run" "$TMP/z2k/nfq2" "$TMP/binaries"
+    cp -L "$(command -v sleep)" "$TMP/binaries/sleep" || return 1
+    ln -sf "$TMP/binaries/sleep" "$TMP/z2k/nfq2/nfqws2" || return 1
+    "$TMP/binaries/sleep" 30 & _pid=$!
+    printf '%s\n' "$_pid" > "$TMP/run/nfqws2_1.pid"
+    if [ "$2" = 1 ]; then printf '%s\n' 'hash|eth0|' > "$TMP/fw/key"; fi
+
+    # Минимальный runtime-эффект старого init. Для разовой проверки можно
+    # передать исходник p-89.20 и выполнить его реальный z2k_conntrack_tune_start.
+    if [ -n "${Z2K_TEST_LEGACY_INIT:-}" ]; then
+        extract_fn z2k_fastroute_retire_once "$Z2K_TEST_LEGACY_INIT" > "$_live"
+        extract_fn z2k_conntrack_tune_start "$Z2K_TEST_LEGACY_INIT" >> "$_live"
+        printf '\nz2k_conntrack_tune_start\n' >> "$_live"
+    else
+        cat > "$_live" <<'EOF'
+printf '1\n' > "$Z2K_NF_SYSCTL/nf_conntrack_tcp_be_liberal"
+for key in checksum fastnat fastnat_xfrm; do
+    printf '0\n' > "$Z2K_NF_SYSCTL/nf_conntrack_$key"
+done
+EOF
+    fi
+    Z2K_NF_SYSCTL="$TMP/nf" ZAPRET2_DIR="$TMP/z2k" "$TEST_SH" "$_live" start_fw || _rc=1
+    [ "$(conntrack_vals)" = '1 0 0 0' ] && [ ! -e "$STATE" ] || _rc=1
+
+    if [ "${6:-}" = reset ]; then echo 1 > "$TMP/nf/nf_conntrack_fastnat"; fi
+
+    # Выполняем функции из нового init. Изолируем установку правил и запуск
+    # движка, но оставляем настоящие порядок stop/restart и очистку PID-файла.
+    {
+        cat "$FNS"
+        for fn in stop_fw stop restart; do extract_fn "$fn" "$INIT"; done
+        cat <<'EOF'
+pidof() { [ "$1" = d2kd ] && [ "$D2KD_RUNNING" = 1 ] && echo 123; }
+stop_daemons() { rm -f "$PIDDIR/nfqws2_1.pid"; }
+linux_fwtype() { :; }
+traffic_debug_tcpdump_stop() { :; }
+sync_autohostlist_to_rkn() { :; }
+z2k_gvsub_stop() { :; }
+z2k_rst_filter_purge() { :; }
+z2k_connmark_init() { :; }
+z2k_gvsub_fw_stop() { :; }
+z2k_udp_masquerade_fix_stop() { :; }
+z2k_policy_connmark_stop() { :; }
+zapret_unapply_firewall() { :; }
+z2k_sweep_orphan_nfqueue() { :; }
+start() { z2k_conntrack_tune_start; }
+z2k_fracsleep_avail() { return 0; }
+usleep() { :; }
+case "$1" in start_fw) start ;; restart) restart ;; stop) stop ;; esac
+EOF
+    } > "$_live.next"
+    mv -f "$_live.next" "$_live" || _rc=1
+    (
+        export Z2K_NF_SYSCTL="$TMP/nf" Z2K_HWNAT_DIR="$TMP/hw_nat" ZAPRET2_DIR="$TMP/z2k"
+        export Z2K_FW_STATE="$TMP/fw" Z2K_CONNTRACK_STATE="$STATE" PIDDIR="$TMP/run"
+        export INIT_APPLY_FW=1 D2KD_RUNNING="$3"
+        [ "$4" != 1 ] || "$TEST_SH" "$_live" start_fw || exit 1
+        "$TEST_SH" "$_live" restart && [ "$(conntrack_vals)" = '1 0 0 0' ] \
+            && "$TEST_SH" "$_live" stop
+    ) > "$TMP/upgrade.out" 2>&1 || _rc=1
+    kill "$_pid" 2>/dev/null || :
+    wait "$_pid" 2>/dev/null || :
+    _got=$(conntrack_vals)
+    if [ "$_rc" = 0 ] && [ "$_got" = "$5" ] && [ ! -e "$STATE" ] && [ ! -e "$TMP/fw/key" ]; then
+        ok "$1: после нового restart последующий stop восстановил conntrack"
+    else
+        no "$1 (rc=$_rc)" "$5 без снимка и ключа" "$_got"
+        cat "$TMP/upgrade.out"
+    fi
+}
+if [ -d /proc/self ]; then
+    upgrade_case 'p-89.20 без снимка firewall' 0 0 0 '0 1 1 1' || no "стенд перехода" "готов" "сбой"
+    upgrade_case 'p-89.20 после сброса FastNAT прошивкой' 0 0 0 '0 1 1 1' reset || no "стенд перехода" "готов" "сбой"
+    upgrade_case 'p-89.20 и d2kd' 1 1 0 '0 1 0 1' || no "стенд перехода" "готов" "сбой"
+    upgrade_case 'p-89.20 и NDM до restart' 1 0 1 '0 1 1 1' || no "стенд перехода" "готов" "сбой"
+else
+    printf '[SKIP] переход p-89.20 требует Linux procfs\n'
+fi
+
+# 9. Ни тумблера, ни ключа, ни маршрута API больше нет.
 for f in webpanel/cgi/actions.sh webpanel/cgi/api.sh webpanel/www/js/pages/toggles.js lib/config_official.sh files/S99zapret2.new files/z2k-diag.sh; do
     n=$(grep -c 'Z2K_FASTROUTE_OFF\|toggle_fastroute\|toggle/fastroute\|fastroute_snapshot' "$HERE/$f")
     [ "$n" = 0 ] && ok "$f: следов тумблера нет" || no "$f: следы тумблера" 0 "$n"

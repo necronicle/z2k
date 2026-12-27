@@ -176,6 +176,10 @@ _z2k_conntrack_locked() (
     "$@" "$_state"
 )
 
+_z2k_conntrack_legacy_defaults() {
+    printf '%s\n' tcp_be_liberal=0 checksum=1 fastnat=1 fastnat_xfrm=1
+}
+
 _z2k_conntrack_restore() {
     local _legacy="$1" _state="$2" _d="${Z2K_NF_SYSCTL:-/proc/sys/net/netfilter}"
     local _saved _key _value _rc=0 _d2k=0 _snapshot=0
@@ -183,10 +187,7 @@ _z2k_conntrack_restore() {
         _saved=$(cat "$_state") || return 1
         _snapshot=1
     elif [ "$_legacy" = 1 ]; then
-        _saved='tcp_be_liberal=0
-checksum=1
-fastnat=1
-fastnat_xfrm=1'
+        _saved=$(_z2k_conntrack_legacy_defaults)
     else
         return 0
     fi

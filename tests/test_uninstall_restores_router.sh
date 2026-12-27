@@ -42,6 +42,7 @@ same_copies() { # <имя блока> <файл...>
 same_copies restore_stock_lighttpd "$INSTALL" "$WEBPANEL" "$PANEL_UN" "$CLEANUP"
 same_copies remove_our_ip_hosts "$INSTALL" "$CLEANUP"
 same_copies conntrack_snapshot "$INIT" "$INSTALL" "$CLEANUP"
+same_copies conntrack_upgrade "$INIT" "$INSTALL"
 same_copies restore_kernel_tuning "$INSTALL" "$CLEANUP"
 same_copies warp_routing_sweep "$INSTALL" "$CLEANUP"
 same_copies warp_finish "$INSTALL" "$CLEANUP"

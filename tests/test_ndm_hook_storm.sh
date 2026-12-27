@@ -151,5 +151,18 @@ _i=0; while [ ! -s "$GOT" ] && [ "$_i" -lt 30 ]; do sleep 1; _i=$((_i+1)); done
 [ -s "$GOT" ] && ok "служба подмены получает SIGHUP сразу (замок занят, settle 5 с)" || no "gvsub HUP" "hup" "none"
 kill "$GV" 2>/dev/null; rm -f "$TMP/gvsub.pid"; rm -rf "$LOCK"
 
+# Подмена sleep делает остановку между приёмом события и start_fw
+# детерминированной. Даже живой pid ещё не означает ENABLED=1.
+reset
+cat > "$BIN/sleep" <<'END'
+#!/bin/sh
+printf 'ENABLED=0\n' > "$ZAPRET_CONFIG"
+END
+chmod +x "$BIN/sleep"
+run_hook 1
+settle
+[ "$(count)" = 0 ] && grep -qx ENABLED=0 "$TMP/config" && ok "остановка во время settle отменяет start_fw" \
+    || no "остановка во время settle" 0 "$(count)"
+
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

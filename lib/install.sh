@@ -1429,6 +1429,12 @@ step_build_zapret2() {
     step_prefetch_hostlists || return 1
     z2k_retire_discovery || return 1
 
+    # После замены дерева /proc/<pid>/exe старого движка уже указывает
+    # на резервную копию. Распознаём активное legacy до первого mv.
+    local _old_init="${Z2K_INIT_SCRIPT:-${INIT_SCRIPT:-/opt/etc/init.d/S99zapret2}}"
+    if [ -r "$_old_init" ] && ! grep -q '^_z2k_conntrack_restore()' "$_old_init"; then
+        _z2k_conntrack_locked _z2k_conntrack_save 1 "$(_z2k_cfg_flag INIT_APPLY_FW)" || return 1
+    fi
 
     # Спасти настройки из недостроенной прошлой установки.
     #
@@ -3755,6 +3761,8 @@ nfq_rules_present() {
 
 run_start_fw() {   # $1 — метка для журнала
     local _t0 _t1 rc=0
+    # За время HOOK_SETTLE служба могла уже вернуть FastNAT и остановиться.
+    grep -q "^ENABLED=1" "$ZAPRET_CONFIG" 2>/dev/null && is_nfqws2_running || return 0
     _t0="$(date +%s 2>/dev/null || echo 0)"
     Z2K_NDM_REPAIR=1 "$INIT_SCRIPT" start_fw >/dev/null 2>&1 || rc=$?
     _t1="$(date +%s 2>/dev/null || echo 0)"
@@ -5422,6 +5430,10 @@ _z2k_conntrack_locked() (
     "$@" "$_state"
 )
 
+_z2k_conntrack_legacy_defaults() {
+    printf '%s\n' tcp_be_liberal=0 checksum=1 fastnat=1 fastnat_xfrm=1
+}
+
 _z2k_conntrack_restore() {
     local _legacy="$1" _state="$2" _d="${Z2K_NF_SYSCTL:-/proc/sys/net/netfilter}"
     local _saved _key _value _rc=0 _d2k=0 _snapshot=0
@@ -5429,10 +5441,7 @@ _z2k_conntrack_restore() {
         _saved=$(cat "$_state") || return 1
         _snapshot=1
     elif [ "$_legacy" = 1 ]; then
-        _saved='tcp_be_liberal=0
-checksum=1
-fastnat=1
-fastnat_xfrm=1'
+        _saved=$(_z2k_conntrack_legacy_defaults)
     else
         return 0
     fi
@@ -5464,6 +5473,66 @@ EOF
     [ "$_snapshot" = 0 ] || rm -f "$_state"
 }
 # z2k:shared:conntrack_snapshot:end
+
+# z2k:shared:conntrack_upgrade:begin
+# p-89.20 мог уже записать рабочие sysctl, когда апдейтер заменял S99
+# и вызывал restart новым скриптом. Старый снимок firewall доказывает,
+# что start_fw выполнялся. Без него сверяем свой живой PID и рабочие sysctl.
+_z2k_conntrack_legacy_active() {
+    [ -s "${Z2K_FW_STATE:-/var/run/z2k-fw-static}/key" ] && return 0
+    [ "$1" = 1 ] || return 1
+    local _d="${Z2K_NF_SYSCTL:-/proc/sys/net/netfilter}"
+    local _binary _pidfile _pid _exe= _key _expected _value _found=0
+    _binary=$(readlink -f "${NFQWS2:-${ZAPRET_BASE:-${ZAPRET2_DIR:-/opt/zapret2}}/nfq2/nfqws2}") || return 1
+    for _pidfile in "${PIDDIR:-/var/run}"/nfqws2_*.pid; do
+        [ -f "$_pidfile" ] || continue
+        _pid=$(cat "$_pidfile" 2>/dev/null) || continue
+        case "$_pid" in ''|0*|*[!0-9]*) continue ;; esac
+        _exe=$(readlink "/proc/$_pid/exe" 2>/dev/null) || continue
+        [ "${_exe% (deleted)}" = "$_binary" ] && break
+        _exe=
+    done
+    [ -n "$_exe" ] || return 1
+
+    for _key in tcp_be_liberal checksum fastnat fastnat_xfrm; do
+        [ -w "$_d/nf_conntrack_$_key" ] || continue
+        _expected=0
+        [ "$_key" != tcp_be_liberal ] || _expected=1
+        # NDM мог вернуть один из ускорителей в 1 до следующего тика.
+        # Остальные рабочие значения всё ещё принадлежат старой службе.
+        _value=$(cat "$_d/nf_conntrack_$_key") || return 1
+        case "$_value" in 0|1) ;; *) return 1 ;; esac
+        if [ "$_value" = "$_expected" ]; then _found=1; fi
+    done
+    [ "$_found" = 1 ]
+}
+
+# Старый init не сохранял настройки. Для работающего legacy используем
+# значения его stop; в остальных случаях читаем текущие значения ядра.
+_z2k_conntrack_save() {
+    local _legacy_only="$1" _apply_fw="$2" _state="$3"
+    local _d="${Z2K_NF_SYSCTL:-/proc/sys/net/netfilter}" _legacy=0
+    local _tmp _key _value
+    [ ! -e "$_state" ] || return 0
+    if _z2k_conntrack_legacy_active "$_apply_fw"; then
+        _legacy=1
+    elif [ "$_legacy_only" = 1 ]; then
+        return 0
+    fi
+    _tmp=$(mktemp "$_state.XXXXXX") || return 1
+    while IFS='=' read -r _key _value; do
+        [ -w "$_d/nf_conntrack_$_key" ] || continue
+        if [ "$_legacy" = 0 ]; then
+            _value=$(cat "$_d/nf_conntrack_$_key") || { rm -f "$_tmp"; return 1; }
+            case "${_value#-}" in ''|*[!0-9]*) rm -f "$_tmp"; return 1 ;; esac
+        fi
+        printf '%s=%s\n' "$_key" "$_value" >> "$_tmp" || { rm -f "$_tmp"; return 1; }
+    done <<EOF
+$(_z2k_conntrack_legacy_defaults)
+EOF
+    mv -f "$_tmp" "$_state" || { rm -f "$_tmp"; return 1; }
+}
+# z2k:shared:conntrack_upgrade:end
 
 # z2k:shared:restore_kernel_tuning:begin
 # Вызывается после снятия планировщика и хуков: если S99 stop не отработал,
