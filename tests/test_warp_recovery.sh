@@ -100,7 +100,7 @@ warp_register() {
 }
 case "$action" in
     enable) warp_enable "${2:-}" ;;
-    restart) warp_restart ;;
+    restart) pause_at restart before-lock; warp_restart ;;
     disable) touch "$SB/disable-entered"; warp_disable ;;
     selfheal) warp_selfheal ;;
 esac
@@ -155,6 +155,38 @@ off_after_ticks() {
     done
     eq "$context: замок отпущен" no "$(has tmp/op.lock)"
 }
+
+# Два реальных CGI уже приняли команды, но старое задание начинает
+# работу после нового. Проверяем запуск контроллера, а не только ответ JSON.
+transport_job() {
+    local body="client=order&seq=$1&value=$2"
+    printf '%s' "$body" | env ZAPRET2_DIR="$SB/z2k" CONFIG_FILE="$SB/z2k/config" \
+        STRATEGY_CONFIG_LOCK="$SB/config.lock" WARP_TRANSPORT_ORDERS="$SB/orders" \
+        WARP_SCRIPT="$SB/run" REQUEST_METHOD=POST PATH_INFO=/warp/transport \
+        HTTP_HOST=192.168.1.1 HTTP_X_Z2K_PANEL=1 CONTENT_LENGTH="${#body}" \
+        sh "$ROOT/webpanel/cgi/api.sh" | sed -n 's/.*"job":"\([0-9]*\)".*/\1/p'
+}
+job_result() {
+    local id="$1" i=0
+    [ -n "$id" ] || { echo missing; return; }
+    while [ ! -s "/tmp/z2k-job-$id.exit" ] && [ "$i" -lt 10 ]; do
+        i=$((i + 1))
+        sleep 1
+    done
+    cat "/tmp/z2k-job-$id.exit"
+    rm -f "/tmp/z2k-job-$id.log" "/tmp/z2k-job-$id.exit" "/tmp/z2k-job-$id.pid"
+}
+reset
+touch "$SB/hold-before-lock"
+older=$(transport_job 1 wg)
+await_file paused-before-lock
+newer=$(transport_job 2 h2)
+eq 'CGI: новый транспорт применён' 0 "$(job_result "$newer")"
+rm -f "$SB/hold-before-lock"
+eq 'CGI: отложенное задание уступает новому' 3 "$(job_result "$older")"
+eq 'CGI: движок остановлен только один раз' 1 "$(count stop)"
+eq 'CGI: движок запущен только один раз' 1 "$(count start)"
+eq 'CGI: в config остался MASQUE' Z2K_WARP_TRANSPORT=h2 "$(grep '^Z2K_WARP_TRANSPORT=' "$SB/z2k/config")"
 
 # TCP16 и панель используют один STRATEGY_CONFIG_LOCK.
 for holder in strategy tcp16 write; do

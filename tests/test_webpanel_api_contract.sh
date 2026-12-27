@@ -326,6 +326,7 @@ printf 'ENABLED=1\n' > "$CONFIG_FILE"
 printf "\n--- /warp/status: поля движка z2k-warpd; /warp/install|remove: job; /warp/devices ---\n"
 # Статус панель читает из status.json движка через z2k-warp.sh status — без проб.
 WARP_SCRIPT="$SB/warp-stub.sh"; export WARP_SCRIPT
+export WARP_TRANSPORT_ORDERS="$SB/transport.orders"
 cat > "$WARP_SCRIPT" <<'WSTUB'
 #!/bin/sh
 case "$1" in
@@ -393,13 +394,54 @@ printf 'ENABLED=1\nGAME_WARP_ENABLED=1\n' > "$CONFIG_FILE"
 OUT=$(cgi POST /warp/transport "" "$SB/tr.body" | cgi_body)
 assert_eq "warp/transport — у включённого WARP задача" "1" "$(jget "$OUT" '1 if d.get("job") else 0')"
 _jid=$(jget "$OUT" 'd.get("job","")'); JOB_IDS="$JOB_IDS $_jid"
-# Задача пишет тот же конфиг в фоне — дождаться её, иначе она перепишет файл
-# посреди следующих проверок.
+# Дождаться фонового перезапуска перед сменой флага в фикстуре.
 _w=0; while [ ! -f "/tmp/z2k-job-$_jid.exit" ] && [ "$_w" -lt 20 ]; do sleep 1; _w=$((_w + 1)); done
 printf 'ENABLED=1\nGAME_WARP_ENABLED=0\n' > "$CONFIG_FILE"
 OUT=$(cgi POST /warp/transport "" "$SB/tr.body" | cgi_body)
 assert_eq "warp/transport — у выключенного без задачи" "0" "$(jget "$OUT" '1 if d.get("job") else 0')"
 assert_eq "warp/transport — флаг записан" "1" "$(grep -c '^Z2K_WARP_TRANSPORT=wg$' "$CONFIG_FILE")"
+
+# Более ранний POST от той же страницы пришёл в CGI последним.
+for enabled in 0 1; do
+    printf 'ENABLED=1\nGAME_WARP_ENABLED=%s\n' "$enabled" > "$CONFIG_FILE"
+    printf 'client=page%s&seq=11&value=h2' "$enabled" > "$SB/tr.body"
+    OUT=$(cgi POST /warp/transport "" "$SB/tr.body" | cgi_body)
+    assert_eq "WARP=$enabled: команда принята" true "$(jget "$OUT" 'd["ok"]')"
+    _jid=$(jget "$OUT" 'd.get("job","")')
+    assert_eq "WARP=$enabled: задание только у включённого" "$enabled" "$([ -n "$_jid" ] && echo 1 || echo 0)"
+    if [ -n "$_jid" ]; then
+        JOB_IDS="$JOB_IDS $_jid"
+        _w=0; while [ ! -f "/tmp/z2k-job-$_jid.exit" ] && [ "$_w" -lt 20 ]; do sleep 1; _w=$((_w + 1)); done
+    fi
+    for seq in 9 11; do
+        printf 'client=page%s&seq=%s&value=wg' "$enabled" "$seq" > "$SB/tr.body"
+        OUT=$(cgi POST /warp/transport "" "$SB/tr.body" | cgi_body)
+        assert_eq "WARP=$enabled: запоздалый или повторный POST $seq без задачи" true \
+            "$(jget "$OUT" 'd.get("superseded",False) and "job" not in d')"
+        assert_eq "WARP=$enabled: сохранён последний выбор" 1 "$(grep -c '^Z2K_WARP_TRANSPORT=h2$' "$CONFIG_FILE")"
+    done
+done
+printf 'GAME_WARP_ENABLED=0\n' > "$CONFIG_FILE"
+printf 'client=other&seq=1&value=auto' > "$SB/tr.body"
+OUT=$(cgi POST /warp/transport "" "$SB/tr.body" | cgi_body)
+assert_eq "другая вкладка имеет независимую нумерацию" 1 "$(grep -c '^Z2K_WARP_TRANSPORT=auto$' "$CONFIG_FILE")"
+for params in 'client=x' 'seq=5' 'client=x&seq=0' 'client=x&seq=-4' 'client=../x&seq=1' 'client=x&seq=1000000000000000000'; do
+    printf 'value=wg&%s' "$params" > "$SB/tr.body"
+    assert_contains "некорректная версия $params" "400 Bad Request" "$(cgi POST /warp/transport "" "$SB/tr.body")"
+done
+assert_eq "плохой запрос не меняет выбор" 1 "$(grep -c '^Z2K_WARP_TRANSPORT=auto$' "$CONFIG_FILE")"
+
+# При ошибке публикации номера запроса конфиг не должен измениться.
+cat >> "$STUBDIR/actions.sh" <<'ORDER'
+mv() {
+    if [ "${3:-}" = "$WARP_TRANSPORT_ORDERS" ]; then return 1; fi
+    command mv "$@"
+}
+ORDER
+printf 'client=other&seq=2&value=wg' > "$SB/tr.body"
+assert_contains "ошибка публикации номера" "500 Internal Server Error" "$(cgi_stub POST /warp/transport "" "$SB/tr.body")"
+assert_eq "при отказе номер и выбор остались прежними" "other 1 auto" \
+    "$(head -1 "$WARP_TRANSPORT_ORDERS") $(sed -n 's/^Z2K_WARP_TRANSPORT=//p' "$CONFIG_FILE")"
 
 # Ключ WARP+: форма проверяется до файла и задачи; ключ не попадает ни в
 # строку команды задачи, ни в её лог, а временный файл удаляется.

@@ -617,6 +617,12 @@ wait_for dns_has i.ytimg.com 192.0.2.22
 [ -f /tmp/z2k-media/receipt ]
 [ -s /tmp/z2k-gv-ips.txt ]
 sh "$z/z2k-ytimg-refresh.sh" restore 192.0.2.22 -
+step "WARP transport order through the panel"
+api warp/transport -d 'value=h2&client=owtest&seq=11' | grep -q '"ok":true'
+api warp/transport -d 'value=wg&client=owtest&seq=9' | grep -q '"superseded":true'
+api warp/status | grep -q '"transport_mode":"h2"'
+grep -qx 'Z2K_WARP_TRANSPORT=h2' "$z/config"
+api warp/transport -d 'value=auto&client=owtest&seq=12' | grep -q '"ok":true'
 step "WARP local routing"
 echo '4102444800 02:00:00:00:00:01 192.168.77.8 Console *' > /tmp/dhcp.leases
 ip neigh replace 192.168.77.8 lladdr 02:00:00:00:00:01 nud permanent dev lan0

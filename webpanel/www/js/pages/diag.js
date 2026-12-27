@@ -1,5 +1,5 @@
 import { strategiesShell } from "./strategies.js";
-import { apiGet, apiGetText, apiPost, apiPostText, errHtml, errMsg, setUnauthorizedHandler, toastErr } from "../core/api.js";
+import { apiGet, apiGetText, apiPost, apiPostText, errHtml, errMsg, isRefusal, setUnauthorizedHandler, toastErr } from "../core/api.js";
 import { showLoginScreen } from "../core/auth.js";
 import { copyToClipboard } from "../core/clipboard.js";
 import { $app, escapeHtml, skeletonLines } from "../core/dom.js";
@@ -213,11 +213,20 @@ function mediaPanel() {
   }
   let running = false;
   let timer;
+  let statusVersion = 0;
+  let retryDelay = 1000;
+  let retryStatus = false;
+
+  function scheduleRefresh(delay) {
+    if (output.isConnected) timer = setTimeout(refresh, delay);
+  }
+
   async function refresh() {
     if (!output.isConnected) return;
+    const version = statusVersion;
     try {
       const data = await apiGet("/diag/media");
-      if (!output.isConnected) return;
+      if (!output.isConnected || version !== statusVersion) return;
       showMediaWarnings(data.mediaWarnings);
       running = data.running;
       button.disabled = false;
@@ -290,25 +299,47 @@ function mediaPanel() {
       details.hidden = !lines.length;
       status.textContent = summary;
       output.textContent = lines.join("\n") || "Проверка ещё не запускалась.";
-      clearTimeout(timer);
-      if (running) timer = setTimeout(refresh, 3000);
-    } catch (e) { status.textContent = errMsg(e); }
+      retryDelay = 1000;
+      retryStatus = false;
+      if (running) scheduleRefresh(3000);
+    } catch (e) {
+      if (!output.isConnected || version !== statusVersion) return;
+      status.textContent = errMsg(e);
+      if (!isRefusal(e)) {
+        scheduleRefresh(retryDelay);
+        retryDelay = Math.min(8000, retryDelay * 2);
+      } else if (button.disabled) {
+        retryStatus = true;
+        button.textContent = "Повторить чтение";
+        button.disabled = false;
+      }
+    }
   }
   document.getElementById("media-form").onsubmit = async event => {
     event.preventDefault();
-    if (button.disabled) return;
+    if (!output.isConnected || button.disabled) return;
+    if (retryStatus) {
+      button.disabled = true;
+      await refresh();
+      return;
+    }
     const host = domain.value.trim().toLowerCase();
     if (!running && one.checked && !host) {
       domain.focus();
       return;
     }
     button.disabled = true;
+    // Снимок до команды больше не может менять состояние кнопки и опроса.
+    statusVersion++;
+    clearTimeout(timer);
+    retryDelay = 1000;
     try {
       const action = running ? "stop" : one.checked ? "domain" : "start";
       await apiPost("/diag/media/" + action, action === "domain" ? {domain:host} : {});
-      clearTimeout(timer);
-      timer = setTimeout(refresh, 800);
-    } catch (e) { button.disabled = false; toastErr("Тестирование. ", e); }
+    } catch (e) {
+      if (output.isConnected) toastErr("Тестирование. ", e);
+    }
+    scheduleRefresh(800);
   };
   refresh();
 }

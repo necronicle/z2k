@@ -1024,21 +1024,45 @@ toggle_game_warp() {
     fi
 }
 
-# Транспорт WARP, выбранный в панели: auto | wg | h2. Флаг пишется всегда,
-# движок перезапускается только у включённого WARP. Код 2 от restart — не
-# ошибка: выбор сохранён, туннель на новом транспорте ещё поднимается, и
-# причина видна в статусе раздела (тот же контракт, что у toggle_game_warp).
-warp_transport_set() {
-    local mode="$1" rc
-    case "$mode" in
-        auto|wg|h2) ;;
-        *) echo "неизвестный транспорт: $mode" >&2; return 1 ;;
-    esac
-    set_flag "Z2K_WARP_TRANSPORT" "$mode" "$CONFIG_FILE" || return 1
-    if [ "$(read_flag "GAME_WARP_ENABLED" "$CONFIG_FILE" "0")" != "1" ] || [ ! -f "$WARP_SCRIPT" ]; then
-        echo "Сохранено. Применится при включении WARP."
-        return 0
+# Каждая загрузка панели нумерует выбор транспорта независимо. Храним
+# только 64 последних клиента в tmpfs. Первая строка — запрос, которому
+# ещё разрешено перезапустить движок. Старые панели не присылают номер.
+warp_transport_save() (
+    if ! command -v z2k_with_config_lock >/dev/null 2>&1; then
+        [ -r "$ZAPRET2_DIR/lib/utils.sh" ] || exit 1
+        . "$ZAPRET2_DIR/lib/utils.sh"
     fi
+    z2k_with_config_lock "$CONFIG_FILE" _warp_transport_save_locked "$@"
+)
+
+_warp_transport_save_locked() {
+    local mode="$1" client="$2" seq="$3" orders="$WARP_TRANSPORT_ORDERS" input tmp rc
+    [ ! -d "$orders" ] || return 1
+    input=$orders
+    [ -f "$input" ] || input=/dev/null
+    tmp=$(mktemp "$orders.XXXXXX") || return 1
+    # Временный файл публикуем до выхода из общей с set_flag блокировки.
+    # Запоздалый или повторный запрос не пишет конфиг и не запускает задачу.
+    LC_ALL=C awk -v client="$client" -v seq="$seq" '
+        BEGIN { print client, seq }
+        ("@" $1) == ("@" client) {
+            if (client != "-" && $2+0 >= seq+0) exit 3
+            next
+        }
+        ++kept < 64 { print }
+    ' "$input" > "$tmp" || { rc=$?; rm -f "$tmp"; return "$rc"; }
+    # Сначала фиксируем номер намерения. Если запись config не удастся,
+    # старый POST всё равно не вправе выполнить отменённый пользователем выбор.
+    mv -f "$tmp" "$orders" || { rm -f "$tmp"; return 1; }
+    set_flag "Z2K_WARP_TRANSPORT" "$mode" "$CONFIG_FILE" || return 1
+    read_flag GAME_WARP_ENABLED "$CONFIG_FILE" 0
+}
+
+# Фоновый процесс только применяет сохранённый выбор. Если более новый
+# запрос уже заменил его, контроллер вернёт 3 под блокировкой WARP.
+warp_transport_apply() {
+    local rc
+    if [ ! -f "$WARP_SCRIPT" ]; then echo "Движок WARP недоступен" >&2; return 1; fi
     sh "$WARP_SCRIPT" restart; rc=$?
     if [ "$rc" = "2" ]; then
         echo "Туннель на выбранном транспорте ещё не поднялся — причина в статусе раздела WARP. Движок продолжает попытки в фоне." >&2
@@ -3395,41 +3419,109 @@ file_mtime() {
     date -r "$1" +%s 2>/dev/null || echo 0
 }
 
-# Refresh /tmp manifest cache when older than TTL (or force=1).
-update_refresh_manifest() {
-    local force="${1:-0}" age now mtime url tmp
+_update_manifest_within_ttl() {
+    local now mtime
+    [ -s "$AU_MANIFEST_CACHE" ] || [ -f "$AU_MANIFEST_FAIL_STAMP" ] || return 1
     now=$(date +%s 2>/dev/null || echo 0)
-    if [ "$force" != "1" ]; then
-        if [ -s "$AU_MANIFEST_CACHE" ]; then
-            mtime=$(file_mtime "$AU_MANIFEST_CACHE")
-            age=$((now - mtime))
-            [ "$age" -lt "$AU_MANIFEST_CACHE_TTL" ] && return 0
-        fi
-        # Недавняя неудача — в сеть не идём вовсе. Ручная кнопка «проверить»
-        # (force=1) этот гейт минует: человек ждёт результата и знает, чего ждёт.
-        if [ -f "$AU_MANIFEST_FAIL_STAMP" ]; then
-            mtime=$(file_mtime "$AU_MANIFEST_FAIL_STAMP")
-            age=$((now - mtime))
-            if [ "$age" -lt "$AU_MANIFEST_FAIL_TTL" ]; then
-                [ -s "$AU_MANIFEST_CACHE" ] && return 0
-                return 1
-            fi
-        fi
+    if [ -s "$AU_MANIFEST_CACHE" ]; then
+        mtime=$(file_mtime "$AU_MANIFEST_CACHE")
+        [ "$((now - mtime))" -lt "$AU_MANIFEST_CACHE_TTL" ] && return 0
     fi
-    url="https://raw.githubusercontent.com/necronicle/z2k/z2k-enhanced/UPDATES.json"
-    # $$ в имени: mod_cgi выполняет запросы параллельно, общий temp двух
-    # одновременных проверок — это подмена тела на полпути.
-    tmp="${AU_MANIFEST_CACHE}.new.$$"
-    if _update_fetch_manifest "$url" "$tmp" && _update_manifest_sane "$tmp"; then
-        mv -f "$tmp" "$AU_MANIFEST_CACHE"
-        rm -f "$tmp.etag" "$AU_MANIFEST_FAIL_STAMP"
-        return 0
+    [ -f "$AU_MANIFEST_FAIL_STAMP" ] || return 1
+    mtime=$(file_mtime "$AU_MANIFEST_FAIL_STAMP")
+    [ "$((now - mtime))" -lt "$AU_MANIFEST_FAIL_TTL" ]
+}
+
+# PID и время старта различают владельца и процесс с переиспользованным PID.
+# Пустой ответ означает, что процесс завершился. Ошибка чтения сохраняет замок.
+_update_manifest_process_id() {
+    local pid="$1" stat IFS=' '
+    kill -0 "$pid" 2>/dev/null || return 0
+    if [ -d /proc/self ]; then
+        IFS= read -r stat 2>/dev/null < "/proc/$pid/stat" || return 1
+        # shellcheck disable=SC2086
+        set -- ${stat##*) }
+        [ "$#" -ge 20 ] || return 1
+        case "$1" in Z|X) return 0 ;; esac
+        printf '%s.%s\n' "$pid" "${20}"
+    else
+        stat=$(LC_ALL=C ps -p "$pid" -o state= -o lstart= 2>/dev/null) || return 1
+        # shellcheck disable=SC2086
+        set -- $stat
+        [ "$#" -ge 2 ] || return 1
+        case "$1" in Z*|X*) return 0 ;; esac
+        shift
+        IFS=_
+        printf '%s.%s\n' "$pid" "$*"
+    fi
+}
+
+_update_manifest_lock() {
+    local lock="$1" owner="$2" force="$3" entry pid active waited=0
+    local wait_limit=$((AU_MANIFEST_FETCH_TIMEOUT + 2))
+    while :; do
+        if mkdir "$lock" 2>/dev/null; then
+            if mkdir "$owner" 2>/dev/null; then
+                # Другой CGI мог убрать пустой каталог между двумя mkdir.
+                # В этом случае в критическую секцию входит только тот, кто
+                # увидел внутри один маркер, свой.
+                set -- "$lock"/*
+                [ "$#" -eq 1 ] && [ "$1" = "$owner" ] && return 0
+                rmdir "$owner" 2>/dev/null || :
+            fi
+        else
+            for entry in "$lock"/[0-9]*; do
+                [ -d "$entry" ] || continue
+                entry=${entry##*/}
+                pid=${entry%%.*}
+                case "$pid" in ''|0|*[!0-9]*) continue ;; esac
+                active=$(_update_manifest_process_id "$pid") || continue
+                [ "$active" = "$entry" ] || rmdir "$lock/$entry" 2>/dev/null || :
+            done
+        fi
+        # rmdir не снимет замок, пока внутри есть маркер живого владельца.
+        rmdir "$lock" 2>/dev/null || :
+        # Ожидающие GET могут читать готовый кэш без очереди за замком.
+        if [ "$force" != 1 ] && _update_manifest_within_ttl; then return 1; fi
+        [ "$waited" -lt "$wait_limit" ] || return 1
+        sleep 1
+        waited=$((waited + 1))
+    done
+}
+
+# CGI вызывает напрямую. Повторяем оба TTL под блокировкой, когда предыдущий
+# запрос уже опубликовал результат. POST /update/check минует TTL и получает 2,
+# если не смог начать проверку.
+update_refresh_manifest() {
+    local force="${1:-0}" lock="${AU_MANIFEST_CACHE}.lock" owner
+    if [ "$force" != 1 ] && _update_manifest_within_ttl; then
+        [ -s "$AU_MANIFEST_CACHE" ]
+        return
+    fi
+    if owner=$(_update_manifest_process_id "$$") && [ -n "$owner" ] &&
+       _update_manifest_lock "$lock" "$lock/$owner" "$force"; then
+        if [ "$force" = 1 ] || ! _update_manifest_within_ttl; then
+            _update_manifest_download || :
+        fi
+        rmdir "$lock/$owner" "$lock" 2>/dev/null || :
+    elif [ "$force" = 1 ]; then
+        return 2
+    fi
+    # При отказе или ожидании до таймаута остаётся последняя корректная копия.
+    [ -s "$AU_MANIFEST_CACHE" ]
+}
+
+_update_manifest_download() {
+    local url="https://raw.githubusercontent.com/necronicle/z2k/z2k-enhanced/UPDATES.json" tmp
+    # После смерти CGI его фоновый загрузчик ещё может писать во временный файл.
+    tmp=$(mktemp "${AU_MANIFEST_CACHE}.new.XXXXXX") || return 1
+    # Убираем старый отказ до публикации, чтобы даже при гибели CGI
+    # опубликованный свежий манифест не остался с прежним флагом ошибки.
+    if ! { _update_fetch_manifest "$url" "$tmp" && _update_manifest_sane "$tmp" &&
+           rm -f "$AU_MANIFEST_FAIL_STAMP" && mv -f "$tmp" "$AU_MANIFEST_CACHE"; }; then
+        : > "$AU_MANIFEST_FAIL_STAMP" 2>/dev/null
     fi
     rm -f "$tmp" "$tmp.etag"
-    : > "$AU_MANIFEST_FAIL_STAMP" 2>/dev/null
-    # Cache fallback — keep stale file if the fetch failed.
-    [ -s "$AU_MANIFEST_CACHE" ] && return 0
-    return 1
 }
 
 # Чем тянули манифест в последний раз: mirrors | curl | пусто (не пробовали).

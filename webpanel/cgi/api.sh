@@ -750,13 +750,32 @@ EOF_FLAGS
             auto|wg|h2) ;;
             *) json_fail "400 Bad Request" "value must be auto, wg or h2" ;;
         esac
-        if [ "$(read_flag "GAME_WARP_ENABLED" "$CONFIG_FILE" "0")" = "1" ]; then
-            job_id=$(svc_action_async "Переключаю транспорт WARP" "warp_transport_set ${val}")
+        client=$(form_value "$body" client)
+        seq=$(form_value "$body" seq)
+        if [ -z "$client$seq" ]; then
+            client=-
+            seq=$$
+        else
+            case "$client" in ''|*[!a-z0-9]*) json_fail "400 Bad Request" "bad client" ;; esac
+            case "$seq" in ''|0*|*[!0-9]*) json_fail "400 Bad Request" "bad seq" ;; esac
+            [ "${#client}" -le 32 ] && [ "${#seq}" -le 9 ] || json_fail "400 Bad Request" "bad order"
+        fi
+        export WARP_TRANSPORT_ORDERS="${WARP_TRANSPORT_ORDERS:-/tmp/z2k-warp-transport.orders}"
+        enabled=$(warp_transport_save "$val" "$client" "$seq") || {
+            if [ "$?" = 3 ]; then
+                json_header
+                printf '{"ok":true,"superseded":true}\n'
+                exit 0
+            fi
+            json_fail "500 Internal Server Error" "Не удалось сохранить транспорт WARP"
+        }
+        if [ "$enabled" = 1 ]; then
+            export Z2K_WARP_TRANSPORT_ORDER="$client $seq"
+            job_id=$(svc_action_async "Переключаю транспорт WARP" "warp_transport_apply")
             json_header
             printf '{"ok":true,"job":'; json_string "$job_id"; printf '}\n'
             exit 0
         fi
-        set_flag "Z2K_WARP_TRANSPORT" "$val" "$CONFIG_FILE" || json_fail "500 Internal Server Error" "save failed"
         json_ok
         ;;
 
@@ -1644,6 +1663,9 @@ EOF_FLAGS
 
     "POST /update/check")
         update_refresh_manifest 1 2>/dev/null
+        case "$?" in
+            2) json_fail "409 Conflict" "Проверка обновлений сейчас недоступна. Повтори запрос." ;;
+        esac
         installed=$(update_installed_tag)
         available=$(update_manifest_current)
         behind=$(update_behind_count "$installed")

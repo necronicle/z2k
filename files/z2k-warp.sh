@@ -228,8 +228,46 @@ warp_active_lists() {
     return 0
 }
 
+_warp_ipset_count_members() {
+    LC_ALL=C ipset list "$1" 2>/dev/null | awk '/^Members:/{m=1;next} m&&NF{n++} END{print n+0}'
+}
+
 warp_ipset_count() {
-    ipset list "$WARP_IPSET" 2>/dev/null | awk '/^Members:/{m=1;next} m&&NF{n++} END{print n+0}'
+    # Status passes the source set as well, so one request reads both headers.
+    local source="${1:-}" headers names counts='? ?' entries devices
+    if [ -n "$source" ]; then
+        set --
+    else
+        set -- "$WARP_IPSET"
+    fi
+    if headers=$(LC_ALL=C ipset list -t "$@" 2>/dev/null); then
+        if [ -z "$headers" ] && [ -n "$source" ]; then
+            # An empty reply may mean that the kernel has no sets at all.
+            if names=$(LC_ALL=C ipset list -n 2>/dev/null) && [ -z "$names" ]; then
+                counts='0 0'
+            fi
+        else
+            counts=$(printf '%s\n' "$headers" | LC_ALL=C awk -v dest="$WARP_IPSET" -v source="$source" '
+                function get_count(set) {
+                    if (set in count) return count[set]
+                    if (source != "" && has_headers && !(set in seen)) return 0
+                    return "?"
+                }
+                /^Name: .+/ { name=substr($0, 7); seen[name]=1; has_headers=1 }
+                /^Number of entries:[[:space:]]/ && NF==4 && $4 ~ /^[0-9]+$/ && name != "" { count[name]=$4 }
+                END { print get_count(dest), get_count(source) }
+            ')
+        fi
+    fi
+    entries=${counts% *}
+    case "$entries" in ''|'?') entries=$(_warp_ipset_count_members "$WARP_IPSET") ;; esac
+    if [ -n "$source" ]; then
+        devices=${counts#* }
+        case "$devices" in ''|'?') devices=$(_warp_ipset_count_members "$source") ;; esac
+        printf '%s %s\n' "$entries" "$devices"
+    else
+        printf '%s\n' "$entries"
+    fi
 }
 
 warp_ipset_load() {
@@ -1795,7 +1833,19 @@ warp_disable() {
 }
 
 warp_restart() {
-    warp_manual_lock || return $?
+    if [ -n "${Z2K_WARP_TRANSPORT_ORDER:-}" ]; then
+        # Задание CGI могло стартовать уже после более свежего выбора.
+        # Не объявляем его последней ручной операцией до проверки номера.
+        WARP_OP_ID=$(warp_op_process_id "$$")
+        warp_op_lock managed || return 1
+        if [ "$(head -n 1 "$WARP_TRANSPORT_ORDERS" 2>/dev/null)" != "$Z2K_WARP_TRANSPORT_ORDER" ]; then
+            warp_op_unlock
+            warp_op_superseded
+            return 3
+        fi
+    else
+        warp_manual_lock || return $?
+    fi
     if [ "$(warp_flag)" != 1 ]; then
         warp_op_unlock
         return 0
@@ -1953,9 +2003,10 @@ warp_status() {
     local installed=0 ready=0
     [ -x "$WARP_BIN" ] && installed=1
     warp_ready && ready=1
-    local entries devices
-    entries=$(warp_ipset_count)
-    devices=$(ipset list "$WARP_IPSET_SRC" 2>/dev/null | awk '/^Members:/{m=1;next} m&&NF{n++} END{print n+0}')
+    local counts entries devices
+    counts=$(warp_ipset_count "$WARP_IPSET_SRC")
+    entries=${counts% *}
+    devices=${counts#* }
     # mem — RSS движка в КБ из status.json: панель показывает его, чтобы «а
     # почему WARP ест сто мегабайт» не требовало htop. В конце строки: error=
     # может быть пустым, и читатели режут строку по ключам, а не по позиции.
