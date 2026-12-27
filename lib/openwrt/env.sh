@@ -34,10 +34,94 @@ _ow_refresh_rules() {
     sh "$ZAPRET2_DIR/lib/openwrt/network.sh" apply
 }
 
-# Ручное управление, рестарт списков и восстановление правил
-# захватывают этот замок перед сетевым замком в network.sh.
+# Управление движком и обновление списков берут этот замок перед
+# изменением конфига или сетевых правил.
 ow_with_service_lock() (
+    if [ "${OW_SERVICE_LOCK_HELD:-0}" = 1 ]; then
+        "$@"
+        exit $?
+    fi
+    local OW_SERVICE_LOCK_HELD=1
     exec 6>"$ZAPRET2_DIR/.service.lock" || exit 1
     busybox flock 6 || exit 1
     "$@" 6>&-
 )
+
+ow_service_run() {
+    Z2K_OW_SERVICE_LOCKED=1 "$INIT_SCRIPT" "$@"
+}
+
+ow_service_internal() {
+    ow_with_service_lock ow_service_apply "$@"
+}
+
+ow_set_engine_enabled() (
+    local config="$ZAPRET2_DIR/config"
+    [ "$(grep '^ENABLED=' "$config" 2>/dev/null)" != "ENABLED=$1" ] || exit 0
+    . "$LIB_DIR/utils.sh"
+    set_flag ENABLED "$1" "$config"
+)
+
+ow_list_update_records() {
+    local record pending="$ZAPRET2_DIR/.update-lists-restart-pending"
+    for record in "$ZAPRET2_DIR"/.update-lists-changed.*; do
+        # Пока файл-кандидат существует, публикация ещё не завершилась.
+        if [ -L "$record/source" ] && [ ! -e "$record/source" ] && [ -L "$record/source" ]; then
+            printf '%s\n' "$record"
+        fi
+    done
+    for record in "$pending" "$pending".*; do
+        if [ -d "$record" ]; then printf '%s\n' "$record"; fi
+    done
+}
+
+ow_clear_list_updates() {
+    local record
+    [ -n "$1" ] || return 0
+    while IFS= read -r record; do
+        rm -f "$record/source" || return 1
+        if [ -d "$record" ] && ! rmdir "$record" 2>/dev/null && [ -d "$record" ]; then
+            echo "Не удалось подтвердить загрузку списка: $record" >&2
+            return 1
+        fi
+    done <<EOF
+$1
+EOF
+}
+
+ow_service_apply() {
+    local action="$1" records pending="$ZAPRET2_DIR/.update-lists-restart-pending"
+    shift
+    case "$action" in
+        start|boot|reload|restart) ;;
+        *) ow_service_run "$action" "$@"; return ;;
+    esac
+    records=$(ow_list_update_records)
+    if [ -n "$records" ]; then
+        # Запуск (в том числе после rollback) может оборваться до привязки
+        # очереди. Попытка применения должна пережить такой сбой.
+        if [ ! -d "$pending" ]; then
+            mkdir "$pending" || return 1
+            records="$records
+$pending"
+        fi
+        # При start с тем же описанием procd может оставить старый процесс.
+        if [ "$action" != restart ] && "$INIT_SCRIPT" running engine >/dev/null 2>&1; then
+            action=restart
+        fi
+    fi
+    ow_service_run "$action" "$@" || return $?
+    ow_clear_list_updates "$records"
+}
+
+ow_service_manage() {
+    case "$1" in
+        start|boot|restart|reload) ow_set_engine_enabled 1 || return 1 ;;
+        stop)
+            ow_set_engine_enabled 0 || return 1
+            ow_service_run "$@" || return $?
+            ow_clear_list_updates "$(ow_list_update_records)"
+            return ;;
+    esac
+    ow_service_apply "$@"
+}

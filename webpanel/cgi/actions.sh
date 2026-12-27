@@ -692,30 +692,6 @@ strategy_pool_read() {
     cat "$CUSTOM_STRAT_DIR/$1.txt"
 }
 
-# The TCP16 probe shares this lock while rebuilding NFQWS2_OPT.
-strategy_config_lock_acquire() {
-    local dir="${STRATEGY_CONFIG_LOCK:-/tmp/z2k-strategy-config.lock}" n=0 owner
-    while ! mkdir "$dir" 2>/dev/null; do
-        owner=$(cat "$dir/pid" 2>/dev/null)
-        if [ -n "$(find "$dir" -maxdepth 0 -mmin +5 2>/dev/null)" ] &&
-           { [ -z "$owner" ] || ! kill -0 "$owner" 2>/dev/null; }; then
-            rm -rf "$dir" 2>/dev/null && continue
-        fi
-        n=$((n + 1)); [ "$n" -le 10 ] || return 1
-        usleep 20000 2>/dev/null || sleep 1
-    done
-    printf '%s\n' "$$" > "$dir/pid" || { rmdir "$dir" 2>/dev/null; return 1; }
-    STRATEGY_CONFIG_LOCK_HELD="$dir"
-    return 0
-}
-
-strategy_config_lock_release() {
-    local dir="${STRATEGY_CONFIG_LOCK_HELD:-${STRATEGY_CONFIG_LOCK:-/tmp/z2k-strategy-config.lock}}" owner
-    owner=$(cat "$dir/pid" 2>/dev/null)
-    [ "$owner" = "$$" ] && rm -rf "$dir" 2>/dev/null
-    STRATEGY_CONFIG_LOCK_HELD=
-}
-
 _strategy_restart_service() {
     local attempts=0
     svc_restart || return 1
@@ -761,7 +737,10 @@ _strategy_pool_change() (
     local file="$CUSTOM_STRAT_DIR/$pool.txt" pool_work='' config_work=''
     local rollback=0 restart_attempted=0 running=false
     strategy_pool_ok "$pool" || { echo "неизвестный пул стратегий" >&2; return 2; }
-    strategy_config_lock_acquire || { echo "не удалось захватить блокировку стратегий" >&2; return 1; }
+    _gen_libs_source && command -v z2k_config_lock_acquire >/dev/null 2>&1 || {
+        echo "не удалось загрузить библиотеку блокировки конфигурации" >&2
+        return 1
+    }
     trap '
         if [ "$rollback" = 1 ] && ! _strategy_pool_rollback "$file" \
             "${pool_work:+$pool_work/original}" "$config_work/original" "$restart_attempted"; then
@@ -769,14 +748,10 @@ _strategy_pool_change() (
         else
             rm -rf ${config_work:+"$config_work"} ${pool_work:+"$pool_work"}
         fi
-        strategy_config_lock_release
+        z2k_config_lock_release
     ' EXIT
     trap 'exit 1' HUP INT TERM
-
-    if [ -d "$CONFIG_FILE.z2k-flaglock" ]; then
-        echo "Конфигурация занята, повтори сохранение позже" >&2
-        return 1
-    fi
+    z2k_config_lock_acquire "$CONFIG_FILE" || return 1
     if [ "$action" = save ]; then
         body=$(strategy_complete_line "$pool") || return 1
         result=$(printf '%s\n' "$body" | strategy_validate "$pool" 2>&1) || {
@@ -824,10 +799,24 @@ _strategy_pool_change() (
     printf '%s\n' "$running"
 )
 
-strategy_pool_save() { _strategy_pool_change save "$1"; }
-strategy_pool_reset() { _strategy_pool_change reset "$1"; }
+# В OpenWrt порядок одинаков для CLI, панели, снимков и TCP16. Защищаем
+# проверку состояния и применение вместе, до захвата замка config.
+_svc_transaction() {
+    if [ "${Z2K_PLATFORM:-}" = openwrt ]; then
+        ow_with_service_lock "$@"
+    else
+        "$@"
+    fi
+}
+
+strategy_pool_save() { _svc_transaction _strategy_pool_change save "$1"; }
+strategy_pool_reset() { _svc_transaction _strategy_pool_change reset "$1"; }
 
 restart_service_if_running() {
+    _svc_transaction _restart_if_active
+}
+
+_restart_if_active() {
     if is_running; then
         # Output goes to caller's stdout/stderr — svc_action_async
         # tees those into the job log so UI shows live progress.
@@ -850,9 +839,17 @@ restart_service_if_running() {
 # self-heal, chmod не выполнялся, и обещание r-43 не работало. Эндпоинты
 # переведены на обёртки; вызывать init-скрипт напрямую отсюда больше не нужно.
 ensure_init_exec() { [ -f "$INIT_SCRIPT" ] && chmod +x "$INIT_SCRIPT" 2>/dev/null; return 0; }
-svc_start()   { ensure_init_exec; "$INIT_SCRIPT" start   2>&1; }
-svc_stop()    { ensure_init_exec; "$INIT_SCRIPT" stop    2>&1; }
-svc_restart() { ensure_init_exec; "$INIT_SCRIPT" restart 2>&1; }
+_svc_apply() {
+    ensure_init_exec
+    if [ "${Z2K_PLATFORM:-}" = openwrt ]; then
+        ow_service_internal "$1" 2>&1
+    else
+        "$INIT_SCRIPT" "$1" 2>&1
+    fi
+}
+svc_start()   { _svc_apply start; }
+svc_stop()    { _svc_apply stop; }
+svc_restart() { _svc_apply restart; }
 
 # Ручные команды OpenWrt проходят тем же путём, что и z2k по SSH.
 # Внутренние рестарты стратегии не меняют намерение пользователя.
@@ -1103,6 +1100,10 @@ warp_install_action() { sh "$WARP_SCRIPT" install; }
 warp_remove_action()  { sh "$WARP_SCRIPT" remove; }
 
 toggle_customd() {
+    if [ "${Z2K_PLATFORM:-}" = openwrt ] && [ "${OW_SERVICE_LOCK_HELD:-0}" != 1 ]; then
+        ow_with_service_lock toggle_customd "$@"
+        return $?
+    fi
     # Note: 1 = ENABLED, 0 = DISABLED in our API; the config flag is
     # DISABLE_CUSTOM which is the INVERSE. We flip here so the web UI
     # stays consistent with "on = feature active".
@@ -1120,16 +1121,16 @@ toggle_customd() {
         local _running=0
         is_running && _running=1
         if [ "$_running" = 1 ]; then
-            "$INIT_SCRIPT" stop 2>&1 || return 1
+            svc_stop || return 1
         fi
         if ! set_flag "DISABLE_CUSTOM" "1" "$CONFIG_FILE"; then
             if [ "$_running" = 1 ]; then
-                "$INIT_SCRIPT" start 2>&1 || echo "Не удалось вернуть службу после отказа записи" >&2
+                svc_start || echo "Не удалось вернуть службу после отказа записи" >&2
             fi
             return 1
         fi
         if [ "$_running" = 1 ]; then
-            "$INIT_SCRIPT" start 2>&1 || return 1
+            svc_start || return 1
         fi
         return 0
     else
@@ -1145,7 +1146,7 @@ toggle_category() {
         [ -r "$ZAPRET2_DIR/lib/utils.sh" ] || return 1
         . "$ZAPRET2_DIR/lib/utils.sh"
     fi
-    z2k_with_config_lock "$CONFIG_FILE" _category_apply "$@"
+    _svc_transaction z2k_with_config_lock "$CONFIG_FILE" _category_apply "$@"
 }
 
 _category_apply() {
@@ -1159,8 +1160,8 @@ _category_apply() {
     if is_running; then
         running=1
         ensure_init_exec
-        if ! "$INIT_SCRIPT" stop 2>&1; then
-            "$INIT_SCRIPT" start 2>&1 || true
+        if ! svc_stop; then
+            svc_start || true
             rm -f "$backup"
             return 1
         fi
@@ -1168,7 +1169,7 @@ _category_apply() {
     if ! set_flag "Z2K_CATEGORY_$category" "$want" "$CONFIG_FILE"; then
         # Записи не было. Нечего восстанавливать поверх работающего файла.
         rm -f "$backup"
-        if [ "$running" = 1 ]; then "$INIT_SCRIPT" start 2>&1 || return 1; fi
+        if [ "$running" = 1 ]; then svc_start || return 1; fi
         return 1
     fi
     if ! regenerate_config; then
@@ -1179,8 +1180,8 @@ _category_apply() {
     # Validator rc=1 is a warning, rc>=2 or an unexpected failure is fatal.
     case "$rc" in 0|1) ;; *) rc=2 ;; esac
     if [ "$rc" != 2 ] && [ "$running" = 1 ]; then
-        if ! "$INIT_SCRIPT" start 2>&1; then
-            "$INIT_SCRIPT" stop 2>&1 || true
+        if ! svc_start; then
+            svc_stop || true
             rc=2
         fi
     fi
@@ -1191,7 +1192,7 @@ _category_apply() {
         fi
         rm -f "$backup"
         if [ "$running" = 1 ]; then
-            "$INIT_SCRIPT" start 2>&1 || echo "Не удалось запустить прежнюю конфигурацию" >&2
+            svc_start || echo "Не удалось запустить прежнюю конфигурацию" >&2
         fi
         echo "Изменение категории не применено; прежняя конфигурация восстановлена" >&2
         return 1

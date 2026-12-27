@@ -93,10 +93,15 @@ INIT_SCRIPT="$SB/S99zapret2"
 export SB GEO_CHANGED GEO_RC
 cat > "$INIT_SCRIPT" <<'EOF'
 #!/bin/sh
-case "$1" in
+action="$1"
+shift
+if [ "${Z2K_PLATFORM:-}" = openwrt ]; then
+    . "$SB/opt/zapret2/lib/openwrt/service.sh"
+fi
+case "$action" in
     status|running) [ ! -f "$SB/stopped" ] ;;
     enabled) [ ! -f "$SB/boot-disabled" ] ;;
-    start) rm -f "$SB/stopped" ;;
+    start|boot) rm -f "$SB/stopped" ;;
     stop) touch "$SB/stopped" ;;
     restart)
         if [ -n "${Z2K_RESTART_IF_RUNNING:-}" ]; then
@@ -132,6 +137,8 @@ ln -s "$SCRIPT_DIR/lib/utils.sh" "$ZAPRET2_DIR/lib/utils.sh"
 sed -e 's|^Z=/opt/zapret2$|Z="${SB:?}/opt/zapret2"|' \
     -e 's|^S=/etc/init.d/z2k$|S="${SB:?}/S99zapret2"|' \
     "$SCRIPT_DIR/lib/openwrt/control.sh" > "$ZAPRET2_DIR/lib/openwrt/control.sh"
+sed -e 's|^Z=/opt/zapret2$|Z="${SB:?}/opt/zapret2"|' \
+    "$SCRIPT_DIR/lib/openwrt/service.sh" > "$ZAPRET2_DIR/lib/openwrt/service.sh"
 sed -e 's|ZAPRET2_DIR=/opt/zapret2|ZAPRET2_DIR="${SB:?}/opt/zapret2"|' \
     -e 's|INIT_SCRIPT=/etc/init.d/z2k |INIT_SCRIPT="${SB:?}/S99zapret2" |' \
     -e 's|^export PATH=.*|export PATH="${SB:?}/bin:$PATH"|' \
@@ -157,7 +164,8 @@ test_platform=${Z2K_PLATFORM:-}
 # shellcheck disable=SC1091
 . "$ZAPRET2_DIR/lib/openwrt/env.sh"
 Z2K_PLATFORM=$test_platform
-ow_cli() { "${Z2K_TEST_SH:-sh}" "$ZAPRET2_DIR/lib/openwrt/control.sh" "$@"; }
+ow_cli() { Z2K_PLATFORM=openwrt "${Z2K_TEST_SH:-sh}" "$ZAPRET2_DIR/lib/openwrt/control.sh" "$@"; }
+ow_init() { Z2K_PLATFORM=openwrt "$INIT_SCRIPT" "$@"; }
 
 GEO_CHANGED=0 GEO_RC=0
 : > "$SB/restarted"
@@ -326,6 +334,34 @@ printf '3\n' | ow_cli menu >/dev/null
 assert_eq "OpenWrt: остановка из меню отменяет повтор" yes "$([ ! -d "$PENDING" ] && [ -f "$SB/stopped" ] && echo yes)"
 printf '2\n' | ow_cli menu >/dev/null
 assert_eq "OpenWrt: запуск из меню восстанавливает ENABLED" ENABLED=1 "$(cat "$ZAPRET2_DIR/config")"
+
+before_retry=$(restarts)
+printf 'fresh.example\n' > "$SB/candidate"
+publish_updated_list "$SB/candidate" "$ZAPRET2_DIR/lists/updated.txt"
+ow_init start
+assert_eq "OpenWrt init: start обновляет списки у уже запущенного процесса" "$((before_retry + 1))" "$(restarts)"
+Z2K_PLATFORM=openwrt restart_for_updated_lists 0
+assert_eq "OpenWrt init: после start ответ 304 не перезапускает движок ещё раз" "$((before_retry + 1))" "$(restarts)"
+
+touch "$SB/fail-restart"
+Z2K_PLATFORM=openwrt restart_for_updated_lists 1
+rm "$SB/fail-restart"
+ow_init start
+assert_eq "OpenWrt init: ручной запуск снимает повтор после сбоя" yes "$([ ! -d "$PENDING" ] && echo yes)"
+mkdir "$PENDING"
+ow_init stop
+assert_eq "OpenWrt init: ручная остановка снимает повтор" yes "$([ ! -d "$PENDING" ] && echo yes)"
+assert_eq "OpenWrt init: ручная остановка сохраняет ENABLED=0" ENABLED=0 "$(cat "$ZAPRET2_DIR/config")"
+before_retry=$(restarts)
+Z2K_PLATFORM=openwrt restart_for_updated_lists 0
+assert_eq "OpenWrt init: после stop ответ 304 оставляет движок выключенным" "$before_retry" "$(restarts)"
+ow_init boot
+assert_eq "OpenWrt: boot после ручной остановки меняет ENABLED на 1" ENABLED=1 "$(cat "$ZAPRET2_DIR/config")"
+touch "$SB/fail-restart"
+Z2K_PLATFORM=openwrt restart_for_updated_lists 1
+rm "$SB/fail-restart"
+Z2K_PLATFORM=openwrt restart_for_updated_lists 0
+assert_eq "OpenWrt: после boot ответ 304 восстанавливает движок после сбоя рестарта" yes "$(ow_init running engine && echo yes)"
 
 # The real geosite writer can publish before it emits --report. The same ETag
 # and an existing .asset prevent the next run from publishing the list again.

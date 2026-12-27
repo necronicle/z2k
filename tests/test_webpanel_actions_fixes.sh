@@ -118,25 +118,8 @@ exit 0
 ENGINE
 chmod +x "$ZD/nfq2/nfqws2"
 
-# utils.sh-заглушка повторяет ключевое свойство настоящей: присваивание путей
-# УСЛОВНОЕ (${VAR:-умолчание}).
-#
-# Раньше заглушка присваивала безусловно, а тест проверял, что обработчик
-# сохраняет и возвращает пути вокруг сорсинга. Это закрепляло не свойство, а
-# КОСТЫЛЬ: утилиты затирали чужие значения, панель их восстанавливала. Причину
-# устранили в самом lib/utils.sh (2026-08-08), костыль убран, и заглушка обязана
-# отражать новый контракт — иначе тест продолжал бы сторожить исчезнувший код.
-#
-# Проверяемое свойство осталось прежним и проверяется тем же результатом: если
-# env-override не переживёт подключение, генерация уедет на /opt/zapret2, и это
-# сразу видно по тому, ЧТО получил движок.
-cat > "$ZD/lib/utils.sh" <<'STUBU'
-ZAPRET2_DIR="${ZAPRET2_DIR:-/opt/zapret2}"
-CONFIG_DIR="${CONFIG_DIR:-/opt/etc/zapret2}"
-LISTS_DIR="${LISTS_DIR:-${ZAPRET2_DIR}/lists}"
-INIT_SCRIPT="${INIT_SCRIPT:-/opt/etc/init.d/S99zapret2}"
-export ZAPRET2_DIR CONFIG_DIR LISTS_DIR INIT_SCRIPT
-STUBU
+# Используем реальные замки и проверяем, что utils.sh сохраняет пути стенда.
+cp "$UTILS" "$ZD/lib/utils.sh"
 
 # Генератор-заглушка: собирает опции из пользовательской строки пула (или из
 # «штатной», если её нет) И дочитывает флаг из config — так видно, что проверка
@@ -405,7 +388,11 @@ esac
 OW
 chmod +x "$TMP/ow-init"
 for _toggle in 'toggle_dynamic_ttl 1' 'toggle_customd 0'; do
-    _msg=$(act 'Z2K_PLATFORM=openwrt; INIT_SCRIPT="$TMP/ow-init"; ow_queue_ready() { return 0; }; '"$_toggle" 2>&1) && _rc=0 || _rc=$?
+    _msg=$(act 'Z2K_PLATFORM=openwrt; INIT_SCRIPT="$TMP/ow-init"
+        ow_queue_ready() { return 0; }
+        ow_with_service_lock() ( OW_SERVICE_LOCK_HELD=1; "$@" )
+        ow_service_internal() { "$INIT_SCRIPT" "$@"; }
+        '"$_toggle" 2>&1) && _rc=0 || _rc=$?
     if [ "$_rc" != 0 ] && printf '%s' "$_msg" | grep -qF 'kmod-nft-queue'; then
         ok "OpenWrt: $_toggle передаёт ошибку запуска и подсказку про очередь"
     else

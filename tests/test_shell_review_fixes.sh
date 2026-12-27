@@ -157,33 +157,37 @@ fi
 
 # --- 4. set_flag: запись в конфиг под замком ----------------------------------
 #
-# В конфиг пишут больше десятка тумблеров панели и меню; set_flag делает
-# grep-затем-запись, то есть чтение-изменение-запись без всякой защиты. Два
-# одновременных переключателя — и один откатывается сам собой.
-_sf=$(awk '/^set_flag\(\)/,/^\)$/' "$ROOT/lib/utils.sh")
-if printf '%s' "$_sf" | grep -q 'mkdir "\$_lk"'; then
-    ok "set_flag берёт замок перед чтением-изменением-записью"
-else
-    no "замок в set_flag" "mkdir-замок" "нет — параллельные тумблеры затирают друг друга"
-fi
-# Замок обязан сниматься на ЛЮБОМ выходе, иначе первый же отказ подвесит
-# конфиг на минуту (столько живёт «протухший» замок).
-if printf '%s' "$_sf" | grep -q 'rmdir "\$_lk"'; then
-    ok "замок снимается после записи"
-else
-    no "снятие замка" "rmdir" "нет — конфиг залипнет"
-fi
+# Писатель удерживает исходное значение до освобождения замка. После
+# повторного вызова работа продолжается без оставленного каталога блокировки.
+cat > "$TMP/flag-writer" <<'WRITER'
+. "$1"
+usleep() { :; }
+set_flag Z2K_TEST_FLAG 0 "$2"
+WRITER
 printf 'Z2K_TEST_FLAG=1\n' > "$TMP/config"
-if "$SH" -c '. "$1"; set_flag Z2K_TEST_FLAG 0 "$2"' sh "$ROOT/lib/utils.sh" "$TMP/config" \
-    && [ "$(grep '^Z2K_TEST_FLAG=' "$TMP/config" | cut -d= -f2)" = "0" ]; then
-    ok "set_flag updates an existing value with BSD/GNU/BusyBox sed syntax"
+mkdir -p "$TMP/config.z2k-flaglock/$$"
+if "$SH" "$TMP/flag-writer" "$ROOT/lib/utils.sh" "$TMP/config" 2>"$TMP/writer.err"; then
+    no "set_flag ждёт владельца замка" "config busy" "запись прошла"
+elif grep -q 'config busy' "$TMP/writer.err" && grep -qx Z2K_TEST_FLAG=1 "$TMP/config"; then
+    ok "set_flag ждёт владельца замка"
+else
+    no "set_flag ждёт владельца замка" "config busy и исходный флаг" "$(cat "$TMP/writer.err" "$TMP/config")"
+fi
+rmdir "$TMP/config.z2k-flaglock/$$" "$TMP/config.z2k-flaglock"
+if "$SH" "$TMP/flag-writer" "$ROOT/lib/utils.sh" "$TMP/config" && grep -qx Z2K_TEST_FLAG=0 "$TMP/config"; then
+    ok "set_flag updates an existing value"
 else
     no "set_flag cross-platform update" "Z2K_TEST_FLAG=0" "$(grep '^Z2K_TEST_FLAG=' "$TMP/config")"
 fi
-if [ -z "$(find "$TMP" -name '*.z2k-backup.*' -print -quit)" ]; then
+if [ ! -e "$TMP/config.z2k-flaglock" ]; then
+    ok "замок снимается после записи"
+else
+    no "снятие замка" "каталога замка нет" "каталог остался"
+fi
+if [ -z "$(find "$TMP" -name '*.z2k-backup.*')" ]; then
     ok "set_flag removes its temporary backup"
 else
-    no "set_flag backup cleanup" "no backup" "$(find "$TMP" -name '*.z2k-backup.*' -print -quit)"
+    no "set_flag backup cleanup" "no backup" "$(find "$TMP" -name '*.z2k-backup.*')"
 fi
 
 # WARP rule lifecycle is exercised by test_warp_scope.sh with installed-rule

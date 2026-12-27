@@ -93,7 +93,8 @@ create_official_config() {
     printf 'ENABLED=1\nNFQWS2_OPT="\n--filter-tcp=443 %s\n"\n' "$line" > "$1"
 }
 GENERATOR
-printf '#!/bin/sh\nsafe_config_read() { return 0; }\n'       > "$ZAPRET2_DIR/lib/utils.sh"
+cp "$SCRIPT_DIR/lib/utils.sh" "$ZAPRET2_DIR/lib/utils.sh"
+printf '\nz2k_fetch() { return 1; }\n' >> "$ZAPRET2_DIR/lib/utils.sh"
 mkdir -p "$ZAPRET2_DIR/nfq2"
 printf '#!/bin/sh\ncase "$*" in *NOPE*) exit 1 ;; esac\nexit 0\n' > "$ZAPRET2_DIR/nfq2/nfqws2"
 chmod +x "$ZAPRET2_DIR/nfq2/nfqws2"
@@ -707,6 +708,7 @@ assert_eq "update/history: clamp отдал все записи" "2" "$(jget "$O
 
 # Пустой манифест: total=0, history=[]
 rm -f "$AU_MANIFEST_CACHE"
+printf '{}\n' > "$ZAPRET2_DIR/UPDATES.json"
 OUT=$(cgi GET /update/history "" | cgi_body)
 assert_eq "update/history без кэша: ok=true" "true" "$(jget "$OUT" 'd["ok"]')"
 assert_eq "update/history без кэша: total=0" "0" "$(jget "$OUT" 'd["total"]')"

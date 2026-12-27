@@ -1,6 +1,6 @@
 #!/bin/sh
-# Барьеры перед публикацией и во время валидации. Второй CGI запускается
-# отдельной оболочкой, иначе он унаследует локальные переменные первого.
+# Барьеры перед публикацией и во время валидации. Живой владелец защищён
+# от отдельных CGI и от подоболочек, унаследовавших его переменные.
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
@@ -46,11 +46,23 @@ create_official_config "$CONFIG_FILE" >"$tmp/log" 2>&1 || { cat "$tmp/log"; exit
 unset -f mv
 [ ! -d "$CONFIG_FILE.z2k-flaglock" ]
 case "$(ls -ld "$CONFIG_FILE")" in -rw-------*) ;; *) exit 1 ;; esac
-# Имитация SIGKILL владельца. Восстановление должно сработать сразу.
+# Старый формат двух замков, оставшихся после прерывания на роутере.
 mkdir -p "$CONFIG_FILE.z2k-flaglock/99999999"
+mkdir "$STRATEGY_CONFIG_LOCK"
+printf '99999998\n' > "$STRATEGY_CONFIG_LOCK/pid"
 svc_manual stop
 grep -qx 'ENABLED=0' "$CONFIG_FILE"
-echo '[PASS] генератор не теряет успешный stop, сохраняет 0600 и отпускает замок'
+[ ! -d "$CONFIG_FILE.z2k-flaglock" ]
+rm "$STRATEGY_CONFIG_LOCK/pid"
+rmdir "$STRATEGY_CONFIG_LOCK"
+echo '[PASS] stop проходит через оба мёртвых замка старого формата и сохраняет режим 0600'
+
+if [ -r "/proc/$$/stat" ]; then
+    mkdir -p "$CONFIG_FILE.z2k-flaglock/$$.1"
+    set_flag Z2K_AU_HOUR 02 "$CONFIG_FILE"
+    [ ! -d "$CONFIG_FILE.z2k-flaglock" ]
+    echo '[PASS] живой PID с другим временем запуска не удерживает старый замок'
+fi
 
 printf 'exit 0\n' > "$ZAPRET2_DIR/z2k-config-validator.sh"
 mkdir "$STRATEGY_CONFIG_LOCK"
@@ -80,11 +92,39 @@ echo '[PASS] откат категории защищён до окончани�
 
 mkdir -p "$CUSTOM_STRAT_DIR"
 echo old > "$CUSTOM_STRAT_DIR/rkn_tcp.txt"
+(
+    usleep() { :; }
+    z2k_config_lock_acquire "$CONFIG_FILE"
+    # Здесь $$ может совпадать в обеих оболочках. Пропуск допустим только
+    # у процесса, записавшего маркер, включая вложенный set_flag в нём.
+    if (set_flag Z2K_AU_HOUR 18 "$CONFIG_FILE") >"$tmp/inner" 2>&1; then exit 1; fi
+    grep -q 'config busy' "$tmp/inner"
+    set_flag Z2K_AU_HOUR 17 "$CONFIG_FILE"
+    touch "$tmp/holding"
+    i=0
+    while [ "$i" -lt 10 ]; do sleep 1; i=$((i + 1)); done
+    z2k_config_lock_release
+) & holder=$!
+i=0
+while [ ! -f "$tmp/holding" ] && kill -0 "$holder" 2>/dev/null && [ "$i" -lt 5 ]; do
+    sleep 1
+    i=$((i + 1))
+done
+[ -f "$tmp/holding" ]
+if (usleep() { :; }; strategy_pool_reset rkn_tcp) >"$tmp/log" 2>&1; then exit 1; fi
+grep -q 'config busy' "$tmp/log"
+if (usleep() { :; }; z2k_migrate_toggle_values "$CONFIG_FILE") >"$tmp/log" 2>&1; then exit 1; fi
+grep -q 'config busy' "$tmp/log"
+grep -qx old "$CUSTOM_STRAT_DIR/rkn_tcp.txt"
+kill -KILL "$holder"
+wait "$holder" 2>/dev/null || :
+[ -d "$CONFIG_FILE.z2k-flaglock" ]
 [ "$(strategy_pool_reset rkn_tcp)" = false ]
 [ ! -e "$CUSTOM_STRAT_DIR/rkn_tcp.txt" ]
+[ ! -d "$CONFIG_FILE.z2k-flaglock" ]
 [ ! -d "$STRATEGY_CONFIG_LOCK" ]
 grep -qx 'Z2K_AU_HOUR=17' "$CONFIG_FILE"
-echo '[PASS] сброс стратегии может пересобрать config под собственным замком'
+echo '[PASS] стратегия ждёт живого писателя и сбрасывается сразу после SIGKILL'
 
 update_nfqws2_opt_in_config "$CONFIG_FILE" >"$tmp/log" 2>&1 || { cat "$tmp/log"; exit 1; }
 case "$(ls -ld "$CONFIG_FILE")" in -rw-------*) ;; *) exit 1 ;; esac

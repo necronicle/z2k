@@ -2091,6 +2091,11 @@ z2k_prior_toggle_default() {
 # The .done ledger is also the inventory for subsequent versions. New entries
 # absent from that inventory are OFF, irrespective of their fresh defaults.
 z2k_migrate_toggle_values() {
+    [ -f "$1" ] || return 0
+    _z2k_edit_config "$1" _z2k_migrate_toggle_values "${2:-}"
+}
+
+_z2k_migrate_toggle_values() {
     local cfg="$1" state="${2:-$(dirname "$1")/state}"
     local marker="$state/toggle-values-v1.done" tmp key def off value prior reply_generation=-1 reply_default=1 reply_key tag
     [ -f "$cfg" ] || return 0
@@ -2199,11 +2204,13 @@ create_official_config() {
 }
 
 _z2k_edit_config() {
+    local target="$1" edit="$2"
+    shift 2
     # При обновлении из старой установки генератор может приехать раньше utils.
     if command -v z2k_with_config_lock >/dev/null 2>&1; then
-        z2k_with_config_lock "$1" "$2" "$1"
+        z2k_with_config_lock "$target" "$edit" "$target" "$@"
     else
-        ( "$2" "$1" )
+        ( "$edit" "$target" "$@" )
     fi
 }
 

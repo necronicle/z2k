@@ -884,7 +884,7 @@ restart_for_updated_lists() {
 
 _restart_for_updated_lists() {
     local changed="$1" pending="${ZAPRET2_DIR}/.update-lists-restart-pending"
-    local running=0 disabled=0 retry=0 record
+    local running=0 disabled=0 retry=0 record disabled_flag
 
     # Acknowledgement covers only this snapshot. A geosite fetch or Cloudflare
     # update can publish during restart, without holding the service lock.
@@ -908,18 +908,21 @@ _restart_for_updated_lists() {
         return 0
     fi
 
-    # procd может запустить движок со старым ENABLED=0 (например, после
-    # перезагрузки). Для работающего движка обновления всё равно нужны.
+    # Старый init мог оставить ENABLED=0 у работающего движка. Согласуем
+    # флаг до рестарта, чтобы после сбоя повтор при 304 по-прежнему был возможен.
+    disabled_flag="^ENABLED=(0|'0'|\"0\")([[:space:]]*(#.*)?)$"
     if [ "${Z2K_PLATFORM:-}" = openwrt ] && [ -x "$INIT_SCRIPT" ] &&
         "$INIT_SCRIPT" running engine >/dev/null 2>&1; then
         running=1
-    elif grep -Eq "^ENABLED=(0|'0'|\"0\")([[:space:]]*(#.*)?)$" "${ZAPRET2_DIR}/config" 2>/dev/null; then
-        disabled=1
-    elif [ "${Z2K_PLATFORM:-}" = openwrt ]; then
-        if [ -x "$INIT_SCRIPT" ] && ! "$INIT_SCRIPT" enabled >/dev/null 2>&1; then
-            disabled=1
+        if grep -Eq "$disabled_flag" "${ZAPRET2_DIR}/config" 2>/dev/null; then
+            ow_set_engine_enabled 1 || { log_msg "FAIL: could not save active engine state"; return 1; }
         fi
-    elif [ -x "$INIT_SCRIPT" ] && "$INIT_SCRIPT" status >/dev/null 2>&1; then
+    elif grep -Eq "$disabled_flag" "${ZAPRET2_DIR}/config" 2>/dev/null; then
+        disabled=1
+    # enabled в procd управляет автозапуском. Ручной start при выключенном
+    # автозапуске тоже даёт право повторить прерванный рестарт списка.
+    elif [ "${Z2K_PLATFORM:-}" != openwrt ] && [ -x "$INIT_SCRIPT" ] &&
+        "$INIT_SCRIPT" status >/dev/null 2>&1; then
         running=1
     fi
 
@@ -952,7 +955,7 @@ _restart_for_updated_lists() {
     fi
     log_msg "Restarting service to load updated lists..."
     if [ "${Z2K_PLATFORM:-}" = openwrt ]; then
-        "$INIT_SCRIPT" restart >>"$LOG_FILE" 2>&1 || rc=$?
+        ow_service_run restart >>"$LOG_FILE" 2>&1 || rc=$?
     else
         Z2K_RESTART_IF_RUNNING=$((1 - retry)) Z2K_LISTS_RESTART_PENDING="$new_pending" \
             "$INIT_SCRIPT" restart >>"$LOG_FILE" 2>&1 || rc=$?

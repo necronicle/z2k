@@ -51,7 +51,7 @@ done
 ZD="$TMP/opt/zapret2"
 mkdir -p "$ZD/lists/custom-strategies" "$ZD/nfq2" "$ZD/lib"
 printf 'ENABLED=1\n' > "$ZD/config"
-printf 'safe_config_read() { return 0; }\n' > "$ZD/lib/utils.sh"
+cp "$HERE/lib/utils.sh" "$ZD/lib/utils.sh"
 CGI="$TMP/cgi"
 mkdir -p "$CGI"
 cp "$API" "$ACTIONS" "$HERE/webpanel/cgi/auth.sh" "$CGI/"
@@ -293,7 +293,7 @@ for _fn in $(grep -oE '^toggle_[a-z_]+\(\)' "$ACTIONS" | sed 's/()//'); do
     case "$_key" in
         category_*) _body=$(awk '/^_category_apply\(\)/,/^}/' "$ACTIONS") ;;
     esac
-    _code=нет; printf '%s' "$_body" | grep -Eq 'restart_service_if_running|\$INIT_SCRIPT" start' && _code=да
+    _code=нет; printf '%s' "$_body" | grep -Eq 'restart_service_if_running|svc_start|\$INIT_SCRIPT" start' && _code=да
     _ui=нет; case "$_ui_list" in *"$_key"*) _ui=да ;; esac
     [ "$_code" = "$_ui" ] || _mismatch="$_mismatch $_key(код:$_code/UI:$_ui)"
 done
@@ -315,7 +315,7 @@ for _fn in $(grep -oE '^[a-z_]+\(\)' "$ACTIONS" | sed 's/()//'); do
     # Упоминание генератора в комментарии не является вызовом.
     _body=$(printf '%s\n' "$_body" | sed '/^[[:space:]]*#/d')
     printf '%s' "$_body" | grep -q 'regenerate_config' || continue
-    printf '%s' "$_body" | grep -Eq 'restart_service_if_running|\$INIT_SCRIPT" (restart|start)' \
+    printf '%s' "$_body" | grep -Eq 'restart_service_if_running|svc_start|\$INIT_SCRIPT" (restart|start)' \
         || _noresta="$_noresta $_fn"
 done
 [ -z "$_noresta" ] && ok "любой обработчик, пересобирающий живой конфиг, перезапускает сервис" \
