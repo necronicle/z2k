@@ -29,39 +29,46 @@ WARP_LISTS_DIR="${WARP_LISTS_DIR:-$LISTS_DIR/warp}"
 
 read_flag() {
     # read_flag <key> <file> [default]
-    local key="$1" file="$2" def="${3:-0}"
-    [ -f "$file" ] || { printf '%s' "$def"; return 0; }
-    local line="" raw="" val=""
-    # При дубликатах ключа в config побеждает последняя строка — так же, как
-    # при исполнении `. "$ZAPRET_CONFIG"` в init-скрипте и safe_read в диагностике.
-    while IFS= read -r line || [ -n "$line" ]; do
-        case "$line" in
-            "${key}="*) raw="$line" ;;
-        esac
-    done < "$file"
-    if [ -z "$raw" ]; then
-        printf '%s' "$def"
-        return 0
-    fi
-    # Кавычки снимаем оба вида: генератор пишет значение в двойных
-    # (config_official.sh), set_flag — в одинарных. Разворачивать shell-эскейп
-    # апострофа ('\'') здесь НЕЛЬЗЯ: safe_config_read из lib/utils.sh его тоже не
-    # разворачивает, и панель показывала бы не то имя политики, с которым реально
-    # работает сервис.
-    val="${raw#*=}"
-    val="${val#"${val%%[![:space:]]*}"}"
-    val="${val%"${val##*[![:space:]]}"}"
-    val="${val#\"}"
-    val="${val%\"}"
-    val="${val#\'}"
-    val="${val%\'}"
-    # An empty value (e.g. `DROP_DPI_RST=` with nothing after the equals)
-    # must fall back to the default, not propagate as "" — otherwise the
-    # caller's printf emits `"key":,` which breaks JSON. Caught in the wild
-    # on Владислав's router 2026-04-15 after a reinstall left DROP_DPI_RST
-    # with no value.
-    [ -z "$val" ] && val="$def"
-    printf '%s' "$val"
+    read_flags "$2" '' "$1=${3:-0}"
+}
+
+# read_flags <file> <separator> <key=default>... печатает значения по порядку.
+# /status получает все флаги из одного снимка файла. Последнее присваивание
+# побеждает, как при чтении конфига init-скриптом. Пустое значение даёт default.
+read_flags() {
+    local file="$1" separator="$2"
+    shift 2
+    [ -f "$file" ] && [ -r "$file" ] || file=/dev/null
+    LC_ALL=C awk -v separator="$separator" '
+        BEGIN {
+            for (i = 1; i < ARGC; i++) {
+                pos = index(ARGV[i], "=")
+                keys[i] = key = substr(ARGV[i], 1, pos - 1)
+                defaults[key] = substr(ARGV[i], pos + 1)
+                ARGV[i] = ""
+            }
+            apostrophe = sprintf("%c", 39)
+        }
+        {
+            pos = index($0, "=")
+            if (!pos) next
+            key = substr($0, 1, pos - 1)
+            if (key in defaults) values[key] = substr($0, pos + 1)
+        }
+        END {
+            for (i = 1; i < ARGC; i++) {
+                key = keys[i]
+                val = values[key]
+                sub(/^[[:space:]]+/, "", val)
+                sub(/[[:space:]]+$/, "", val)
+                sub(/^"/, "", val)
+                sub(/"$/, "", val)
+                sub("^" apostrophe, "", val)
+                sub(apostrophe "$", "", val)
+                printf "%s%s", (val == "" ? defaults[key] : val), separator
+            }
+        }
+    ' "$@" < "$file"
 }
 
 # set_flag живёт в lib/utils.sh — там же, где его видит и меню.
@@ -70,7 +77,21 @@ read_flag() {
 # CGI не должен падать целиком из-за отсутствия одной библиотеки.
 if ! command -v set_flag >/dev/null 2>&1; then
 set_flag() {
-    # set_flag <key> <value> <file>
+    # До первого regenerate_config библиотека ещё не подключена. Для обычной
+    # установки нужен тот же замок, что у меню и WARP, уже при первой записи.
+    if [ -r "$ZAPRET2_DIR/lib/utils.sh" ]; then
+        (
+            unset -f set_flag
+            . "$ZAPRET2_DIR/lib/utils.sh"
+            if command -v set_flag >/dev/null 2>&1; then
+                set_flag "$@"
+                exit $?
+            fi
+            exit 127
+        )
+        local rc=$?
+        [ "$rc" = 127 ] || return "$rc"
+    fi
     local key="$1" val="$2" file="$3"
     [ -f "$file" ] || { echo "file not found: $file" >&2; return 1; }
     # Конфиг ИСПОЛНЯЕТСЯ как скрипт (files/S99zapret2.new: `. "$ZAPRET_CONFIG"`),
@@ -501,7 +522,8 @@ strategy_complete_line() {
 # одновременных validate одного пула снимали кандидата друг друга как «прежнее
 # состояние», и откат уезжал навсегда.
 #
-# stdin: candidate text. $1: pool. Echoes the engine's complaint on failure.
+# stdin: candidate text. $1: pool. rc=2 means rejected input, rc=1 a failure
+# preparing or running the check. Prints the reason on failure.
 # Символы, которые превращают строку стратегии в команду.
 #
 # ПРОВЕРЕНО ЭКСПЕРИМЕНТОМ 2026-08-08, это не теория. Тело пула попадает в конфиг
@@ -537,7 +559,7 @@ _strategy_body_is_safe() {
 
 strategy_validate() {
     local pool="$1"
-    strategy_pool_ok "$pool" || { echo "unknown pool"; return 1; }
+    strategy_pool_ok "$pool" || { echo "неизвестный пул стратегий"; return 2; }
 
     local engine="$ZAPRET2_DIR/nfq2/nfqws2"
     [ -x "$engine" ] || { echo "движок не найден: $engine"; return 1; }
@@ -570,7 +592,7 @@ strategy_validate() {
     if ! _strategy_body_is_safe "$cand"; then
         rm -rf "$shadow" 2>/dev/null
         echo 'в строке стратегии недопустимы символы " ` $ и управляющие: они превращают её в команду'
-        return 1
+        return 2
     fi
 
     # Строка без единой опции (пусто или одни комментарии) — не «прошедшая
@@ -580,7 +602,7 @@ strategy_validate() {
     if ! _strategy_body_has_options "$cand"; then
         rm -rf "$shadow" 2>/dev/null
         echo "пустая стратегия: нет ни одной строки с опциями (комментарии не в счёт)"
-        return 1
+        return 2
     fi
 
     local tmpcfg="/tmp/z2k-strategy-check.$$"
@@ -602,14 +624,15 @@ strategy_validate() {
             # пуловые (проверено на роутере 31.08.2026). Номер здесь любой:
             # при --dry-run движок разбирает опции и ничего не занимает.
             # shellcheck disable=SC2086
-            err=$("$engine" --dry-run --qnum=200 $opt 2>&1) || rc=1
+            err=$("$engine" --dry-run --qnum=200 $opt 2>&1)
+            case "$?" in 0) ;; 1) rc=2 ;; *) rc=1 ;; esac
         fi
     fi
 
     rm -f "$tmpcfg"
     rm -rf "$shadow" 2>/dev/null
 
-    [ "$rc" = 0 ] || { printf '%s\n' "$err" | tail -3; return 1; }
+    [ "$rc" = 0 ] || { printf '%s\n' "${err:-не удалось проверить стратегию}" | tail -3; return "$rc"; }
     return 0
 }
 
@@ -669,21 +692,19 @@ strategy_pool_read() {
     cat "$CUSTOM_STRAT_DIR/$1.txt"
 }
 
-# Serialize all pool mutations so a manual save/reset cannot interleave with
-# the four-pool transaction while it validates or regenerates config.
+# The TCP16 probe shares this lock while rebuilding NFQWS2_OPT.
 strategy_config_lock_acquire() {
     local dir="${STRATEGY_CONFIG_LOCK:-/tmp/z2k-strategy-config.lock}" n=0 owner
     while ! mkdir "$dir" 2>/dev/null; do
         owner=$(cat "$dir/pid" 2>/dev/null)
         if [ -n "$(find "$dir" -maxdepth 0 -mmin +5 2>/dev/null)" ] &&
            { [ -z "$owner" ] || ! kill -0 "$owner" 2>/dev/null; }; then
-            rm -rf "$dir" 2>/dev/null
-            continue
+            rm -rf "$dir" 2>/dev/null && continue
         fi
         n=$((n + 1)); [ "$n" -le 10 ] || return 1
         usleep 20000 2>/dev/null || sleep 1
     done
-    printf '%s\n' "$$" > "$dir/pid"
+    printf '%s\n' "$$" > "$dir/pid" || { rmdir "$dir" 2>/dev/null; return 1; }
     STRATEGY_CONFIG_LOCK_HELD="$dir"
     return 0
 }
@@ -695,60 +716,122 @@ strategy_config_lock_release() {
     STRATEGY_CONFIG_LOCK_HELD=
 }
 
-# Save only what validates. A rejected line leaves the previous state exactly as
-# it was — silently falling back to the shipped strategy would leave the user
-# convinced their own is running.
-_strategy_pool_save_locked() {
-    local pool="$1" body
-    strategy_pool_ok "$pool" || { echo "unknown pool" >&2; return 1; }
-    body=$(strategy_complete_line "$pool")
-    printf '%s\n' "$body" | strategy_validate "$pool" >"/tmp/z2k-strategy-err.$$" 2>&1 || {
-        cat "/tmp/z2k-strategy-err.$$" >&2; rm -f "/tmp/z2k-strategy-err.$$"; return 1; }
-    rm -f "/tmp/z2k-strategy-err.$$"
-    mkdir -p "$CUSTOM_STRAT_DIR" 2>/dev/null || return 1
-    printf '%s\n' "$body" > "$CUSTOM_STRAT_DIR/$pool.txt" || return 1
-    chmod 644 "$CUSTOM_STRAT_DIR/$pool.txt" 2>/dev/null
-    regenerate_config || return 1
-    # nfqws2 gets NFQWS2_OPT as argv at startup and never re-reads it, so a
-    # regenerated config alone changes nothing that is running. Without this the
-    # panel says «применена» while the daemon keeps the previous strategy — the
-    # exact «переключил, а не применилось» the toggle handlers were fixed for.
-    restart_service_if_running
+_strategy_restart_service() {
+    local attempts=0
+    svc_restart || return 1
+    # procd принимает команду до того, как движок откроет очередь.
+    until is_running; do
+        if [ "${Z2K_PLATFORM:-}" != openwrt ] || [ "$attempts" -ge 10 ]; then
+            echo "служба nfqws2 не запустилась" >&2
+            return 1
+        fi
+        attempts=$((attempts + 1))
+        sleep 1
+    done
+}
+
+_strategy_restore_file() {
+    local path="$1" backup="$2"
+    if [ -e "$backup" ] || [ -L "$backup" ]; then
+        [ ! -d "$path" ] && mv -f "$backup" "$path"
+    else
+        rm -f "$path"
+    fi
+}
+
+_strategy_pool_rollback() {
+    local file="$1" pool_backup="$2" config_backup="$3" restart_attempted="$4" failed=0
+    _strategy_restore_file "$file" "$pool_backup" || failed=1
+    _strategy_restore_file "$CONFIG_FILE" "$config_backup" || failed=1
+    [ "$failed" = 0 ] || return 1
+    echo "Восстановлены прежняя конфигурация и файл стратегии." >&2
+    if [ "$restart_attempted" = 1 ]; then
+        # После неудачного рестарта демон уже мог остановиться. Повторяем
+        # запуск без проверки is_running перед вызовом init.
+        _strategy_restart_service >/dev/null 2>&1 || echo "Не удалось запустить службу с прежней конфигурацией." >&2
+    fi
     return 0
 }
 
-strategy_pool_save() {
-    local rc
+# Keep the lock through validation, publication and rollback. The strategy
+# and config backups sit beside their targets so restoration is a rename.
+# stdout on success is the JSON boolean for whether the service was restarted.
+_strategy_pool_change() (
+    local action="$1" pool="$2" body result rc
+    local file="$CUSTOM_STRAT_DIR/$pool.txt" pool_work='' config_work=''
+    local rollback=0 restart_attempted=0 running=false
+    strategy_pool_ok "$pool" || { echo "неизвестный пул стратегий" >&2; return 2; }
     strategy_config_lock_acquire || { echo "не удалось захватить блокировку стратегий" >&2; return 1; }
-    _strategy_pool_save_locked "$1"
-    rc=$?
-    strategy_config_lock_release
-    return "$rc"
-}
+    trap '
+        if [ "$rollback" = 1 ] && ! _strategy_pool_rollback "$file" \
+            "${pool_work:+$pool_work/original}" "$config_work/original" "$restart_attempted"; then
+            echo "Откат не завершён. Резервные копии: $config_work ${pool_work:-}" >&2
+        else
+            rm -rf ${config_work:+"$config_work"} ${pool_work:+"$pool_work"}
+        fi
+        strategy_config_lock_release
+    ' EXIT
+    trap 'exit 1' HUP INT TERM
 
-_strategy_pool_reset_locked() {
-    strategy_pool_ok "$1" || { echo "unknown pool" >&2; return 1; }
-    rm -f "$CUSTOM_STRAT_DIR/$1.txt" || return 1
-    regenerate_config || return 1
-    restart_service_if_running
-    return 0
-}
+    if [ -d "$CONFIG_FILE.z2k-flaglock" ]; then
+        echo "Конфигурация занята, повтори сохранение позже" >&2
+        return 1
+    fi
+    if [ "$action" = save ]; then
+        body=$(strategy_complete_line "$pool") || return 1
+        result=$(printf '%s\n' "$body" | strategy_validate "$pool" 2>&1) || {
+            rc=$?; printf '%s\n' "$result" >&2; return "$rc";
+        }
+        mkdir -p "$CUSTOM_STRAT_DIR" || return 1
+    fi
+    if [ -d "$file" ] || [ -d "$CONFIG_FILE" ]; then
+        echo "вместо файла стратегии или конфигурации найден каталог" >&2
+        return 1
+    fi
+    if [ -d "$CUSTOM_STRAT_DIR" ]; then
+        pool_work=$(mktemp -d "$CUSTOM_STRAT_DIR/.strategy.XXXXXX") || return 1
+    fi
+    config_work=$(mktemp -d "${CONFIG_FILE}.strategy.XXXXXX") || return 1
+    if [ -e "$file" ] || [ -L "$file" ]; then
+        cp -pP "$file" "$pool_work/original" || return 1
+    fi
+    if [ -e "$CONFIG_FILE" ] || [ -L "$CONFIG_FILE" ]; then
+        cp -pP "$CONFIG_FILE" "$config_work/original" || return 1
+    fi
+    if [ "$action" = save ]; then
+        printf '%s\n' "$body" > "$pool_work/new" && chmod 644 "$pool_work/new" || return 1
+    fi
 
-strategy_pool_reset() {
-    local rc
-    strategy_config_lock_acquire || { echo "не удалось захватить блокировку стратегий" >&2; return 1; }
-    _strategy_pool_reset_locked "$1"
-    rc=$?
-    strategy_config_lock_release
-    return "$rc"
-}
+    is_running && running=true
+    rollback=1
+    if [ "$action" = save ]; then
+        mv -f "$pool_work/new" "$file" || return 1
+    else
+        rm -f "$file" || return 1
+    fi
+    regenerate_config || { echo "не удалось собрать конфигурацию со стратегией" >&2; return 1; }
+    if [ "$running" = true ]; then
+        # NFQWS2_OPT передаётся движку при запуске. Запись config сама по себе
+        # не меняет ни одной опции у работающего демона.
+        restart_attempted=1
+        result=$(_strategy_restart_service 2>&1) || {
+            echo "не удалось перезапустить службу со стратегией" >&2
+            printf '%s\n' "$result" | tail -3 >&2
+            return 1
+        }
+    fi
+    rollback=0
+    printf '%s\n' "$running"
+)
+
+strategy_pool_save() { _strategy_pool_change save "$1"; }
+strategy_pool_reset() { _strategy_pool_change reset "$1"; }
 
 restart_service_if_running() {
     if is_running; then
         # Output goes to caller's stdout/stderr — svc_action_async
         # tees those into the job log so UI shows live progress.
-        ensure_init_exec
-        "$INIT_SCRIPT" restart 2>&1 || true
+        _strategy_restart_service
     else
         echo "Сервис не запущен — пропускаю restart"
     fi
@@ -1021,15 +1104,18 @@ toggle_customd() {
         ensure_init_exec
         local _running=0
         is_running && _running=1
-        [ "$_running" = "1" ] && "$INIT_SCRIPT" stop 2>&1
-        set_flag "DISABLE_CUSTOM" "1" "$CONFIG_FILE" || return 1
-        [ "$_running" = "1" ] && "$INIT_SCRIPT" start 2>&1
-        # Итог тумблера — записанный флаг, а не код init-скрипта. Без этого
-        # return на остановленном сервисе AND-list отдавал 1 при УСПЕШНОМ
-        # выключении, код уезжал в .exit джоба, и панель откатывала галочку с
-        # «Не получилось» поверх записанного DISABLE_CUSTOM=1. Ветка включения
-        # ниже тоже не смотрит на код рестарта (restart_service_if_running
-        # глушит его сама).
+        if [ "$_running" = 1 ]; then
+            "$INIT_SCRIPT" stop 2>&1 || return 1
+        fi
+        if ! set_flag "DISABLE_CUSTOM" "1" "$CONFIG_FILE"; then
+            if [ "$_running" = 1 ]; then
+                "$INIT_SCRIPT" start 2>&1 || echo "Не удалось вернуть службу после отказа записи" >&2
+            fi
+            return 1
+        fi
+        if [ "$_running" = 1 ]; then
+            "$INIT_SCRIPT" start 2>&1 || return 1
+        fi
         return 0
     else
         set_flag "DISABLE_CUSTOM" "0" "$CONFIG_FILE" || return 1
@@ -1097,7 +1183,7 @@ toggle_dynamic_ttl() {
     # NDM TTL-fix turn it off (Z2K_DYNAMIC_TTL=0). Default = 1.
     local want="$1"
     set_flag "Z2K_DYNAMIC_TTL" "$want" "$CONFIG_FILE" || return 1
-    regenerate_config
+    regenerate_config || return 1
     restart_service_if_running
 }
 
@@ -1246,7 +1332,7 @@ policy_save() {
     esac
     set_flag "POLICY_NAME" "$name" "$CONFIG_FILE" || return 1
     set_flag "POLICY_EXCLUDE" "$exclude" "$CONFIG_FILE" || return 1
-    regenerate_config
+    regenerate_config || return 1
     restart_service_if_running
 }
 
@@ -2500,7 +2586,7 @@ _warp_list_write() {
     rm -f "$tmp"
     chmod 644 "$file" 2>/dev/null || true
     _list_unlock "$file"
-    warp_ipset_reload_if_enabled
+    warp_ipset_reload_if_enabled || return 5
     printf 'saved=%d saved_ip=%d saved_domain=%d skipped_invalid=%d\n' \
         "${saved:-0}" "${saved_ip:-0}" "${saved_domain:-0}" "${skipped:-0}"
 }
@@ -2541,7 +2627,7 @@ warp_list_delete() {
             _list_unlock "$WARP_USER_OFF_FILE"
         }
     fi
-    warp_ipset_reload_if_enabled
+    warp_ipset_reload_if_enabled || return 5
     return 0
 }
 

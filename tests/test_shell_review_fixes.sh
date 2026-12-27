@@ -190,18 +190,9 @@ fi
 # state and packet fixtures, including removal of legacy direct marks. Avoid
 # the old source-text check tied to where --set-xmark happened to be written.
 
-# --- 6. Восстановление конфигурации проверяет боевую распаковку ---------------
-#
-# Проверялась только пробная распаковка во временный каталог, а настоящая, та
-# что поверх /, шла без проверки — и следом безусловно печаталось
-# «Конфигурация восстановлена».
-_rc=$(awk '/tar -xzf "\$latest_backup" -C \/ /,/print_success/' "$ROOT/lib/config.sh")
-if printf '%s' "$_rc" | grep -q 'if ! tar -xzf'; then
-    ok "боевая распаковка при восстановлении проверяется"
-else
-    no "проверка боевой распаковки" "if ! tar ... -C /" \
-       "нет — обрыв на середине сообщает об успехе"
-fi
+# --- 6. Восстановление конфигурации ------------------------------------------
+# test_config_backup.sh исполняет этот сценарий со сбоем чтения tar и
+# со сбоем второй записи после замены config. Распаковки поверх / больше нет.
 
 # --- 7. Валидатор знает настоящие действия движка -----------------------------
 _acts=$(grep -A5 '^KNOWN_LUA_DESYNC_ACTIONS=' "$ROOT/files/z2k-config-validator.sh")

@@ -638,9 +638,13 @@ async function loadStrategyPools() {
     card.querySelector('[data-act="mode"]').addEventListener("click", async () => {
       if (isCustom) {
         if (!confirm(`Вернуть «${STRATEGY_POOL_NAMES[pool] || pool}» на автоподбор?\n\nВаша строка будет удалена.`)) return;
-        try { await apiPost("/strategy/pool/reset", { pool }); }
+        try {
+          const result = await apiPost("/strategy/pool/reset", { pool });
+          toast(result.restarted
+            ? "Пул вернулся на автоподбор, служба перезапущена"
+            : "Автоподбор восстановлен и включится при запуске службы");
+        }
         catch (e) { toastErr("Ошибка: ", e); return; }
-        toast("Пул вернулся на автоподбор");
         loadStrategyPools();
       } else {
         ed.hidden = !ed.hidden;
@@ -677,14 +681,14 @@ async function loadStrategyPools() {
       }
       say("Проверяю и применяю…", true);
       try {
-        await apiPostText("/strategy/pool/save?pool=" + encodeURIComponent(pool), ta.value);
+        const result = await apiPostText("/strategy/pool/save?pool=" + encodeURIComponent(pool), ta.value);
+        toast(result.restarted
+          ? "Стратегия применена, служба перезапущена"
+          : "Стратегия сохранена и применится при запуске службы");
       } catch (e) {
-        // The line was rejected — nothing was applied and the previous state
-        // is untouched, which is exactly what the message must convey.
-        say("Не сохранено: " + errMsg(e), false);
+        say(errMsg(e) || "Не удалось применить стратегию", false);
         return;
       }
-      toast("Стратегия применена, сервис перезапущен — автоподбор для пула выключен");
       loadStrategyPools();
     });
   });

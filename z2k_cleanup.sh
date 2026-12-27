@@ -9,7 +9,7 @@
 #   - Процессы nfqws / nfqws2 (kill -9)
 #   - Init-скрипты S99zapret / S99zapret2 / S99nfqws / S99nfqws2
 #   - Netfilter хуки
-#   - Iptables цепочки, правила zapret/zapret2 и все очереди NFQUEUE в базовых цепочках
+#   - Iptables цепочки, правила и очереди NFQUEUE zapret/zapret2
 #   - Директории /opt/zapret и /opt/zapret2 (ПОЛНОСТЬЮ), бэкапы и настройки
 #   - Временные файлы
 #   - Telegram-туннель: tg-mtproxy-client, S98tg-tunnel, NDM redirect hook,
@@ -144,32 +144,97 @@ _z2k_ip_hosts_clean() {
 }
 # z2k:shared:remove_our_ip_hosts:end
 
-# z2k:shared:restore_kernel_tuning:begin
-# Вернуть то, что служба и установка выключали в ядре: ускорители и строгий conntrack.
-# Обычно это уже сделал S99 stop, но его могло не быть, он мог упасть, а работавшие сторожа
-# могли применить настройки обратно. Поэтому вызываем ПОСЛЕ снятия планировщика и хуков.
-#
-# fastroute гасили версии до p-87.21 там, где нет драйвера аппаратного NAT;
-# там же возвращаем заводскую единицу.
-_z2k_restore_kernel_tuning() {
-    local _d _m
-    _d="${Z2K_NF_SYSCTL:-/proc/sys/net/netfilter}"
-    _m="${Z2K_FASTNAT_MODE:-/sys/kernel/fastnat/mode}"
-    [ -w "$_d/nf_conntrack_tcp_be_liberal" ] && echo 0 > "$_d/nf_conntrack_tcp_be_liberal" 2>/dev/null
-    [ -w "$_d/nf_conntrack_checksum" ] && echo 1 > "$_d/nf_conntrack_checksum" 2>/dev/null
-    # Работающему d2k нужен fastnat=0, и прежнее значение он вернёт сам при остановке.
-    if [ -n "$(pidof d2kd 2>/dev/null)" ]; then
-        [ -w "$_d/nf_conntrack_fastnat" ] && echo 0 > "$_d/nf_conntrack_fastnat" 2>/dev/null
+# z2k:shared:conntrack_snapshot:begin
+# Старт, повторное применение из NDM и остановка работают с одним снимком.
+# PID в имени вложенного каталога позволяет убрать замок умершего процесса
+# без удаления замка, который уже захватил другой процесс.
+_z2k_conntrack_locked() (
+    local _state="${Z2K_CONNTRACK_STATE:-/var/run/z2k-conntrack.original}"
+    local _lock _owner _pid _me _rest _waited=0
+    _lock="$_state.lock"
+    read -r _me _rest < /proc/self/stat || _me=$$
+    umask 077
+    while ! mkdir "$_lock" 2>/dev/null; do
+        [ -d "${_state%/*}" ] && [ "$_waited" -lt 5 ] || exit 1
+        for _owner in "$_lock"/[0-9]*; do
+            [ -d "$_owner" ] || continue
+            _pid="${_owner##*/}"
+            case "$_pid" in *[!0-9]*) continue ;; esac
+            kill -0 "$_pid" 2>/dev/null || rmdir "$_owner" 2>/dev/null
+        done
+        sleep 1
+        _waited=$((_waited + 1))
+        rmdir "$_lock" 2>/dev/null || :
+    done
+    mkdir "$_lock/$_me" || exit 1
+    # Другой процесс мог убрать пустой каталог между двумя mkdir.
+    for _owner in "$_lock"/[0-9]*; do
+        [ "$_owner" = "$_lock/$_me" ] || { rmdir "$_lock/$_me"; exit 1; }
+    done
+    trap 'rmdir "$_lock/$_me" "$_lock" 2>/dev/null || :' EXIT
+    trap 'exit 1' HUP INT TERM
+    "$@" "$_state"
+)
+
+_z2k_conntrack_restore() {
+    local _legacy="$1" _state="$2" _d="${Z2K_NF_SYSCTL:-/proc/sys/net/netfilter}"
+    local _saved _key _value _rc=0 _d2k=0 _snapshot=0
+    if [ -e "$_state" ]; then
+        _saved=$(cat "$_state") || return 1
+        _snapshot=1
+    elif [ "$_legacy" = 1 ]; then
+        _saved='tcp_be_liberal=0
+checksum=1
+fastnat=1
+fastnat_xfrm=1'
     else
-        [ -w "$_d/nf_conntrack_fastnat" ] && echo 1 > "$_d/nf_conntrack_fastnat" 2>/dev/null
-        [ -w "$_m" ] && echo 1 > "$_m" 2>/dev/null
+        return 0
     fi
-    [ -w "$_d/nf_conntrack_fastnat_xfrm" ] && echo 1 > "$_d/nf_conntrack_fastnat_xfrm" 2>/dev/null
+
+    [ -n "$(pidof d2kd 2>/dev/null)" ] && _d2k=1
+    while IFS='=' read -r _key _value; do
+        [ -n "$_key" ] || continue
+        case "$_key" in
+            tcp_be_liberal|checksum|fastnat_xfrm) ;;
+            fastnat)
+                # Работающий d2k держит fastnat=0 и восстановит свой снимок сам.
+                if [ "$_d2k" = 1 ]; then
+                    [ "$_snapshot" = 0 ] || continue
+                    _value=0
+                fi
+                ;;
+            *) _rc=1; continue ;;
+        esac
+        case "${_value#-}" in ''|*[!0-9]*) _rc=1; continue ;; esac
+        [ -e "$_d/nf_conntrack_$_key" ] || continue
+        if [ "$_snapshot" = 0 ] && [ ! -w "$_d/nf_conntrack_$_key" ]; then
+            continue
+        fi
+        printf '%s\n' "$_value" > "$_d/nf_conntrack_$_key" || _rc=1
+    done <<EOF
+$_saved
+EOF
+    [ "$_rc" = 0 ] || return 1
+    [ "$_snapshot" = 0 ] || rm -f "$_state"
+}
+# z2k:shared:conntrack_snapshot:end
+
+# z2k:shared:restore_kernel_tuning:begin
+# Вызывается после снятия планировщика и хуков: если S99 stop не отработал,
+# снимок ещё на месте. Старая версия не записывала исходные значения.
+_z2k_restore_kernel_tuning() {
+    local _d="${Z2K_NF_SYSCTL:-/proc/sys/net/netfilter}" _m="${Z2K_FASTNAT_MODE:-/sys/kernel/fastnat/mode}"
+    local _rc=0
+    _z2k_conntrack_locked _z2k_conntrack_restore "${1:-0}" || _rc=1
+    if [ -z "$(pidof d2kd 2>/dev/null)" ] && [ -w "$_m" ]; then
+        printf '%s\n' 1 > "$_m" || _rc=1
+    fi
+    # Маршрутный кэш гасили версии до p-87.21 на роутерах без аппаратного NAT.
     if [ -w "$_d/nf_conntrack_fastroute" ] \
        && [ ! -d "${Z2K_HWNAT_DIR:-/proc/driver/hw_nat}" ]; then
-        echo 1 > "$_d/nf_conntrack_fastroute" 2>/dev/null
+        printf '%s\n' 1 > "$_d/nf_conntrack_fastroute" || _rc=1
     fi
-    return 0
+    return "$_rc"
 }
 # z2k:shared:restore_kernel_tuning:end
 
@@ -253,7 +318,7 @@ _z2k_purge_leftovers() {
               /tmp/zapret2-restart-fw.lock /tmp/zapret2-restart-fw.pending; do
         [ -e "$_f" ] || continue
         case "$_f" in
-            /tmp/z2k-job-*|/tmp/z2k_cleanup*) ;;
+            /tmp/z2k-job-*|/tmp/z2k_cleanup*|"${Z2K_CONNTRACK_STATE:-/var/run/z2k-conntrack.original}") ;;
             *) rm -rf "$_f" ;;
         esac
     done
@@ -302,6 +367,17 @@ _z2k_warp_routing_sweep() {
     return 0
 }
 # z2k:shared:warp_routing_sweep:end
+
+if [ "$(uname -s)" != Linux ]; then
+    log_error "Зачистка zapret2 доступна только на Linux." >&2
+    exit 1
+fi
+
+# После удаления init повторный запуск не должен применять старые значения.
+_conntrack_legacy=0
+if [ -r /opt/etc/init.d/S99zapret2 ] && ! grep -q '^_z2k_conntrack_restore()' /opt/etc/init.d/S99zapret2; then
+    _conntrack_legacy=1
+fi
 
 echo ""
 echo "============================================"
@@ -863,7 +939,11 @@ fi
 while iptables -w -t mangle -C _NDM_POSTROUTING_TTL -m mark --mark 0x40000000/0x40000000 -j RETURN 2>/dev/null; do
     iptables -w -t mangle -D _NDM_POSTROUTING_TTL -m mark --mark 0x40000000/0x40000000 -j RETURN 2>/dev/null || break
 done
-_z2k_restore_kernel_tuning
+_kernel_restore_failed=0
+_z2k_restore_kernel_tuning "$_conntrack_legacy" || {
+    log_warn "Не удалось восстановить часть сетевых параметров ядра."
+    _kernel_restore_failed=1
+}
 
 # Ipset: после снятия правил, иначе занятый набор не удалить.
 log_info "Очистка ipset..."
@@ -990,7 +1070,7 @@ fi
 # Чужой файл не затираем, а на порт 80 не возвращаем (см. саму функцию).
 _z2k_restore_stock_lighttpd
 
-_cleanup_incomplete=0
+_cleanup_incomplete=$_kernel_restore_failed
 _z2k_ip_hosts_clean || _cleanup_incomplete=1
 if ip -o link show 2>/dev/null | grep -q 'z2ktun[0-9]'; then
     log_error "Остался интерфейс WARP z2ktun: исчезнет после перезагрузки роутера."
@@ -1013,3 +1093,4 @@ echo ""
 case "$0" in
     /tmp/z2k_cleanup*) rm -f "$0" ;;
 esac
+exit "$_kernel_restore_failed"

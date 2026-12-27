@@ -456,19 +456,15 @@ set_flag() {
     # вид завязаны проверки вида `grep -q "^ENABLED=1"` в files/000-zapret2.sh и
     # z2k-nfqueue-selfheal.sh. Один ключ не должен выглядеть в конфиге
     # по-разному в зависимости от того, кто его последним трогал.
-    local _val _esc
+    local _val _tmp _sf_rc
     case "$val" in
         ''|*[!A-Za-z0-9_.-]*) _val="'$(printf '%s' "$val" | sed "s/'/'\\\\''/g")'" ;;
         *) _val="$val" ;;
     esac
-    # Второй слой — для sed: разделитель здесь слэш, & в замене означает «весь
-    # совпавший текст», а обратный слэш мог прийти из экранирования апострофа.
-    _esc=$(printf '%s' "$_val" | sed 's/[&/\\]/\\&/g')
-
     # ЗАМОК ВОКРУГ ЧТЕНИЯ-ИЗМЕНЕНИЯ-ЗАПИСИ.
     #
-    # Ниже grep решает, править существующую строку или дописать новую, а sed -i
-    # переписывает файл целиком. Между этими шагами другой процесс успевает
+    # Раньше grep решал, править существующую строку или дописать новую, а sed -i
+    # переписывал файл целиком. Между этими шагами другой процесс успевал
     # сделать ровно то же самое, и его правка исчезает: sed -i на BusyBox пишет
     # временный файл и переименовывает его поверх, то есть побеждает тот, кто
     # закончил вторым, а первый флаг возвращается к прежнему значению.
@@ -504,20 +500,29 @@ set_flag() {
         usleep 20000 2>/dev/null || sleep 1
     done
 
-    if grep -q "^${key}=" "$file"; then
-        # BSD sed (macOS tests) requires a backup suffix after -i; GNU and
-        # BusyBox accept the same form. The lock above makes this sidecar safe.
-        local _bak="$file.z2k-backup.$$"
-        sed -i.z2k-backup.$$ "s/^${key}=.*/${key}=${_esc}/" "$file" || {
-            rm -f "$_bak"
-            rmdir "$_lk" 2>/dev/null
-            return 1
-        }
-        rm -f "$_bak"
-    else
-        printf '%s=%s\n' "$key" "$_val" >> "$file"
+    # Сначала занимаем свой замок, затем проверяем встречный. Восстановление
+    # и панель делают симметричную проверку до снимка config. Если обе записи
+    # стартуют одновременно, одна отступит до замены файла.
+    if [ "$file" = "$ZAPRET2_DIR/config" ] && [ -d "${STRATEGY_CONFIG_LOCK:-/tmp/z2k-strategy-config.lock}" ]; then
+        rmdir "$_lk" 2>/dev/null
+        echo "config busy: $file" >&2
+        return 1
     fi
-    _sf_rc=$?
+    # При отсутствии LF дописывание через >> склеивало две настройки.
+    # ENVIRON сохраняет обратные слэши буквально, в отличие от awk -v.
+    _sf_rc=1
+    if _tmp=$(mktemp "$file.flag.XXXXXX"); then
+        if cp -p "$file" "$_tmp" && LC_ALL=C Z2K_FLAG_VALUE="$_val" awk -v key="$key" '
+            BEGIN { replacement=key "=" ENVIRON["Z2K_FLAG_VALUE"] }
+            index($0,key "=")==1 { print replacement; found=1; next }
+            { print }
+            END { if(!found) print replacement }
+        ' "$file" > "$_tmp" && mv -f "$_tmp" "$file"; then
+            _sf_rc=0
+        else
+            rm -f "$_tmp"
+        fi
+    fi
     rmdir "$_lk" 2>/dev/null
     return $_sf_rc
 }

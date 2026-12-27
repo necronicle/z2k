@@ -47,7 +47,7 @@ sed -e "s|^export PATH=|export PATH=$FIXTURE/bin:|" \
     -e "s|/tmp/z2k-sni-refresh.ts|$FIXTURE/sni.ts|g" \
     -e "s|/tmp/z2k-scheduler.mtime|$FIXTURE/sched.mtime|g" \
     -e "s|/proc/\$\$/oom_score_adj|$FIXTURE/oom_score_adj|g" \
-    -e 's|^    sleep 30$|    wait; exit 0|' \
+    -e 's|^ *sleep 30$|    wait; exit 0|' \
     "$ROOT/files/z2k-scheduler.sh" > "$DIR/z2k-scheduler.sh"
 
 tick() {
@@ -85,6 +85,9 @@ expect_calls "a remaining pending name retries after the backoff" 'retry
 retry'
 
 : > "$FIXTURE/calls"
+printf '1700012600\n' > "$FIXTURE/tmpstate.pause"
+tick 1700012599 04:00
+expect_calls "maintenance skips new tasks without marking them complete" ""
 tick 1700012600 04:00
 tick 1700012601 04:00
 expect_calls "nightly refresh wins and fires once even when retry is due" "nightly"

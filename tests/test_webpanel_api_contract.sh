@@ -73,6 +73,7 @@ WARP_LISTS_DIR="$LISTS_DIR/warp";               export WARP_LISTS_DIR
 STATE_FILE="$ZAPRET2_DIR/state.tsv";            export STATE_FILE
 STATE_FILE_FALLBACK="$SB/state-fallback.tsv";   export STATE_FILE_FALLBACK
 INIT_SCRIPT="$SB/S99-stub";                     export INIT_SCRIPT
+STRATEGY_CONFIG_LOCK="$SB/strategy-lock";       export STRATEGY_CONFIG_LOCK
 AU_MANIFEST_CACHE="$SB/manifest.json";          export AU_MANIFEST_CACHE
 Z2K_PANEL_SESS_TTL_FILE="$SB/session-ttl";       export Z2K_PANEL_SESS_TTL_FILE
 mkdir -p "$LISTS_DIR" "$CUSTOM_STRAT_DIR" "$ZAPRET2_DIR/lib"
@@ -82,11 +83,41 @@ printf 'ENABLED=1\nGAME_WARP_ENABLED=0\n' > "$CONFIG_FILE"
 # $ZAPRET2_DIR/lib, потом в /tmp/z2k/lib — свой кладём первым, чтобы тест не
 # зависел от того, что лежит в /tmp на машине сборки. utils.sh — по той же
 # причине (иначе подхватится чужой).
-printf '#!/bin/sh\ncreate_official_config() { return 0; }\n' > "$ZAPRET2_DIR/lib/config_official.sh"
+cat > "$ZAPRET2_DIR/lib/config_official.sh" <<'GENERATOR'
+create_official_config() {
+    [ -f "$SB/test-strategy-config" ] || return 0
+    local line='--lua-desync=automatic'
+    if [ -f "$ZAPRET2_DIR/lists/custom-strategies/rkn_tcp.txt" ]; then
+        line=$(cat "$ZAPRET2_DIR/lists/custom-strategies/rkn_tcp.txt")
+    fi
+    printf 'ENABLED=1\nNFQWS2_OPT="\n--filter-tcp=443 %s\n"\n' "$line" > "$1"
+}
+GENERATOR
 printf '#!/bin/sh\nsafe_config_read() { return 0; }\n'       > "$ZAPRET2_DIR/lib/utils.sh"
+mkdir -p "$ZAPRET2_DIR/nfq2"
+printf '#!/bin/sh\ncase "$*" in *NOPE*) exit 1 ;; esac\nexit 0\n' > "$ZAPRET2_DIR/nfq2/nfqws2"
+chmod +x "$ZAPRET2_DIR/nfq2/nfqws2"
 
 # Init-заглушка: печатает в stdout ровно так же, как настоящий S99 при restart.
-printf '#!/bin/sh\necho "Stopping nfqws2..."\necho "Starting nfqws2..."\nn=$(wc -l < "%s" 2>/dev/null | tr -d " "); echo restart >> "%s"\nif [ "${Z2K_TEST_FAIL_RESTART:-0}" = 1 ] && [ "$n" = 0 ]; then exit 1; fi\nexit 0\n' "$SB/restarts" "$SB/restarts" > "$INIT_SCRIPT"
+cat > "$INIT_SCRIPT" <<'INIT'
+#!/bin/sh
+[ "$1" = restart ] || exit 0
+echo "Stopping nfqws2..."
+rm -f "$Z2K_TEST_RUNNING"
+echo "Starting nfqws2..."
+echo restart >> "$SB/restarts"
+if [ -f "$SB/fail-next-restart" ]; then
+    rm -f "$SB/fail-next-restart"
+    echo "test: failed to start"
+    exit 1
+fi
+[ ! -f "$SB/fail-all-restarts" ] || exit 1
+if [ -f "$SB/skip-next-start" ]; then
+    rm -f "$SB/skip-next-start"
+    exit 0
+fi
+cp "$CONFIG_FILE" "$SB/running-config" && : > "$Z2K_TEST_RUNNING"
+INIT
 chmod +x "$INIT_SCRIPT"
 
 # Копия cgi/ с подменённым is_running: «сервис запущен» иначе определяется
@@ -138,11 +169,9 @@ else: print(v)
 }
 
 printf "\n--- /strategy/pool/reset: заголовки не затираются выводом restart ---\n"
-# strategy_pool_reset зовёт restart_service_if_running, а та ПЕЧАТАЕТ в stdout
-# (её контракт менять нельзя — на нём держится job-лог svc_action_async).
-# Захватить обязан api.sh, иначе первые байты ответа — «Stopping nfqws2...»,
-# lighttpd разбирает их как заголовок и отдаёт 500/мусор, а фронт валит кнопку
-# «вернуть авто» в ошибку при успешно выполненном сбросе.
+# Раньше вывод init шёл перед заголовками и lighttpd отдавал ошибку после
+# успешного сброса. Проверяем и HTTP, и то, какой конфиг прочитала служба.
+: > "$SB/test-strategy-config"
 : > "$Z2K_TEST_RUNNING"
 printf 'x\n' > "$CUSTOM_STRAT_DIR/rkn_tcp.txt"
 BODYF="$SB/body.txt"
@@ -155,9 +184,9 @@ assert_eq       "running: тело — валидный JSON"    "1" "$(json_ok_
 assert_contains "running: сброс отчитался ok"      '"ok":true' "$OUT"
 assert_not_contains "вывод restart не попал в тело" "Starting nfqws2" "$OUT"
 assert_eq       "custom-стратегия удалена"         "0" "$([ -f "$CUSTOM_STRAT_DIR/rkn_tcp.txt" ] && echo 1 || echo 0)"
+assert_eq       "running: рестарт подтверждён"      "true" "$(jget "$OUT" 'd["restarted"]')"
+assert_contains "служба работает на автоподборе"   '--lua-desync=automatic' "$(cat "$SB/running-config")"
 
-# Вторая ветка той же дыры: при остановленном сервисе функция печатает
-# «Сервис не запущен — пропускаю restart» — тоже в stdout, тоже до заголовков.
 rm -f "$Z2K_TEST_RUNNING"
 printf 'x\n' > "$CUSTOM_STRAT_DIR/yt_tcp.txt"
 printf 'pool=yt_tcp' > "$BODYF"
@@ -166,12 +195,64 @@ OUT=$(printf '%s\n' "$RAW" | cgi_body)
 assert_eq       "stopped: первая строка — статус"  "Status: 200 OK" "$(printf '%s\n' "$RAW" | cgi_status)"
 assert_eq       "stopped: тело — валидный JSON"    "1" "$(json_ok_p "$OUT")"
 assert_eq       "stopped: pool в ответе"           "yt_tcp" "$(jget "$OUT" 'd["pool"]')"
+assert_eq       "stopped: рестарта не было"         "false" "$(jget "$OUT" 'd["restarted"]')"
+assert_eq       "stopped: init не вызывался"        "1" "$(wc -l < "$SB/restarts" | tr -d ' ')"
 
 printf 'pool=nosuchpool' > "$BODYF"
 RAW=$(cgi POST /strategy/pool/reset "" "$BODYF")
 OUT=$(printf '%s\n' "$RAW" | cgi_body)
 assert_contains "неизвестный пул -> 400"           "Status: 400" "$(printf '%s\n' "$RAW" | cgi_status)"
 assert_eq       "отказ тоже валидный JSON"         "1" "$(json_ok_p "$OUT")"
+
+printf "\n--- /strategy/pool/save и reset: откат при сбое запуска ---\n"
+: > "$Z2K_TEST_RUNNING"
+printf '%s' 'NOPE' > "$BODYF"
+RAW=$(cgi_stub POST /strategy/pool/save 'pool=rkn_tcp' "$BODYF")
+assert_eq "save: невалидная строка -> 400" "Status: 400 Bad Request" "$(printf '%s\n' "$RAW" | cgi_status)"
+printf '%s' '--lua-desync=fake' > "$BODYF"
+RAW=$(cgi_stub POST /strategy/pool/save 'pool=rkn_tcp' "$BODYF")
+OUT=$(printf '%s\n' "$RAW" | cgi_body)
+assert_eq "save: первая строка — статус" "Status: 200 OK" "$(printf '%s\n' "$RAW" | cgi_status)"
+assert_eq "save: рестарт подтверждён" "true" "$(jget "$OUT" 'd["restarted"]')"
+assert_contains "служба запущена с сохранённой стратегией" '--lua-desync=fake' "$(cat "$SB/running-config")"
+cp "$CONFIG_FILE" "$SB/previous-config"
+cp "$CUSTOM_STRAT_DIR/rkn_tcp.txt" "$SB/previous-pool"
+
+for action in save reset; do
+    case "$action" in
+        save)
+            : > "$SB/fail-next-restart"
+            printf '%s' '--lua-desync=split2' > "$BODYF"
+            ;;
+        reset)
+            # Даже с нулевым кодом init демон может остаться остановлен.
+            : > "$SB/skip-next-start"
+            printf '%s' 'pool=rkn_tcp' > "$BODYF"
+            ;;
+    esac
+    : > "$SB/restarts"
+    RAW=$(cgi_stub POST "/strategy/pool/$action" 'pool=rkn_tcp' "$BODYF")
+    OUT=$(printf '%s\n' "$RAW" | cgi_body)
+    assert_eq "$action: сбой запуска -> 500" "Status: 500 Internal Server Error" "$(printf '%s\n' "$RAW" | cgi_status)"
+    assert_eq "$action: ответ об ошибке" "false" "$(jget "$OUT" 'd["ok"]')"
+    assert_eq "$action: причина видна в ответе" "true" \
+        "$(jget "$OUT" '"не удалось перезапустить службу" in d["error"]')"
+    assert_eq "$action: config восстановлен" 0 "$(cmp -s "$CONFIG_FILE" "$SB/previous-config"; echo "$?")"
+    assert_eq "$action: файл пула восстановлен" 0 \
+        "$(cmp -s "$CUSTOM_STRAT_DIR/rkn_tcp.txt" "$SB/previous-pool"; echo "$?")"
+    assert_eq "$action: служба запущена с прежним конфигом" 0 \
+        "$([ -f "$Z2K_TEST_RUNNING" ] && cmp -s "$SB/running-config" "$SB/previous-config"; echo "$?")"
+    assert_eq "$action: init вызван для применения и отката" 2 "$(wc -l < "$SB/restarts" | tr -d ' ')"
+done
+
+: > "$SB/fail-all-restarts"
+RAW=$(cgi_stub POST /strategy/pool/reset '' "$BODYF")
+OUT=$(printf '%s\n' "$RAW" | cgi_body)
+assert_eq "ответ сообщает, что не запустилась и прежняя конфигурация" "true" \
+    "$(jget "$OUT" '"Не удалось запустить службу с прежней конфигурацией" in d["error"]')"
+assert_eq "после второго сбоя файлы всё равно восстановлены" 0 \
+    "$(cmp -s "$CONFIG_FILE" "$SB/previous-config" && cmp -s "$CUSTOM_STRAT_DIR/rkn_tcp.txt" "$SB/previous-pool"; echo "$?")"
+rm -f "$SB/test-strategy-config" "$SB/fail-all-restarts"
 
 printf "\n--- /status: значение флага с кавычкой не рвёт JSON ---\n"
 # read_flag снимает только ОКРУЖАЮЩИЕ кавычки, так что правленный руками
@@ -183,9 +264,29 @@ assert_eq "тело /status — валидный JSON"      "1"    "$(json_ok_p 
 assert_eq "кавычка доехала экранированной"    '0"x'  "$(jget "$OUT" 'd["toggles"]["game_warp"]')"
 assert_eq "обратный слэш доехал экранированным" 'a\b' "$(jget "$OUT" 'd["toggles"]["dynamic_ttl"]')"
 assert_eq "кириллица не превратилась в escape" 'да'  "$(jget "$OUT" 'd["toggles"]["autohostlist"]')"
-printf 'ENABLED=1\nGAME_WARP_ENABLED=1\n' > "$CONFIG_FILE"
+cat > "$CONFIG_FILE" <<'FLAGS'
+DISABLE_CUSTOM=1
+DISABLE_CUSTOM=  '0'
+Z2K_DYNAMIC_TTL=0
+Z2K_DYNAMIC_TTL=  ""
+Z2K_AU_HOUR='27'
+Z2K_QUIC_OFF=1
+Z2K_YT_QUIC_OFF=1
+Z2K_GV_SERVER_REPLY2=0
+Z2K_AUTO_UPDATE_ENABLED=0
+GAME_WARP_ENABLED=0
+FLAGS
+printf '%s' 'GAME_WARP_ENABLED=  "1"  ' >> "$CONFIG_FILE"
 OUT=$(cgi GET /status "" | cgi_body)
-assert_eq "нормальный флаг читается как раньше" "1" "$(jget "$OUT" 'd["toggles"]["game_warp"]')"
+assert_eq "последний дубликат читается без завершающего перевода строки" "1" \
+    "$(jget "$OUT" 'd["toggles"]["game_warp"]')"
+assert_eq "customd читает последнее значение и инвертирует его" "1" "$(jget "$OUT" 'd["toggles"]["customd"]')"
+assert_eq "пустое последнее значение даёт умолчание" "1" "$(jget "$OUT" 'd["toggles"]["dynamic_ttl"]')"
+assert_eq "некорректный час нормализуется до 02" "02" "$(jget "$OUT" 'd["toggles"]["au_hour"]')"
+assert_eq "оба флага QUIC прочитаны" "['1', '1']" "$(jget "$OUT" '[d["toggles"][k] for k in ("quic_off", "yt_quic_off")]')"
+assert_eq "проверка ответа сервера и автообновление могут быть выключены" "['0', '0']" \
+    "$(jget "$OUT" '[d["toggles"][k] for k in ("gv_preflight", "auto_update")]')"
+printf '\n' >> "$CONFIG_FILE"
 
 assert_eq "nightly checks default on" "1" "$(jget "$OUT" 'd["toggles"]["media_nightly"]')"
 for val in 0 1; do
@@ -383,6 +484,16 @@ assert_eq "warp/devices/toggle bad mac — ok:false" "false" "$(jget "$OUT" 'd["
 printf 'ENABLED=1\nGAME_WARP_ENABLED=1\n' > "$CONFIG_FILE"
 cp "$WARP_LISTS_DIR/devices.txt" "$SB/devices-before-failure"
 touch "$SB/warp-ipset.fail"
+cp "$SCRIPT_DIR/files/z2k-warp-list-filter.awk" "$ZAPRET2_DIR/"
+printf '8.8.8.8\n' > "$SB/routes"
+RAW=$(cgi POST /warp/list/save "name=custom&mode=create" "$SB/routes")
+assert_contains "сохранённый список не выдаётся за применённый" "500 Internal Server Error" "$RAW"
+assert_eq "данные сохранены для повтора" "8.8.8.8" "$(cat "$WARP_LISTS_DIR/custom.txt")"
+printf 'name=custom&value=0' > "$SB/off"
+RAW=$(cgi POST /warp/list/toggle "" "$SB/off")
+assert_contains "ошибка применения переключателя" "500 Internal Server Error" "$RAW"
+RAW=$(cgi POST /warp/list/delete "" "$SB/off")
+assert_contains "ошибка применения удаления" "500 Internal Server Error" "$RAW"
 printf 'mac=aa:bb:cc:dd:ee:ff&value=1\n' > "$SB/tg.body"
 OUT=$(cgi POST /warp/devices/toggle "" "$SB/tg.body" | cgi_body)
 assert_eq "warp/devices/toggle apply failure reported" "false" "$(jget "$OUT" 'd["ok"]')"

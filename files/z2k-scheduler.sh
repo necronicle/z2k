@@ -489,6 +489,20 @@ while true; do
     hhmm=$(date +%H:%M)
     today=$(date +%Y-%m-%d)
     now_epoch=$(date +%s)
+    # Пауза не убивает уже запущенные задания и не меняет постоянный конфиг.
+    # Перевод часов назад не должен оставлять роутер без обслуживания надолго.
+    pause=${Z2K_SCHED_PAUSE:-$TMP_STATE.pause}
+    if [ -r "$pause" ] && read -r until < "$pause"; then
+        case "$until" in
+            ''|0*|*[!0-9]*|????????????*) ;;
+            *)
+                left=$((until - now_epoch))
+                if [ "$left" -gt 0 ] && [ "$left" -le 1800 ]; then
+                    sleep 30
+                    continue
+                fi ;;
+        esac
+    fi
     insta_full_started=0
     if ! meta_dns_refresh_running; then
         refresh_instagram_after_update

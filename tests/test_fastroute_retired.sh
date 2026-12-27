@@ -17,13 +17,16 @@ no() { FAIL=$((FAIL+1)); printf '[FAIL] %s (want=%s got=%s)\n' "$1" "$2" "$3"; }
 
 extract_fn() {
     awk -v fn="$1" '
-        $0 ~ "^"fn"\\(\\)[ \t]*$" { inf=1 }
+        $0 ~ "^"fn"\\(\\)([ \t]*[{(])?[ \t]*$" { inf=1 }
         inf { print }
-        inf && /^}/ { exit }
+        inf && /^[})]/ { exit }
     ' "$2"
 }
 FNS="$TMP/fns.sh"
 {
+    extract_fn _z2k_conntrack_locked "$INIT"; echo
+    extract_fn _z2k_conntrack_restore "$INIT"; echo
+    extract_fn _z2k_conntrack_apply "$INIT"; echo
     extract_fn z2k_fastroute_retire_once "$INIT"; echo
     extract_fn z2k_conntrack_tune_start  "$INIT"; echo
     extract_fn z2k_conntrack_tune_stop   "$INIT"; echo
@@ -34,6 +37,7 @@ done
 
 mk_sysctl() {
     rm -rf "$TMP/nf" "$TMP/z2k"; mkdir -p "$TMP/nf" "$TMP/z2k/state"
+    rm -f "$STATE"
     echo 0 > "$TMP/nf/nf_conntrack_tcp_be_liberal"
     echo 1 > "$TMP/nf/nf_conntrack_checksum"
     echo 1 > "$TMP/nf/nf_conntrack_fastnat"
@@ -42,12 +46,19 @@ mk_sysctl() {
 }
 val() { cat "$TMP/nf/$1"; }
 MARK="$TMP/z2k/state/fastroute-retired.done"
+STATE="$TMP/conntrack.original"
+TEST_SH="${Z2K_TEST_SH:-sh}"
 
-# run <hwnat_present 0|1> <fn>
+# run <hwnat_present 0|1> <fn> [d2kd_running 0|1]
 run() {
     local hwdir="$TMP/hw_nat_absent"
     [ "$1" = "1" ] && { hwdir="$TMP/hw_nat"; mkdir -p "$hwdir"; }
-    ( Z2K_NF_SYSCTL="$TMP/nf" Z2K_HWNAT_DIR="$hwdir" ZAPRET2_DIR="$TMP/z2k" sh -c ". \"$FNS\"; $2" ) >"$TMP/out" 2>&1
+    Z2K_NF_SYSCTL="$TMP/nf" Z2K_HWNAT_DIR="$hwdir" ZAPRET2_DIR="$TMP/z2k" \
+        Z2K_CONNTRACK_STATE="$STATE" FNS="$FNS" TUNE_FN="$2" D2KD_RUNNING="${3:-0}" "$TEST_SH" -c '
+        pidof() { [ "$1" = d2kd ] && [ "$D2KD_RUNNING" = 1 ] && echo 123; }
+        . "$FNS"
+        "$TUNE_FN"
+    ' >"$TMP/out" 2>&1
 }
 
 # 1. Заводское значение: старт его не трогает, fastnat гасится как раньше.
@@ -63,7 +74,7 @@ grep -q "fastroute=1" "$TMP/out" && ok "возврат записан в жур�
 
 # 3. Только один раз: ручной 0 после возврата не перетирается.
 echo 0 > "$TMP/nf/nf_conntrack_fastroute"
-( Z2K_NF_SYSCTL="$TMP/nf" Z2K_HWNAT_DIR="$TMP/hw_nat_absent" ZAPRET2_DIR="$TMP/z2k" sh -c ". \"$FNS\"; z2k_conntrack_tune_start" ) >/dev/null 2>&1
+run 0 z2k_conntrack_tune_start
 [ "$(val nf_conntrack_fastroute)" = 0 ] && ok "повторный старт не трогает ручной 0" || no "повтор" 0 "$(val nf_conntrack_fastroute)"
 
 # 4. Драйвер аппаратного NAT есть: там мы fastroute не гасили и не возвращаем.
@@ -81,7 +92,78 @@ mk_sysctl 1; rm -f "$TMP/nf/nf_conntrack_fastroute"; run 0 z2k_conntrack_tune_st
 [ $? -eq 0 ] && ok "нет файла fastroute: старт возвращает 0" || no "нет файла" 0 "$?"
 [ ! -e "$TMP/nf/nf_conntrack_fastroute" ] && ok "нет файла fastroute: не создан" || no "файл создан" "absent" "present"
 
-# 7. Ни тумблера, ни ключа, ни маршрута API больше нет.
+# 7. Исходные значения нужны даже при повторном start_fw из хука NDM.
+conntrack_vals() {
+    local key
+    for key in tcp_be_liberal checksum fastnat fastnat_xfrm; do
+        val "nf_conntrack_$key" 2>/dev/null || printf 'absent\n'
+    done | paste -sd ' ' -
+}
+mk_sysctl 1
+printf '2\n' > "$TMP/nf/nf_conntrack_fastnat_xfrm"
+printf '0\n' > "$TMP/nf/nf_conntrack_fastnat"
+printf '0\n' > "$TMP/nf/nf_conntrack_checksum"
+run 0 z2k_conntrack_tune_start
+[ "$(conntrack_vals)" = '1 0 0 0' ] && ok "рабочие значения conntrack" || no "рабочие значения" '1 0 0 0' "$(conntrack_vals)"
+printf '1\n' > "$TMP/nf/nf_conntrack_fastnat"
+run 0 z2k_conntrack_tune_start
+[ "$(conntrack_vals)" = '1 0 0 0' ] && ok "повторное применение настроек" || no "повторное применение" '1 0 0 0' "$(conntrack_vals)"
+run 0 z2k_conntrack_tune_stop
+[ "$(conntrack_vals)" = '0 0 0 2' ] && [ ! -e "$STATE" ] && ok "stop вернул исходный снимок" \
+    || no "stop вернул исходный снимок" '0 0 0 2 без снимка' "$(conntrack_vals)"
+
+# Параллельный start_fw из NDM и планировщика используют один снимок.
+mk_sysctl 1
+run 0 z2k_conntrack_tune_start & first=$!
+run 0 z2k_conntrack_tune_start & second=$!
+wait "$first"; first_rc=$?
+wait "$second"; second_rc=$?
+if [ "$first_rc/$second_rc" = 0/0 ] && run 0 z2k_conntrack_tune_stop && [ "$(conntrack_vals)" = '0 1 1 1' ]; then
+    ok "параллельные старты сохранили исходные значения"
+else
+    no "параллельные старты и stop" '0/0: 0 1 1 1' "$first_rc/$second_rc: $(conntrack_vals)"
+fi
+
+# У следующего запуска свой снимок. Если d2kd держит fastnat выключенным,
+# stop возвращает остальные параметры и отпускает fastnat этому процессу.
+printf '1\n' > "$TMP/nf/nf_conntrack_fastnat"
+printf '1\n' > "$TMP/nf/nf_conntrack_tcp_be_liberal"
+printf '2\n' > "$TMP/nf/nf_conntrack_fastnat_xfrm"
+rm -f "$TMP/nf/nf_conntrack_checksum"
+run 0 z2k_conntrack_tune_start
+run 0 z2k_conntrack_tune_stop 1
+[ "$(conntrack_vals)" = '1 absent 0 2' ] && ok "stop при работающем d2kd и отсутствующем checksum" \
+    || no "stop при работающем d2kd" '1 absent 0 2' "$(conntrack_vals)"
+
+# Ошибка записи снимка не должна менять ни одно значение.
+mk_sysctl 1
+if (STATE="$TMP/no-dir/state"; run 0 z2k_conntrack_tune_start); then
+    no "не удалось сохранить снимок" "код ошибки" "успех"
+elif [ "$(conntrack_vals)" = '0 1 1 1' ]; then
+    ok "при ошибке сохранения sysctl не изменились"
+else
+    no "при ошибке сохранения sysctl не изменились" '0 1 1 1' "$(conntrack_vals)"
+fi
+
+# Ошибка восстановления оставляет снимок для следующего stop или удаления.
+mk_sysctl 1
+run 0 z2k_conntrack_tune_start
+rm "$TMP/nf/nf_conntrack_checksum"
+mkdir "$TMP/nf/nf_conntrack_checksum"
+if run 0 z2k_conntrack_tune_stop; then
+    no "один sysctl не удалось восстановить" "код ошибки" "успех"
+elif [ -f "$STATE" ]; then
+    ok "сбой stop оставил снимок"
+else
+    no "сбой stop оставил снимок" present absent
+fi
+rmdir "$TMP/nf/nf_conntrack_checksum"
+printf '0\n' > "$TMP/nf/nf_conntrack_checksum"
+run 0 z2k_conntrack_tune_stop
+[ "$(conntrack_vals)" = '0 1 1 1' ] && [ ! -e "$STATE" ] && ok "повторный stop закончил восстановление" \
+    || no "повторный stop" '0 1 1 1 без снимка' "$(conntrack_vals)"
+
+# 8. Ни тумблера, ни ключа, ни маршрута API больше нет.
 for f in webpanel/cgi/actions.sh webpanel/cgi/api.sh webpanel/www/js/pages/toggles.js lib/config_official.sh files/S99zapret2.new files/z2k-diag.sh; do
     n=$(grep -c 'Z2K_FASTROUTE_OFF\|toggle_fastroute\|toggle/fastroute\|fastroute_snapshot' "$HERE/$f")
     [ "$n" = 0 ] && ok "$f: следов тумблера нет" || no "$f: следы тумблера" 0 "$n"

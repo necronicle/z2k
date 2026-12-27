@@ -813,6 +813,162 @@ body[data-sidebar="collapsed"] { padding-left: var(--sidebar-w-collapsed); }
   max-width: 68ch;
 }
 
+.router-tools > summary { cursor: pointer; font-size: 15px; font-weight: 600; }
+.router-tools[open] > summary { margin-bottom: var(--space-12); }
+.router-tools h3, .router-tools .btn-row, .router-tools .status-grid { margin-top: var(--space-16); }
+.router-tools select { width: 100%; padding: 8px; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; }
+.router-tools pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
+.router-tools [data-snapshot] { margin-block: 14px; }
+.event-toolbar { display: flex; gap: 8px; align-items: center; justify-content: space-between; color: var(--text-muted); font-size: 13px; }
+.event-more { color: var(--accent); font: inherit; font-size: 13px; cursor: pointer; background: none; border: 0; padding: 0 0 14px; }
+.event-more:hover { text-decoration: underline; }
+.router-event[hidden], .router-event-day[hidden], .event-more[hidden] { display: none; }
+.router-tools [data-pause] { color: var(--warn); }
+.event-filter { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-muted); cursor: pointer; }
+.event-filter input { accent-color: var(--accent); }
+.router-tools .maintenance { border-top: 1px solid var(--border); padding-top: var(--space-12); }
+.router-tools .maintenance summary { cursor: pointer; font-size: 14px; font-weight: 500; }
+.router-tools .maintenance .desc { margin-top: 10px; }
+#nav:has(.resource-sidebar) > * { flex-shrink: 0; }
+#nav .resource-sidebar {
+  margin: auto 4px 10px;
+  flex-shrink: 0;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+#nav .resource-sidebar + .nav-external { margin-top: 0; }
+.resource-sidebar summary { cursor: pointer; padding: 10px; list-style: none; }
+.resource-sidebar summary::-webkit-details-marker { display: none; }
+.resource-sidebar summary:hover { background: var(--bg-card-hover); border-radius: 10px; }
+.resource-title, .resource-values, .resource-breakdown > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px;
+}
+.resource-title { font-size: 13px; font-weight: 600; margin-bottom: 8px; }
+.resource-title svg { color: var(--text-muted); }
+.resource-sidebar[open] .resource-title svg { transform: rotate(180deg); }
+.resource-sidebar .cpu { color: var(--accent); }
+.resource-sidebar .ram { color: #a78bfa; }
+:root[data-theme="light"] .resource-sidebar .ram { color: #7451bc; }
+.resource-values > span { display: flex; align-items: center; gap: 5px; font-weight: 500; }
+.resource-values > span::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.resource-values b, .resource-breakdown b { color: var(--text); font-weight: 600; }
+.resource-graph { display: block; width: 100%; height: 46px; margin-top: 5px; }
+.resource-breakdown { border-top: 1px solid var(--border); padding: 9px; font-size: 11px; }
+.resource-breakdown > div { margin-bottom: 6px; }
+.resource-breakdown .resource-process { display: grid; grid-template-columns: minmax(0,1fr) 36px 50px; text-align: right; }
+.resource-process span:first-child { text-align: left; overflow-wrap: anywhere; }
+.resource-process:nth-child(3) { color: var(--text-muted); margin-top: 12px; }
+@media (min-width: 768px) and (min-height: 501px) {
+  body[data-sidebar="collapsed"] #nav .resource-sidebar { display: none; }
+  body[data-sidebar="collapsed"] #nav .nav-external { margin-top: auto; }
+}
+@media (max-width: 767.98px), (max-height: 500px) {
+  #nav .resource-sidebar { margin-inline: 14px; }
+}
+
+.router-event-day + .router-event-day {
+  margin-top: var(--space-16);
+}
+
+.router-event-date {
+  margin: 0 0 var(--space-4);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.router-event-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.router-event {
+  display: grid;
+  grid-template-columns: 62px 24px minmax(0, 1fr) auto auto;
+  grid-template-areas: "time icon name count status";
+  align-items: center;
+  gap: var(--space-8);
+  padding: var(--space-8) 0;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+  line-height: 1.4;
+  --event-color: var(--text-muted);
+  --event-background: var(--bg-card-hover);
+}
+
+.router-event.good { --event-color: var(--good); --event-background: var(--good-alpha-soft); }
+.router-event.bad { --event-color: var(--bad); --event-background: var(--bad-alpha-soft); }
+.router-event.warn { --event-color: var(--warn); --event-background: var(--warn-alpha-soft); }
+.router-event.start { --event-color: var(--accent); }
+
+.router-event-time {
+  grid-area: time;
+  color: var(--text-muted);
+  font: 12px var(--font-mono);
+}
+
+.router-event-icon {
+  grid-area: icon;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--event-background);
+  color: var(--event-color);
+}
+
+.router-event-name {
+  grid-area: name;
+  font-weight: 500;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.router-event-duration,
+.router-event-count {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.router-event-duration::before { content: " · "; margin-inline: 4px; }
+.router-event-count { grid-area: count; text-align: end; }
+
+.router-event-status {
+  grid-area: status;
+  justify-self: end;
+  max-width: 100%;
+  padding: 2px var(--space-8);
+  border-radius: 999px;
+  background: var(--event-background);
+  color: var(--event-color);
+  font-size: 12px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 520px) {
+  .router-event {
+    grid-template-columns: 24px minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      "icon name name count"
+      ". time status status";
+    row-gap: var(--space-4);
+  }
+
+  .router-event-status { justify-self: end; }
+}
+
 /* ---------- CREDITS ---------- */
 .credits-intro {
   text-align: center;

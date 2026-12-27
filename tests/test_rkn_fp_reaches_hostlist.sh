@@ -75,6 +75,7 @@ for a in "$@"; do
     prev="$a"
 done
 asset="${url##*/}"
+case "${GEO_FAIL_ASSET:-}" in "$asset"|all) printf '503 0.075'; exit 0 ;; esac
 [ -n "$hdr" ] && printf 'HTTP/1.1 200 OK\r\n\r\n' > "$hdr"
 # Апстрим НЕ меняется ни разу за весь тест: ETag один и тот же на все прогоны.
 if [ -n "$cmp" ] && [ -f "$cmp" ] && [ "$(cat "$cmp" 2>/dev/null)" = "upstream-v1" ]; then
@@ -136,8 +137,10 @@ run() {
         Z2K_RKN_FP_MARK="$SB/mark.sha256" \
         Z2K_RKN_FP_COPY="$SB/mark.list" \
         Z2K_VPS_GH_IP="" \
+        GEO_FAIL_ASSET="${GEO_FAIL_ASSET:-}" \
         DL_LOG="$TMP/dl.log" \
-        "$Z2K_TEST_SH" "$GEO" fetch >>"$TMP/geo.log" 2>&1
+        "$Z2K_TEST_SH" "$GEO" fetch --report >"$TMP/geo.report" 2>>"$TMP/geo.log"
+    printf '%s\n' "$?" > "$TMP/geo.rc"
     grep -c '^DL200' "$TMP/dl.log" 2>/dev/null | tr -d ' \t'
 }
 
@@ -205,11 +208,38 @@ else
     no "домен держится в цели" "restored.example.com присутствует" "исчез"
 fi
 
+# Часть загрузок недоступна, но исправление локального списка на ответах 304
+# тоже должно сообщить ночному запуску, что службе нужно перечитать файлы.
+printf 'c.youtube.com\ngooglevideo.com\n' > "$EX/TCP/YT_GV/List.txt"
+cp "$EX/TCP_Discord.txt" "$TMP/discord.before"
+GEO_FAIL_ASSET=discord.txt run >/dev/null
+r="$(cat "$TMP/geo.rc"):$(cat "$TMP/geo.report")"
+if [ "$r" = "2:changed=1" ] && ! grep -qxF c.youtube.com "$EX/TCP/YT_GV/List.txt" && \
+   cmp -s "$EX/TCP_Discord.txt" "$TMP/discord.before"; then
+    ok "сбой Discord не мешает исправить и отметить локальный список YT_GV"
+else
+    no "частичный прогон сообщает об изменении и сохраняет прежний Discord" "2:changed=1" "$r"
+fi
+GEO_FAIL_ASSET=discord.txt run >/dev/null
+r="$(cat "$TMP/geo.rc"):$(cat "$TMP/geo.report")"
+if [ "$r" = "2:changed=0" ]; then
+    ok "повтор при том же сбое возвращает частичный результат без изменений"
+else
+    no "повтор без новых изменений" "2:changed=0" "$r"
+fi
+GEO_FAIL_ASSET=all run >/dev/null
+r="$(cat "$TMP/geo.rc"):$(cat "$TMP/geo.report")"
+if [ "$r" = "1:changed=0" ]; then
+    ok "недоступность всех источников видна даже при наличии прежних списков"
+else
+    no "когда все источники недоступны" "1:changed=0" "$r"
+fi
+
 # --- 5) роутер без sha256: запасной путь по копии списка ---------------------
 # На таком роутере гейт установки не делает вовсе ничего (ему нечем считать),
 # поэтому единственный шанс правки доехать — сравнение с копией.
 mkdir -p "$TMP/nosha"
-for c in awk sort sed grep cat cp mv rm mkdir wc tr cmp printf date touch find dirname basename; do
+for c in awk sort sed grep cat cp mv rm mkdir mktemp chmod wc tr cmp printf date touch find dirname basename; do
     p=$(command -v "$c" 2>/dev/null) && ln -sf "$p" "$TMP/nosha/$c"
 done
 ln -sf "$TMP/bin/curl" "$TMP/nosha/curl"

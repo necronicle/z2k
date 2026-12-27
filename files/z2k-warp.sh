@@ -128,16 +128,11 @@ z2k_warp_trust_roots() {
 z2k_warp_trust_roots
 
 _wlog() { echo "[z2k-warp] $*" >&2; }
-warp_flag() { grep -m1 '^GAME_WARP_ENABLED=' "$CONFIG_FILE" 2>/dev/null | cut -d= -f2 | tr -d '" '; }
+warp_flag() {
+    awk -F= '$1=="GAME_WARP_ENABLED" { value=$2 } END { gsub(/["\047[:space:]]/,"",value); print value }' "$CONFIG_FILE" 2>/dev/null
+}
 warp_set_flag() {
-    [ -f "$CONFIG_FILE" ] || return 0
-    local tmp="$CONFIG_FILE.warp.$$"
-    if grep -q '^GAME_WARP_ENABLED=' "$CONFIG_FILE"; then
-        sed "s/^GAME_WARP_ENABLED=.*/GAME_WARP_ENABLED=$1/" "$CONFIG_FILE" > "$tmp" && mv -f "$tmp" "$CONFIG_FILE"
-    else
-        printf 'GAME_WARP_ENABLED=%s\n' "$1" >> "$CONFIG_FILE"
-    fi
-    rm -f "$tmp" 2>/dev/null
+    command -v set_flag >/dev/null 2>&1 && set_flag GAME_WARP_ENABLED "$1" "$CONFIG_FILE"
 }
 # Поля status.json / device.json — без jq: ключ → значение.
 _json_str() { sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$1" 2>/dev/null | head -1; }
@@ -403,7 +398,47 @@ warp_excl_load() {
     mv -f "$tmp" "$WARP_DOMAINS_EXCL"
 }
 
-warp_ipset_all() {
+# Все три входа используют один z2k_warp_new. Блокировка только вокруг
+# swap не спасает: второй restore успевает затереть уже загруженный набор.
+# PID в имени вложенного каталога позволяет убрать именно умершего владельца,
+# не удалив новый замок в гонке двух уборщиков.
+warp_ipset_all() (
+    local pending="${WARP_DOMAINS}.reload-pending" lock="${WARP_DOMAINS}.reload-lock"
+    local waited=0 owner pid me rest
+    # $$ в подоболочке принадлежит родителю, который может завершиться раньше.
+    read -r me rest < /proc/self/stat || me=$$
+    mkdir -p "$(dirname "$pending")" || exit 1
+    # Запрос, пришедший после чтения исходников первым процессом, обязан
+    # пережить его успешный swap, даже если ожидание замка истекло.
+    touch "$pending.request" || exit 1
+    while ! mkdir "$lock" 2>/dev/null; do
+        for owner in "$lock"/[0-9]*; do
+            [ -d "$owner" ] || continue
+            pid=${owner##*/}
+            case "$pid" in *[!0-9]*) continue ;; esac
+            kill -0 "$pid" 2>/dev/null || rmdir "$owner" 2>/dev/null
+        done
+        [ "$waited" -lt "$WARP_OP_LOCK_WAIT" ] || exit 1
+        sleep 1
+        waited=$((waited + 1))
+        rmdir "$lock" 2>/dev/null || :
+    done
+    mkdir "$lock/$me" || exit 1
+    # Другой уборщик мог убрать пустой каталог между двумя mkdir.
+    set -- "$lock"/[0-9]*
+    if [ "$#" != 1 ] || [ "$1" != "$lock/$me" ]; then
+        rmdir "$lock/$me" 2>/dev/null
+        exit 1
+    fi
+    trap 'rmdir "$lock/$me" "$lock" 2>/dev/null || :' EXIT
+    trap 'exit 1' HUP INT TERM
+    # Пустой набор допустим. Повтор нужен только после оборванной загрузки.
+    mv -f "$pending.request" "$pending" 2>/dev/null || touch "$pending" || exit 1
+    warp_ipset_apply || exit 1
+    rm -f "$pending"
+)
+
+warp_ipset_apply() {
     if [ "${Z2K_PLATFORM:-}" = openwrt ]; then ow_warp_claim || return 1; fi
     warp_ipset_load || return 1
     warp_domains_load || return 1
@@ -513,6 +548,35 @@ warp_dns_capture_outputs() {
         }' | LC_ALL=C sort -u
 }
 
+# На стабильном роутере поштучная проверка каждого выхода порождала
+# десятки iptables каждые 30 с. Доверяем лишь полному снимку обеих цепочек
+# без старых копий. При любом отличии остаётся обычная проверка через -C.
+warp_dns_complete() {
+    local output forward
+    output=$("$1" -w -t filter -S OUTPUT 2>/dev/null) || return 1
+    forward=$("$1" -w -t filter -S FORWARD 2>/dev/null) || return 1
+    printf '%s\n' "$output" "$forward" | LC_ALL=C awk -v outputs="$2" -v target="$WARP_DNS_QUEUE" '
+        BEGIN {
+            n=split(outputs,dev," ")
+            for(i=1;i<=n;i++) for(j=1;j<=2;j++) {
+                proto=(j==1?"udp":"tcp")
+                matchpart=" -o " dev[i] " -p " proto " --sport 53"
+                want["-A OUTPUT" matchpart " -j " target]=1
+                want["-A FORWARD" matchpart " -m conntrack --ctstate ESTABLISHED -j " target]=1
+            }
+        }
+        /-j NFLOG / { bad=1 }
+        /-j NFQUEUE / {
+            sub(/-p udp -m udp /,"-p udp ")
+            sub(/-p tcp -m tcp /,"-p tcp ")
+            delete want[$0]
+        }
+        END {
+            for(rule in want) exit 1
+            if(!n || bad) exit 1
+        }'
+}
+
 warp_dns_capture_up() {
     local ch proto out ifaces ipt m defaults="br+ nwg+"
     if [ "${Z2K_PLATFORM:-}" = openwrt ]; then defaults=$(ow_warp_lan) || return 1; fi
@@ -525,6 +589,7 @@ warp_dns_capture_up() {
         esac
     done
     for ipt in $(warp_dns_capture_tools); do
+        warp_dns_complete "$ipt" "$defaults $ifaces" && continue
         for out in $defaults $ifaces; do
             for ch in OUTPUT FORWARD; do
                 for proto in udp tcp; do
@@ -1510,8 +1575,22 @@ warp_op_superseded() {
     return 3
 }
 
+warp_enable_failed() {
+    if [ "$1" = "1" ]; then
+        logger -t z2k-warp "Automatic restore failed: $2" 2>/dev/null || true
+    else
+        _wlog "$2"
+        warp_set_flag 0
+    fi
+    warp_op_unlock
+    warp_op_end
+    return 1
+}
+
 warp_enable() {
+    local automatic=0
     if [ "${1:-}" = "--if-idle" ] || [ "${Z2K_WARP_IF_IDLE:-0}" = "1" ]; then
+        automatic=1
         warp_op_active && return 0
     fi
     warp_op_begin
@@ -1520,11 +1599,20 @@ warp_enable() {
     if [ "${Z2K_PLATFORM:-}" = openwrt ] && ! ow_warp_claim; then
         warp_op_unlock; warp_op_end; return 1
     fi
-    warp_set_flag 1
+    # Firewall recovery follows the saved preference, even when setup fails.
+    if [ "$automatic" = "1" ]; then
+        if [ "$(warp_flag)" != "1" ]; then
+            warp_op_unlock
+            warp_op_end
+            return 0
+        fi
+    else
+        warp_set_flag 1 || { warp_op_unlock; warp_op_end; return 1; }
+    fi
     warp_unpin_legacy
-    [ -x "$WARP_BIN" ] || { _wlog "движок не установлен — нажмите «Установить»"; warp_set_flag 0; warp_op_unlock; warp_op_end; return 1; }
-    warp_ipset_all || { _wlog "WARP destination sets unavailable"; warp_set_flag 0; warp_op_unlock; warp_op_end; return 1; }
-    ipset list -n "$WARP_IPSET" >/dev/null 2>&1 || { _wlog "cannot create ipset $WARP_IPSET"; warp_set_flag 0; warp_op_unlock; warp_op_end; return 1; }
+    [ -x "$WARP_BIN" ] || { warp_enable_failed "$automatic" "движок не установлен — нажмите «Установить»"; return 1; }
+    warp_ipset_all || { warp_enable_failed "$automatic" "WARP destination sets or policy unavailable"; return 1; }
+    ipset list -n "$WARP_IPSET" >/dev/null 2>&1 || { warp_enable_failed "$automatic" "cannot create ipset $WARP_IPSET"; return 1; }
     warp_dns_capture_up
     warp_daemon_running || sh "$WARP_INIT" start >/dev/null 2>&1
     warp_op_unlock
@@ -1566,7 +1654,7 @@ warp_disable() {
     warp_op_lock || { warp_op_superseded; return 3; }
     warp_op_current || { warp_op_unlock; warp_op_superseded; return 3; }
     if [ "${Z2K_PLATFORM:-}" = openwrt ] && [ ! -f /var/run/z2k-warp.resources ]; then
-        warp_set_flag 0
+        warp_set_flag 0 || { warp_op_unlock; warp_op_end; return 1; }
         warp_op_unlock
         warp_op_end
         return 0
@@ -1581,7 +1669,7 @@ warp_disable() {
     warp_policy6_clear
     warp_dns_sets_destroy
     if [ "${Z2K_PLATFORM:-}" = openwrt ]; then rm -f /var/run/z2k-warp.routing; fi
-    warp_set_flag 0
+    warp_set_flag 0 || { warp_op_unlock; warp_op_end; return 1; }
     warp_op_unlock
     warp_op_end
     return 0
@@ -1669,9 +1757,13 @@ warp_selfheal() {
     fi
     warp_daemon_running || { warp_note_death; sh "$WARP_INIT" start >/dev/null 2>&1; return 0; }
     if warp_ready; then
-        ipset list -n "$WARP_IPSET" >/dev/null 2>&1 || warp_ipset_all
+        local reload_failed=0
+        if [ -f "${WARP_DOMAINS}.reload-pending" ] || [ -f "${WARP_DOMAINS}.reload-pending.request" ] || ! ipset list -n "$WARP_IPSET" >/dev/null 2>&1; then
+            warp_ipset_all || reload_failed=1
+        fi
         warp_pbr_up || return 1
-        warp_forward_ensure
+        warp_forward_ensure || return 1
+        return "$reload_failed"
     else
         warp_pbr_down            # fail open: напрямую лучше, чем в чёрную дыру
     fi

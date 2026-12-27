@@ -497,10 +497,13 @@ _etag_finalize() {
     # body we just installed.
     local tmp="$1" dest="$2"
     if [ -f "${tmp}.etag" ]; then
-        mv -f "${tmp}.etag" "${dest}.etag" 2>/dev/null
-    else
-        rm -f "${dest}.etag"
+        cmp -s "${tmp}.etag" "${dest}.etag" && return 0
+        if [ ! -d "${dest}.etag" ] && mv -f "${tmp}.etag" "${dest}.etag" 2>/dev/null; then
+            return 0
+        fi
+        log_msg "WARN: $dest ETag could not be saved, dropping the old ETag"
     fi
+    rm -f "${dest}.etag"
 }
 _etag_cleanup() {
     rm -f "$1" "${1}.etag"
@@ -532,6 +535,7 @@ log_msg() {
 # ОБНОВЛЕНИЕ СПИСКОВ
 # ==============================================================================
 
+# 0 unchanged, 1 failed, 2 updated, 3 an optional upstream file is unavailable.
 update_list() {
     local name=$1
     local url=$2
@@ -565,6 +569,8 @@ update_list() {
             # 31.08.2026). Итог держит сводная строка прогона: сколько списков
             # обновилось и сколько оказалось недоступно.
             log_msg "$name: у апстрима нет или недоступен, пропускаю"
+            _etag_cleanup "$tmp"
+            return 3
         elif [ "${Z2K_FETCH_ALL_404:-0}" = "1" ] || [ "${Z2K_FETCH_AUTH_404:-0}" = "1" ]; then
             log_msg "$name: у апстрима такого файла нет (404), пропускаю"
         else
@@ -582,7 +588,10 @@ update_list() {
     fi
 
     # Убрать CRLF
-    sed -i 's/\r$//' "$tmp" 2>/dev/null
+    if ! sed -i 's/\r$//' "$tmp" 2>/dev/null; then
+        _etag_cleanup "$tmp"
+        return 1
+    fi
 
     # Content guard. A CDN/GitHub edge serving an error page returns HTTP 200
     # with an HTML/JSON body, which passes z2k_fetch and the non-empty check.
@@ -614,32 +623,21 @@ update_list() {
         fi
     fi
 
-    # Сравнить с текущим
-    if [ -f "$dest" ]; then
-        local old_hash new_hash
-        if command -v md5sum >/dev/null 2>&1; then
-            old_hash=$(md5sum "$dest" 2>/dev/null | awk '{print $1}')
-            new_hash=$(md5sum "$tmp" 2>/dev/null | awk '{print $1}')
-        else
-            old_hash=$(wc -c < "$dest" 2>/dev/null)
-            new_hash=$(wc -c < "$tmp" 2>/dev/null)
-        fi
-
-        if [ "$old_hash" = "$new_hash" ]; then
-            _etag_finalize "$tmp" "$dest"
-            _etag_cleanup "$tmp"
-            return 0  # Без изменений
-        fi
+    if cmp -s "$tmp" "$dest"; then
+        _etag_finalize "$tmp" "$dest" || { _etag_cleanup "$tmp"; return 1; }
+        _etag_cleanup "$tmp"
+        return 0
     fi
 
     # Обновить
     mkdir -p "$(dirname "$dest")" 2>/dev/null
-    if ! mv -f "$tmp" "$dest"; then
+    if [ -d "$dest" ] || ! mv -f "$tmp" "$dest"; then
         log_msg "FAIL: $name mv tmp → dest failed"
         _etag_cleanup "$tmp"
         return 1
     fi
-    _etag_finalize "$tmp" "$dest"
+    _etag_finalize "$tmp" "$dest" || { _etag_cleanup "$tmp"; return 1; }
+    _etag_cleanup "$tmp"
     log_msg "OK: $name updated ($(wc -l < "$dest") lines)"
     return 2  # Код 2 = есть изменения
 }
@@ -735,7 +733,7 @@ update_warp_game_list() {
             rm -f "$_cache" || { log_msg "FAIL: cannot clear previous game-list cache"; return 1; }
         done
         _source_tmp="${source_file}.new.$$"
-        printf '%s\n' "$base_url" > "$_source_tmp" && mv -f "$_source_tmp" "$source_file" \
+        [ ! -d "$source_file" ] && printf '%s\n' "$base_url" > "$_source_tmp" && mv -f "$_source_tmp" "$source_file" \
             || { rm -f "$_source_tmp"; log_msg "FAIL: cannot save game-list source"; return 1; }
         log_msg "WARP game-list source changed: cache reset"
     fi
@@ -744,7 +742,8 @@ update_warp_game_list() {
     # вызываемым функциям, поэтому update_list его увидит, а остальные загрузки
     # в этом же прогоне — нет. Пропажа игры у апстрима не ошибка (см. update_list),
     # но пропажа списка РКН — ошибка, и глушить её этим флагом нельзя.
-    local n rc raw san ok=0 skipped=0 Z2K_LIST_QUIET_MISSING=1
+    local n rc raw san dest dest_tmp ok=0 skipped=0 failed=0 Z2K_LIST_QUIET_MISSING=1
+    san=$(mktemp "${TMPDIR:-/tmp}/z2k-warp-games.XXXXXX") || return 1
     for n in $names; do
         # Deliberately not shipped: a catch-all bucket nobody asked for.
         [ "$n" = "Other_Games" ] && continue
@@ -757,32 +756,49 @@ update_warp_game_list() {
         raw="$gdir/.$n.raw"
         update_list "warp-game-$n" "$base_url/games/$n.txt" "$raw"
         rc=$?
-        # 0 = unchanged, 2 = updated, 1 = failed. A game named in the index but
-        # not yet published as a file 404s here — normal (upstream has three such
-        # today) and must not abort the rest.
-        if [ "$rc" = "1" ]; then
-            skipped=$((skipped + 1))
-            continue
-        fi
+        # An unavailable upstream game skips just that list. Local failures
+        # still count as errors even when the other games refresh successfully.
+        case "$rc" in
+            0|2) ;;
+            3) skipped=$((skipped + 1)); continue ;;
+            *) failed=$((failed + 1)); continue ;;
+        esac
 
         # Sanitize even when unchanged: the cached .raw is a dotfile and the
         # reinstall carries forward only games/*.txt, so the .txt can be missing
         # while the raw is still cached. (Раньше здесь стояло «games/ is not
         # preserved across a reinstall» — с тех пор переносится, но вывод тот
         # же: раздельная судьба .raw и .txt требует санитайза при unchanged.)
-        san="$gdir/.$n.san"
+        dest="$gdir/$n.txt"
         if ! awk -v mode=save -f "$ZAPRET2_DIR/z2k-warp-list-filter.awk" "$raw" > "$san" 2>/dev/null; then
-            rm -f "$san"; skipped=$((skipped + 1)); continue
+            log_msg "FAIL: warp-game-$n could not sanitize the downloaded list"
+            failed=$((failed + 1))
+            continue
         fi
         if [ -s "$san" ]; then
-            mv -f "$san" "$gdir/$n.txt" && chmod 644 "$gdir/$n.txt" 2>/dev/null
+            # Stage on the list filesystem only when there is new content.
+            # Replacing identical files on each 304 needlessly wears flash.
+            if ! cmp -s "$san" "$dest"; then
+                dest_tmp=$(mktemp "${dest}.new.XXXXXX")
+                if [ -z "$dest_tmp" ] || [ -d "$dest" ] || ! cp "$san" "$dest_tmp" || \
+                   ! chmod 644 "$dest_tmp" || ! mv -f "$dest_tmp" "$dest"; then
+                    [ -z "$dest_tmp" ] || rm -f "$dest_tmp"
+                    log_msg "FAIL: warp-game-$n could not publish the sanitized list"
+                    failed=$((failed + 1))
+                    continue
+                fi
+            fi
             ok=$((ok + 1))
         else
             # Everything filtered out, or upstream published an empty file: leave
             # no list rather than an empty one for the panel to show.
-            rm -f "$san" "$gdir/$n.txt"
+            if ! rm -f "$dest"; then
+                log_msg "FAIL: warp-game-$n could not remove the empty list"
+                failed=$((failed + 1))
+            fi
         fi
     done
+    rm -f "$san"
 
     # Уборка списков, которых больше нет в апстрим-индексе.
     #
@@ -810,33 +826,104 @@ update_warp_game_list() {
                 if [ "$_n" = "$_base" ]; then _hit=1; break; fi
             done
             [ "$_hit" = "1" ] && continue
-            rm -f "$_f" "$gdir/.$_base.raw" "$gdir/.$_base.raw.etag" 2>/dev/null \
-                && _pruned=$((_pruned + 1))
+            if rm -f "$_f" "$gdir/.$_base.raw" "$gdir/.$_base.raw.etag" 2>/dev/null; then
+                _pruned=$((_pruned + 1))
+            else
+                log_msg "FAIL: warp-game-$_base could not prune the retired list"
+                failed=$((failed + 1))
+            fi
         done
         [ "$_pruned" -gt 0 ] && log_msg "pruned $_pruned game list(s) no longer in upstream index"
     fi
 
-    log_msg "OK: warp game lists refreshed ($ok lists, $skipped unavailable)"
-
     # WARP is routing-only — reload the ipset live if the mode is on.
-    if [ "$(grep -m1 '^GAME_WARP_ENABLED=' "${ZAPRET2_DIR}/config" 2>/dev/null | cut -d= -f2 | tr -d '"' | tr -d ' ')" = "1" ] \
-       && [ -x "${ZAPRET2_DIR}/z2k-warp.sh" ]; then
-        sh "${ZAPRET2_DIR}/z2k-warp.sh" ipset >>"$LOG_FILE" 2>&1
+    if [ "$(grep -m1 '^GAME_WARP_ENABLED=' "${ZAPRET2_DIR}/config" 2>/dev/null | cut -d= -f2 | tr -d '"' | tr -d ' ')" = "1" ]; then
+        if ! sh "${ZAPRET2_DIR}/z2k-warp.sh" ipset >>"$LOG_FILE" 2>&1; then
+            log_msg "FAIL: WARP ipset reload failed"
+            failed=$((failed + 1))
+        fi
     fi
-    return 0
+    log_msg "WARP game lists: $ok available, $skipped unavailable, $failed failed"
+    [ "$failed" -eq 0 ]
 }
 
 # ==============================================================================
 # ОСНОВНОЙ ПРОЦЕСС
 # ==============================================================================
 
+restart_for_updated_lists() {
+    local changed="$1" pending="${ZAPRET2_DIR}/.update-lists-restart-pending"
+    local running=0 disabled=0
+
+    if [ "$changed" = "0" ] && [ ! -d "$pending" ]; then
+        log_msg "No changes detected"
+        return 0
+    fi
+
+    if [ "${Z2K_PLATFORM:-}" = openwrt ]; then
+        if [ -x "$INIT_SCRIPT" ]; then
+            if "$INIT_SCRIPT" running engine >/dev/null 2>&1; then
+                running=1
+            elif ! "$INIT_SCRIPT" enabled >/dev/null 2>&1; then
+                disabled=1
+            fi
+        fi
+    elif grep -Eq "^ENABLED=(0|'0'|\"0\")([[:space:]]*(#.*)?)$" "${ZAPRET2_DIR}/config" 2>/dev/null; then
+        disabled=1
+    elif [ -x "$INIT_SCRIPT" ] && "$INIT_SCRIPT" status >/dev/null 2>&1; then
+        running=1
+    fi
+
+    if [ "$disabled" = "1" ] || { [ -x "$INIT_SCRIPT" ] && [ "$running" = "0" ] && [ ! -d "$pending" ]; }; then
+        log_msg "Service is off; updated lists will be loaded at next start"
+        [ ! -d "$pending" ] || rmdir "$pending"
+        return $?
+    fi
+
+    # A failed restart can leave the service stopped. On the next run the
+    # lists already match the files on disk, so only this marker tells us to
+    # retry, even if the updater returned 304s and status reports stopped.
+    local failed=0
+    if [ ! -d "$pending" ] && ! mkdir "$pending"; then
+        log_msg "FAIL: could not save pending list reload"
+        failed=1
+    fi
+    log_msg "Restarting service to load updated lists..."
+    if [ ! -x "$INIT_SCRIPT" ] || ! "$INIT_SCRIPT" restart >>"$LOG_FILE" 2>&1; then
+        log_msg "FAIL: Service restart failed"
+        return 1
+    fi
+    # procd может принять restart до регистрации процесса. Маркер стираем
+    # лишь когда сам движок снова виден, иначе 304 навсегда скроет отказ.
+    local attempts=0
+    if [ "${Z2K_PLATFORM:-}" = openwrt ]; then
+        until "$INIT_SCRIPT" running engine >/dev/null 2>&1; do
+            if [ "$attempts" -ge 10 ]; then
+                log_msg "FAIL: engine did not start after restart"
+                return 1
+            fi
+            attempts=$((attempts + 1))
+            sleep 1
+        done
+    elif ! "$INIT_SCRIPT" status >/dev/null 2>&1; then
+        log_msg "FAIL: service not running after restart"
+        return 1
+    fi
+    if [ -d "$pending" ] && ! rmdir "$pending"; then
+        log_msg "FAIL: could not clear pending list reload"
+        return 1
+    fi
+    log_msg "Service restarted successfully"
+    return "$failed"
+}
+
 main() {
     # Убедиться что директория для логов существует
-    mkdir -p "$(dirname "$LOG_FILE")" 2>/dev/null
+    mkdir -p "$(dirname "$LOG_FILE")" 2>/dev/null || return 1
 
     log_msg "--- Update lists started ---"
 
-    local changes=0
+    local changed=0 failed=0 geo_report geosite="${ZAPRET2_DIR}/z2k-geosite.sh"
 
     # Phase 12: domain lists (RKN / Discord / YouTube TCP / YouTube QUIC)
     # are now pulled from runetfreedom/russia-blocked-geosite release
@@ -844,38 +931,26 @@ main() {
     # atomic rename, sub-80% size guard. The old GitHub raw fetches
     # from necronicle/z2k shipped snapshots are retired; they remain
     # as first-install fallback via lib/install.sh step_download_domain_lists.
-    if [ -x "${ZAPRET2_DIR}/z2k-geosite.sh" ]; then
+    if [ -r "$geosite" ]; then
         log_msg "Running z2k-geosite fetch (runetfreedom)..."
-        _geo_log_off=0
-        if [ -f "$LOG_FILE" ]; then
-            _geo_log_off=$(wc -c < "$LOG_FILE" 2>/dev/null | tr -d ' \t')
-            case "$_geo_log_off" in ''|*[!0-9]*) _geo_log_off=0 ;; esac
-        fi
-        if sh "${ZAPRET2_DIR}/z2k-geosite.sh" fetch >>"$LOG_FILE" 2>&1; then
-            # z2k-geosite handles atomic rename + service-safe writes;
-            # count a change whenever at least one asset was applied.
-            # ETag cache makes 304-only runs a no-op; inspect only bytes
-            # appended during THIS run so a short log tail cannot pick up
-            # ": applied," from the previous night right after a list update.
-            if tail -c +"$((_geo_log_off + 1))" "$LOG_FILE" 2>/dev/null | grep -q ': applied,'; then
-                changes=$((changes + 1))
-                log_msg "geosite: applied changes detected"
-            else
-                log_msg "geosite: all assets unchanged (ETag match)"
-            fi
-        else
+        if ! geo_report=$(ZAPRET2_DIR="$ZAPRET2_DIR" sh "$geosite" fetch --report 2>>"$LOG_FILE"); then
             log_msg "WARN: geosite fetch partial/failed"
+            failed=1
         fi
+        # Exit status reports failures independently of the lists already
+        # written. A partial refresh still needs to load the changed lists.
+        case "$geo_report" in
+            changed=1) changed=1 ;;
+            changed=0) ;;
+            *) log_msg "WARN: geosite did not report whether lists changed"; failed=1 ;;
+        esac
     else
-        log_msg "z2k-geosite.sh missing, skipping list refresh"
+        log_msg "FAIL: z2k-geosite.sh missing, skipping list refresh"
+        failed=1
     fi
 
-    # cdn_ips fetcher удалён 2026-04-27 вместе с cdn_tls профилем.
-
-
-
     rm -f "${ZAPRET2_DIR}/lists/"*_discord_voice_hosts.txt \
-          "${ZAPRET2_DIR}/z2k-discord-voice-pin.sh" 2>/dev/null
+          "${ZAPRET2_DIR}/z2k-discord-voice-pin.sh" 2>/dev/null || failed=1
 
     # Cloudflare canonical IPv4 CIDR list. Source: cloudflare.com/ips-v4
     # (already used by install.sh:step_install_z2k_classify at install-time).
@@ -901,7 +976,10 @@ main() {
             return 1
         fi
 
-        sed -i 's/\r$//' "$tmp" 2>/dev/null
+        if ! sed -i 's/\r$//' "$tmp" 2>/dev/null; then
+            _etag_cleanup "$tmp"
+            return 1
+        fi
 
         # CF endpoint иногда возвращает HTML-error через CDN — отсекаем.
         if head -8 "$tmp" | grep -qiE '<!doctype|<html|<head|<body|^[[:space:]]*[{[]'; then
@@ -943,39 +1021,27 @@ main() {
         fi
 
         if [ -f "$dest" ] && cmp -s "$tmp" "$dest" 2>/dev/null; then
-            _etag_finalize "$tmp" "$dest"
+            _etag_finalize "$tmp" "$dest" || { _etag_cleanup "$tmp"; return 1; }
             _etag_cleanup "$tmp"
             return 0
         fi
 
         mkdir -p "$(dirname "$dest")" 2>/dev/null
-        if ! mv -f "$tmp" "$dest"; then
+        if [ -d "$dest" ] || ! mv -f "$tmp" "$dest"; then
             log_msg "FAIL: cf_cidrs_v4 mv tmp → dest failed"
             _etag_cleanup "$tmp"
             return 1
         fi
-        _etag_finalize "$tmp" "$dest"
+        changed=1
+        _etag_finalize "$tmp" "$dest" || { _etag_cleanup "$tmp"; return 1; }
+        _etag_cleanup "$tmp"
         log_msg "OK: cf_cidrs_v4 updated ($total_lines lines)"
-        return 2
+        return 0
     }
-    update_cf_cidrs_v4
-    [ $? -eq 2 ] && changes=$((changes + 1))
+    update_cf_cidrs_v4 || failed=1
 
-    update_warp_game_list
-
-    if [ "$changes" -gt 0 ]; then
-        log_msg "Changes detected ($changes lists), restarting service..."
-        if [ -x "$INIT_SCRIPT" ]; then
-            "$INIT_SCRIPT" restart 2>/dev/null
-            if [ $? -eq 0 ]; then
-                log_msg "Service restarted successfully"
-            else
-                log_msg "FAIL: Service restart failed"
-            fi
-        fi
-    else
-        log_msg "No changes detected"
-    fi
+    update_warp_game_list || failed=1
+    restart_for_updated_lists "$changed" || failed=1
 
     # Refresh Instagram/cdninstagram ndmc records from a live DNS lookup on
     # the EU VPS. The script self-skips on non-Keenetic systems, when the
@@ -989,11 +1055,14 @@ main() {
 
     # Compatibility entrypoint: removes retired redirector pins, never adds DNS.
     if [ -x "${ZAPRET2_DIR}/z2k-redirector-ip-refresh.sh" ]; then
-        sh "${ZAPRET2_DIR}/z2k-redirector-ip-refresh.sh" >/dev/null 2>&1 || \
+        if ! sh "${ZAPRET2_DIR}/z2k-redirector-ip-refresh.sh" >/dev/null 2>&1; then
             log_msg "FAIL: legacy redirector DNS cleanup failed"
+            failed=1
+        fi
     fi
 
     log_msg "--- Update lists finished ---"
+    return "$failed"
 }
 
 # Source-guard: tests set Z2K_UL_SOURCE_ONLY=1 to load the functions

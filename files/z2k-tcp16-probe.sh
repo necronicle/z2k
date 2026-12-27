@@ -214,7 +214,18 @@ echo "$$" > "$LOCKDIR/pid"
 # z2k-detect на SIGTERM выходит, ничего не записав.
 _t16_cleanup() {
     _cp=$(cat "$LOCKDIR/child" 2>/dev/null)
-    [ -n "$_cp" ] && kill "$_cp" 2>/dev/null
+    # Замер запущен первым звеном конвейера, а потому wait родителя
+    # его не дождётся. После TERM не открываем замок следующей пробе,
+    # пока прежняя завершает запись. Ограничиваем ожидание на случай
+    # зависшего процесса, повторный сигнал по старому PID не отправляем.
+    if [ -n "$_cp" ] && kill "$_cp" 2>/dev/null; then
+        _left=4
+        while [ "$_left" -gt 0 ] && kill -0 "$_cp" 2>/dev/null; do
+            sleep 1
+            _left=$((_left - 1))
+        done
+    fi
+    [ -z "${_rcf:-}" ] || rm -f "$_rcf"
     rm -f "$SNIOUT.new" "$_cand_all" "$_cand_quick" "$_cand_tail" "$_miss" 2>/dev/null
     rm -rf "$LOCKDIR" 2>/dev/null
 }

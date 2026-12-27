@@ -133,6 +133,18 @@ json_fail() {
     exit 0
 }
 
+strategy_pool_response() {
+    local pool="$1" result="$2" rc="$3"
+    case "$rc:$result" in
+        0:true|0:false) ;;
+        2:*) json_fail "400 Bad Request" "${result:-стратегия отклонена}" ;;
+        *) json_fail "500 Internal Server Error" "${result:-не удалось применить стратегию}" ;;
+    esac
+    json_header
+    printf '{"ok":true,"pool":'; json_string "$pool"
+    printf ',"restarted":%s}\n' "$result"
+}
+
 require_method() {
     if [ "${REQUEST_METHOD:-GET}" != "$1" ]; then
         json_fail "405 Method Not Allowed" "method not allowed"
@@ -252,34 +264,181 @@ method="${REQUEST_METHOD:-GET}"
 
 case "$method $path" in
 
+    "GET /backups"|"POST /backups/create"|"POST /backups/compare"|"POST /backups/restore")
+        # В архиве есть исполняемый init-скриптом config. Из сети принимаем
+        # только имя уже существующей локальной копии, никогда не её тело.
+        [ "${Z2K_PLATFORM:-}" != openwrt ] || json_fail "400 Bad Request" "Локальные копии доступны на Keenetic"
+        [ -r "$ZAPRET2_DIR/lib/config.sh" ] || json_fail "503 Service Unavailable" "Модуль резервных копий недоступен"
+        . "$ZAPRET2_DIR/lib/config.sh"
+        command -v compare_config_backup >/dev/null 2>&1 || json_fail "503 Service Unavailable" "Обнови модуль резервных копий"
+        print_header() { :; }
+        print_success() { :; }
+        print_info() { :; }
+        print_error() { printf '%s\n' "$1" >&2; }
+        case "$path" in
+            /backups)
+                json_header
+                printf '{"ok":true,"files":['
+                sep=
+                for name in $(list_config_backups); do
+                    printf '%s' "$sep"; json_string "$name"; sep=,
+                done
+                printf ']}\n' ;;
+            /backups/create)
+                backup_config >/dev/null 2>&1 || json_fail "500 Internal Server Error" "Копия не создана. Проверь свободное место и права каталога."
+                json_ok ;;
+            *)
+                body=$(read_body)
+                name=$(form_value "$body" name)
+                _config_backup_archive "$name" >/dev/null 2>&1 || json_fail "400 Bad Request" "Копия недоступна"
+                if [ "$path" = /backups/compare ]; then
+                    diff=$(compare_config_backup "$name" 2>/dev/null) || json_fail "400 Bad Request" "Не удалось проверить содержимое копии"
+                    json_header
+                    printf '{"ok":true,"changes":'; json_string "$diff"; printf '}\n'
+                else
+                    [ "$(form_value "$body" confirm)" = restore ] || json_fail "400 Bad Request" "Подтверди восстановление"
+                    # Сначала проверяем выбранную копию. До первой замены
+                    # сохраняем текущую, чтобы можно было вернуться к ней.
+                    compare_config_backup "$name" >/dev/null 2>&1 || json_fail "400 Bad Request" "Копия не прошла проверку"
+                    backup_config >/dev/null 2>&1 || json_fail "500 Internal Server Error" "Не удалось сохранить текущие настройки. Восстановление отменено."
+                    restore_config "$name" restart >/dev/null 2>&1 || json_fail "500 Internal Server Error" "Восстановление не завершено. Проверь состояние службы и последнюю копию через SSH."
+                    json_ok
+                fi ;;
+        esac
+        ;;
+
+    "GET /monitor")
+        # В журнал попадает и вывод дочерних процессов. Отдаём только известные
+        # события, без аргументов, строк конфига и диагностического вывода.
+        journal=/opt/var/log/z2k-scheduler.log
+        if [ "${Z2K_PLATFORM:-}" = openwrt ]; then journal=/tmp/z2k-log/z2k-scheduler.log; fi
+        journal=${Z2K_SCHED_LOG:-$journal}
+        pause=${Z2K_SCHED_PAUSE:-/tmp/.z2k-scheduler-state.pause}
+        remaining=0
+        if [ -r "$pause" ] && read -r until < "$pause"; then
+            case "$until" in
+                ''|0*|*[!0-9]*|????????????*) ;;
+                *) remaining=$((until - $(date +%s))) ;;
+            esac
+        fi
+        [ "$remaining" -gt 0 ] && [ "$remaining" -le 1800 ] || remaining=0
+        # Один снимок без sleep: долю CPU между снимками считает браузер.
+        pids=$(pidof nfqws2 z2k-warpd tg-mtproxy-client z2k-rt-proxy lighttpd 2>/dev/null || :)
+        free_kb=$(df -Pk "$ZAPRET2_DIR" 2>/dev/null | awk 'NR==2 && $4~/^[0-9]+$/ {print $4}')
+        stats=$(LC_ALL=C awk -v pids="$pids" '
+            $1=="cpu" {
+                for (i=2;i<=9;i++) total+=$i
+                idle=$5+$6
+            }
+            $1=="MemTotal:" {ram=$2}
+            $1=="MemAvailable:" {avail=$2}
+            $1=="MemFree:" {free=$2}
+            END {
+                if (!total || !ram) exit 1
+                printf "\"total\":%.0f,\"idle\":%.0f,\"ram\":%.0f,\"available\":%.0f,\"processes\":[",total,idle,ram,(avail=="" ? free : avail)
+                n=split(pids,ids," ")
+                for(i=1;i<=n;i++) {
+                    if(ids[i]!~/^[0-9]+$/) continue
+                    path="/proc/" ids[i] "/status"
+                    name=""; rss=0
+                    while((getline line < path)>0) {
+                        split(line,f," ")
+                        if(f[1]=="Name:") name=f[2]
+                        if(f[1]=="VmRSS:") rss=f[2]
+                    }
+                    close(path)
+                    if(name!~/^(nfqws2|z2k-warpd|tg-mtproxy-clie(nt)?|z2k-rt-proxy|lighttpd)$/) continue
+                    path="/proc/" ids[i] "/stat"
+                    if((getline line < path)>0 && split(line,f," ")>=22) {
+                        printf "%s{\"name\":\"%s\",\"pid\":%d,\"start\":%.0f,\"ticks\":%.0f,\"rss\":%.0f}",sep,name,ids[i],f[22],f[14]+f[15],rss
+                        sep=","
+                    }
+                    close(path)
+                }
+                printf "]"
+            }' /proc/stat /proc/meminfo 2>/dev/null) || json_fail "500 Internal Server Error" "Не удалось прочитать показатели ядра"
+        json_header
+        printf '{%s,"free":%s,"pause":%s,"events":[' "$stats" "${free_kb:-null}" "$remaining"
+        tail -n 300 "$journal" 2>/dev/null | LC_ALL=C awk '
+            /^\[[0-9-]+ [0-9:]+\] (fire|done) / {
+                label=$4; sub(/:$/, "", label)
+                if(label !~ /^(update-lists|auto-update|media|insta-refresh|meta-dns-retry|warp-games-seed|cleanup-ip-hosts|tcp16-probe|sni-refresh|ytimg)$/) next
+                state="start"
+                if($3=="done") {
+                    if($5!="(exit" || $6 !~ /^[0-9]+\)$/) next
+                    state=($6=="0)" ? "ok" : "error")
+                }
+                add(substr($1,2) " " substr($2,1,8),label,state)
+            }
+            /^[0-9-]+ [0-9:]+ nfq-selfheal: / {
+                if(/ -> start_fw /) add($1 " " $2,"firewall","repair")
+                else if(/перезапускаю службу/) add($1 " " $2,"service","repair")
+            }
+            function add(t,l,s) {
+                if(length(t)!=19) return
+                if(l!=labels[n] || s!=states[n] || substr(t,1,13)!=substr(times[n],1,13)) n++
+                times[n]=t; labels[n]=l; states[n]=s; counts[n]++
+            }
+            END {
+                for(i=n;i>0 && i>n-30;i--) {
+                    printf "%s[\"%s\",\"%s\",\"%s\",%d]",sep,times[i],labels[i],states[i],counts[i]
+                    sep=","
+                }
+            }'
+        printf ']}\n'
+        ;;
+
+    "POST /scheduler/pause")
+        pause=${Z2K_SCHED_PAUSE:-/tmp/.z2k-scheduler-state.pause}
+        case "$(form_value "$(read_body)" minutes)" in
+            30)
+                now=$(date +%s) || json_fail "500 Internal Server Error" "Часы недоступны"
+                tmp=$(mktemp "$pause.XXXXXX") || json_fail "500 Internal Server Error" "Не удалось создать файл паузы"
+                if ! printf '%s\n' "$((now + 1800))" > "$tmp" || ! mv -f "$tmp" "$pause"; then
+                    rm -f "$tmp"
+                    json_fail "500 Internal Server Error" "Не удалось приостановить задания"
+                fi ;;
+            0) rm -f "$pause" || json_fail "500 Internal Server Error" "Не удалось снять паузу" ;;
+            *) json_fail "400 Bad Request" "Выбери паузу на 30 минут или возобновление" ;;
+        esac
+        json_ok
+        ;;
+
     # ---------- STATUS ----------
     "GET /status"|"GET /")
         installed=$(is_installed && echo true || echo false)
         running=$(is_running   && echo true || echo false)
         svc_state=$(service_status_string "$running" "$installed")
-        disable_cd=$(read_flag "DISABLE_CUSTOM" "$CONFIG_FILE" "1")
+        {
+            IFS= read -r disable_cd
+            IFS= read -r category_youtube
+            IFS= read -r category_rkn
+            IFS= read -r category_discord_voice
+            IFS= read -r gv_preflight
+            IFS= read -r yt_quic_off
+            IFS= read -r quic_off
+            IFS= read -r dynamic_ttl
+            IFS= read -r auto_update
+            IFS= read -r media_nightly
+            IFS= read -r au_hour
+            IFS= read -r autohostlist
+            IFS= read -r game_warp
+        } <<EOF_FLAGS
+$(read_flags "$CONFIG_FILE" '\n' DISABLE_CUSTOM=1 Z2K_CATEGORY_YOUTUBE=1 Z2K_CATEGORY_RKN=1 \
+    Z2K_CATEGORY_DISCORD_VOICE=1 Z2K_GV_SERVER_REPLY2=1 Z2K_YT_QUIC_OFF=0 Z2K_QUIC_OFF=0 \
+    Z2K_DYNAMIC_TTL=1 Z2K_AUTO_UPDATE_ENABLED=1 Z2K_MEDIA_NIGHTLY=1 Z2K_AU_HOUR=02 \
+    Z2K_AUTOHOSTLIST=0 GAME_WARP_ENABLED=0)
+EOF_FLAGS
         # UI wants positive "customd_enabled"
         if [ "$disable_cd" = "0" ]; then customd="1"; else customd="0"; fi
-        category_youtube=$(read_flag "Z2K_CATEGORY_YOUTUBE" "$CONFIG_FILE" "1")
-        category_rkn=$(read_flag "Z2K_CATEGORY_RKN" "$CONFIG_FILE" "1")
-        category_discord_voice=$(read_flag "Z2K_CATEGORY_DISCORD_VOICE" "$CONFIG_FILE" "1")
-        gv_preflight=$(read_flag "Z2K_GV_SERVER_REPLY2" "$CONFIG_FILE" "1")
-        yt_quic_off=$(read_flag "Z2K_YT_QUIC_OFF" "$CONFIG_FILE" "0")
-        quic_off=$(read_flag "Z2K_QUIC_OFF" "$CONFIG_FILE" "0")
-        dynamic_ttl=$(read_flag "Z2K_DYNAMIC_TTL" "$CONFIG_FILE" "1")
-        auto_update=$(read_flag "Z2K_AUTO_UPDATE_ENABLED" "$CONFIG_FILE" "1")
-        media_nightly=$(read_flag "Z2K_MEDIA_NIGHTLY" "$CONFIG_FILE" "1")
         # Час ночного обновления. Нормализуем здесь, а не в панели: конфиг
         # правят и руками, а селектор без совпадающего варианта показал бы
         # пустоту вместо времени, которое на самом деле сработает (02:00).
-        au_hour=$(read_flag "Z2K_AU_HOUR" "$CONFIG_FILE" "02")
         case "$au_hour" in [01][0-9]|2[0-3]) ;; *) au_hour=02 ;; esac
-        autohostlist=$(read_flag "Z2K_AUTOHOSTLIST" "$CONFIG_FILE" "0")
         tpid=$(tunnel_pid 2>/dev/null)
         tunnel_running=false
         [ -n "$tpid" ] && tunnel_running=true
 
-        game_warp=$(read_flag "GAME_WARP_ENABLED" "$CONFIG_FILE" "0")
         json_header
         # Каждое значение флага — через json_string, а не прямым %s. Это
         # сохраняет валидность JSON, даже если конфиг правили вручную.
@@ -310,21 +469,21 @@ case "$method $path" in
     # завершения restart (5-15s) и не понимал что происходит.
     "POST /service/start")
         require_method POST
-        job_id=$(svc_action_async "Запуск сервиса nfqws2" "set_flag ENABLED 1 \"${CONFIG_FILE}\"; svc_start")
+        job_id=$(svc_action_async "Запуск сервиса nfqws2" "set_flag ENABLED 1 \"${CONFIG_FILE}\" && svc_start")
         json_header
         printf '{"ok":true,"job":'; json_string "$job_id"; printf '}\n'
         exit 0
         ;;
     "POST /service/stop")
         require_method POST
-        job_id=$(svc_action_async "Остановка сервиса nfqws2" "set_flag ENABLED 0 \"${CONFIG_FILE}\"; svc_stop")
+        job_id=$(svc_action_async "Остановка сервиса nfqws2" "set_flag ENABLED 0 \"${CONFIG_FILE}\" && svc_stop")
         json_header
         printf '{"ok":true,"job":'; json_string "$job_id"; printf '}\n'
         exit 0
         ;;
     "POST /service/restart")
         require_method POST
-        job_id=$(svc_action_async "Перезапуск сервиса nfqws2" "set_flag ENABLED 1 \"${CONFIG_FILE}\"; svc_restart")
+        job_id=$(svc_action_async "Перезапуск сервиса nfqws2" "set_flag ENABLED 1 \"${CONFIG_FILE}\" && svc_restart")
         json_header
         printf '{"ok":true,"job":'; json_string "$job_id"; printf '}\n'
         exit 0
@@ -999,28 +1158,18 @@ case "$method $path" in
         if [ "${CONTENT_LENGTH:-0}" -gt 262144 ] 2>/dev/null; then
             json_fail "413 Payload Too Large" "стратегия слишком большая (максимум 256 КБ)"
         fi
-        s_err=$(read_body_raw | strategy_pool_save "$s_name" 2>&1) || \
-            json_fail "400 Bad Request" "$s_err"
-        json_header
-        printf '{"ok":true,"pool":'; json_string "$s_name"
-        printf '}\n'
+        # В ash EXIT-обработчик отката пишет после снятия перенаправления
+        # отдельной команды. Канал нужен на весь срок жизни подстановки.
+        s_result=$(exec 2>&1; read_body_raw | strategy_pool_save "$s_name")
+        strategy_pool_response "$s_name" "$s_result" "$?"
         exit 0
         ;;
 
     "POST /strategy/pool/reset")
         s_name=$(form_value "$(read_body)" "pool")
         [ -z "$s_name" ] && s_name=$(form_value "${QUERY_STRING:-}" "pool")
-        # Захват ОБЯЗАТЕЛЕН: strategy_pool_reset зовёт restart_service_if_running,
-        # а та печатает в stdout — либо весь вывод init-скрипта, либо «сервис не
-        # запущен». Контракт функции менять нельзя, на её stdout рассчитывает
-        # svc_action_async (job-лог). Здесь же stdout — это тело HTTP-ответа, и
-        # эти строки уезжали ПЕРЕД заголовками: lighttpd разбирает первые байты
-        # как заголовок, двоеточия в них нет — 500 либо мусор до JSON.
-        s_err=$(strategy_pool_reset "$s_name" 2>&1) || \
-            json_fail "400 Bad Request" "${s_err:-reset failed}"
-        json_header
-        printf '{"ok":true,"pool":'; json_string "$s_name"
-        printf '}\n'
+        s_result=$(exec 2>&1; strategy_pool_reset "$s_name")
+        strategy_pool_response "$s_name" "$s_result" "$?"
         exit 0
         ;;
 
@@ -1051,7 +1200,7 @@ case "$method $path" in
         _err=$(warp_game_toggle "$g_name" "$g_val" 2>&1) || json_fail "400 Bad Request" "${_err:-toggle failed}"
         # Same live-apply path the list editor uses: the set is rebuilt on the
         # spot, so a switch takes effect without a restart.
-        warp_ipset_reload_if_enabled
+        warp_ipset_reload_if_enabled || json_fail "500 Internal Server Error" "Выбор сохранён, но WARP не применил изменения"
         json_header
         printf '{"ok":true,"name":'; json_string "$g_name"
         printf ',"enabled":%s}\n' "$g_val"
@@ -1116,7 +1265,9 @@ case "$method $path" in
         fi
         _err_f="/tmp/z2k-wlist-err.$$"
         result=$(read_body_raw | warp_list_save "$w_name" "$w_mode" 2>"$_err_f") || {
+            w_rc=$?
             _err=$(cat "$_err_f" 2>/dev/null); rm -f "$_err_f"
+            [ "$w_rc" != 5 ] || json_fail "500 Internal Server Error" "Список сохранён, но WARP не применил изменения"
             json_fail "400 Bad Request" "${_err:-save failed}"
         }
         rm -f "$_err_f"
@@ -1146,7 +1297,7 @@ case "$method $path" in
             *) json_fail "400 Bad Request" "value must be 0 or 1" ;;
         esac
         _err=$(warp_list_toggle "$l_name" "$l_val" 2>&1) || json_fail "400 Bad Request" "${_err:-toggle failed}"
-        warp_ipset_reload_if_enabled
+        warp_ipset_reload_if_enabled || json_fail "500 Internal Server Error" "Выбор сохранён, но WARP не применил изменения"
         json_header
         printf '{"ok":true,"name":'; json_string "$l_name"
         printf ',"on":%s}\n' "$l_val"
@@ -1157,7 +1308,10 @@ case "$method $path" in
         body=$(read_body)
         w_name=$(form_value "$body" "name")
         [ -z "$w_name" ] && json_fail "400 Bad Request" "name required"
-        warp_list_delete "$w_name" || json_fail "400 Bad Request" "invalid or delete failed"
+        warp_list_delete "$w_name" || {
+            [ "$?" != 5 ] || json_fail "500 Internal Server Error" "Список удалён, но WARP не применил изменения"
+            json_fail "400 Bad Request" "Не удалось удалить список"
+        }
         json_ok
         ;;
 

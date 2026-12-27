@@ -40,7 +40,13 @@ while [ \$# -gt 0 ]; do
   shift
 done
 if [ -n "\$asnout" ]; then
-  [ -f "$SB/s1.sleep" ] && sleep "\$(cat "$SB/s1.sleep")"
+  if [ -f "$SB/s1.sleep" ]; then
+    # Делаем окно после TERM воспроизводимым, даже на свободном CPU.
+    trap 'sleep 1; touch "$SB/terminated"; exit 143' TERM
+    touch "$SB/listening"
+    left=30
+    while [ "\$left" -gt 0 ]; do sleep 1; left=\$((left-1)); done
+  fi
   rc=\$(cat "$SB/s1.rc")
   case "\$rc" in 0|1) cp "$SB/s1.asn" "\$asnout" ;; esac
   exit "\$rc"
@@ -162,7 +168,7 @@ reset; echo 1 > "$SB/s1.rc"; printf '100\n' > "$SB/s1.asn"; echo 30 > "$SB/s1.sl
 DETECT="$SB/bin/z2k-detect" ZAPRET2_DIR="$Z" LOG="$SB/probe.log" Z2K_TCP16_LOCK="$SB/lock" \
     CONFIG="$Z/config" STRATEGY_CONFIG_LOCK="$SB/scl" sh "$PROBE" > "$SB/out.txt" 2>&1 &
 pp=$!
-i=0; while [ ! -s "$SB/lock/child" ] && [ "$i" -lt 10 ]; do sleep 1; i=$((i+1)); done
+i=0; while { [ ! -s "$SB/lock/child" ] || [ ! -f "$SB/listening" ]; } && [ "$i" -lt 10 ]; do sleep 1; i=$((i+1)); done
 child=$(cat "$SB/lock/child" 2>/dev/null)
 t0=$(date +%s)
 kill -TERM "$pp"
@@ -170,6 +176,7 @@ wait "$pp" 2>/dev/null
 t1=$(date +%s)
 [ $((t1 - t0)) -lt 10 ] && ok "сигнал: проба вышла сразу, не дожидаясь замера" || no "сигнал: проба вышла сразу" "<10s" "$((t1 - t0))s"
 if [ -n "$child" ] && kill -0 "$child" 2>/dev/null; then no "сигнал: замер погашен" dead alive; kill "$child" 2>/dev/null; else ok "сигнал: замер погашен"; fi
+eq "сигнал: обработчик замера завершён до выхода пробы" present "$([ -f "$SB/terminated" ] && echo present || echo absent)"
 eq "сигнал: флаг не поставлен" "absent" "$([ -f "$Z/state/tcp16.flag" ] && echo present || echo absent)"
 eq "сигнал: отметки завершения нет" "absent" "$([ -f "$Z/state/tcp16.flag.ts" ] && echo present || echo absent)"
 eq "сигнал: отметка начала есть (повод для повтора)" "present" "$([ -f "$Z/state/tcp16.flag.started" ] && echo present || echo absent)"

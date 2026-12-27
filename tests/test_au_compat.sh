@@ -32,6 +32,10 @@ Z2K_AU_SOURCE_ONLY=1; export Z2K_AU_SOURCE_ONLY
 . "$ROOT/lib/auto_update.sh" 2>/dev/null
 Z2K_AU_TMP_DIR="$SB/tmp"; mkdir -p "$Z2K_AU_TMP_DIR"
 au_log() { :; }
+# При откате тег намеренно не пишется. Реальный установщик пакета ждал
+# его ещё пять минут после удаления песочницы, а при успехе мог вызвать opkg
+# на самом роутере. Этот путь отдельно проходит test_flock_update_provisioning.
+au_provision_flock() { return 1; }
 
 printf '{"current":"p-2","history":[\n{"v": "p-2", "type": "patch", "changed_files": ["files/lua/a.lua"]}\n]}\n' > "$SB/old.json"
 printf '{"current":"p-2","install_map":{"files/lua/a.lua":["/x"]},"history":[\n{"v": "p-2", "type": "patch", "steps": ["restart-service"], "changed_files": ["files/lua/a.lua"]}\n]}\n' > "$SB/new.json"

@@ -51,15 +51,23 @@ done
 ZD="$TMP/opt/zapret2"
 mkdir -p "$ZD/lists/custom-strategies" "$ZD/nfq2" "$ZD/lib"
 printf 'ENABLED=1\n' > "$ZD/config"
+printf 'safe_config_read() { return 0; }\n' > "$ZD/lib/utils.sh"
+CGI="$TMP/cgi"
+mkdir -p "$CGI"
+cp "$API" "$ACTIONS" "$HERE/webpanel/cgi/auth.sh" "$CGI/"
+# Панель должна пройти ветку остановленной службы даже на рабочем роутере.
+printf '\nis_running() { return 1; }\n' >> "$CGI/actions.sh"
 # Engine stub: rejects anything containing NOPE, like the real one rejects an
 # unknown --lua-desync (verified on hardware: rc 1).
 printf '#!/bin/sh\ncase "$*" in *NOPE*) echo "unrecognized option"; exit 1 ;; esac\nexit 0\n' > "$ZD/nfq2/nfqws2"
 chmod +x "$ZD/nfq2/nfqws2"
 cat > "$ZD/lib/config_official.sh" <<'STUB'
 create_official_config() {
-  [ ! -e "${ZAPRET2_DIR}/fail-generation" ] || return 1
   d=$(cat "${ZAPRET2_DIR}/lists/custom-strategies/rkn_tcp.txt" 2>/dev/null | tr '\n' ' ')
-  printf 'NFQWS2_OPT="\n--filter-tcp=443 %s\n"\n' "$d" > "$1"
+  printf 'NFQWS2_OPT="\n--filter-tcp=443 %s\n"\n' "$d" > "$1" || return 1
+  # Генератор может вернуть ошибку после подмены конфига, например если не
+  # удалось записать состояние тумблеров. Теневая проверка должна пройти.
+  [ "$1" != "$ZAPRET2_DIR/config" ] || [ ! -e "$ZAPRET2_DIR/fail-generation" ]
 }
 STUB
 
@@ -69,14 +77,16 @@ cgi() {
     # origin-страж в cgi/auth.sh отвечает 403 и до роутинга дело не доходит.
     if [ -n "$_b" ]; then
         printf '%s' "$_b" | env -i PATH="$PATH" ZAPRET2_DIR="$ZD" CONFIG_FILE="$ZD/config" \
-            LISTS_DIR="$ZD/lists" REQUEST_METHOD="$_m" PATH_INFO="$_p" QUERY_STRING="$_q" \
+            LISTS_DIR="$ZD/lists" STRATEGY_CONFIG_LOCK="$TMP/lock" \
+            REQUEST_METHOD="$_m" PATH_INFO="$_p" QUERY_STRING="$_q" \
             HTTP_HOST="192.168.1.1" HTTP_X_Z2K_PANEL="1" \
-            CONTENT_LENGTH="${#_b}" sh "$API" 2>&1 | tail -1
+            CONTENT_LENGTH="${#_b}" sh "$CGI/api.sh" 2>&1 | tail -1
     else
         env -i PATH="$PATH" ZAPRET2_DIR="$ZD" CONFIG_FILE="$ZD/config" \
-            LISTS_DIR="$ZD/lists" REQUEST_METHOD="$_m" PATH_INFO="$_p" QUERY_STRING="$_q" \
+            LISTS_DIR="$ZD/lists" STRATEGY_CONFIG_LOCK="$TMP/lock" \
+            REQUEST_METHOD="$_m" PATH_INFO="$_p" QUERY_STRING="$_q" \
             HTTP_HOST="192.168.1.1" HTTP_X_Z2K_PANEL="1" \
-            CONTENT_LENGTH=0 sh "$API" 2>&1 | tail -1
+            CONTENT_LENGTH=0 sh "$CGI/api.sh" 2>&1 | tail -1
     fi
 }
 LIVE="$ZD/lists/custom-strategies/rkn_tcp.txt"
@@ -106,6 +116,8 @@ case "$out" in *'"ok":false'*) ok "битая строка не сохраняе
 out=$(cgi POST /strategy/pool/save 'pool=rkn_tcp' '--lua-desync=fake:dir=out')
 case "$out" in *'"ok":true'*) ok "корректная строка сохраняется" ;;
                *) no "корректная строка сохраняется" '"ok":true' "$out" ;; esac
+case "$out" in *'"restarted":false'*) ok "сохранение на остановленной службе не обещает рестарт" ;;
+               *) no "сохранение на остановленной службе" '"restarted":false' "$out" ;; esac
 grep -q 'lua-desync=fake' "$LIVE" 2>/dev/null \
     && ok "сохранено именно то, что прислали" \
     || no "сохранено именно то, что прислали" "строка в файле" "нет"
@@ -122,8 +134,36 @@ case "$out" in *'"pool":"rkn_tcp","custom":1'*) ok "пул помечен как
 case "$out" in *'"pool":"yt_tcp","custom":0'*) ok "остальные пулы остались на автоподборе" ;;
                *) no "остальные пулы на автоподборе" 'yt_tcp custom:0' "$out" ;; esac
 
+# --- rollback after generation failure -----------------------------------------
+cp "$ZD/config" "$TMP/previous-config"
+cp "$LIVE" "$TMP/previous-pool"
+: > "$ZD/fail-generation"
+for action in save reset; do
+    case "$action" in
+        save) out=$(cgi POST /strategy/pool/save 'pool=rkn_tcp' '--lua-desync=split2') ;;
+        reset) out=$(cgi POST /strategy/pool/reset '' 'pool=rkn_tcp') ;;
+    esac
+    case "$out" in *'"ok":false'*'Восстановлены прежняя конфигурация'*) ok "$action: отказ сообщает об откате" ;;
+                  *) no "$action: ответ при сбое генерации" 'ok:false и сообщение об откате' "$out" ;; esac
+    cmp -s "$TMP/previous-config" "$ZD/config" && cmp -s "$TMP/previous-pool" "$LIVE" \
+        && ok "$action: после сбоя генерации оба файла восстановлены" \
+        || no "$action: после сбоя генерации оба файла восстановлены" "прежние файлы" "изменились"
+done
+
+rm -f "$LIVE"
+out=$(cgi POST /strategy/pool/save 'pool=rkn_tcp' '--lua-desync=split2')
+case "$out" in *'"ok":false'*) ok "первое сохранение сообщает о сбое генерации" ;;
+               *) no "первое сохранение при сбое генерации" '"ok":false' "$out" ;; esac
+[ ! -e "$LIVE" ] && cmp -s "$TMP/previous-config" "$ZD/config" \
+    && ok "откат первого сохранения удаляет новый файл пула и возвращает конфиг" \
+    || no "откат первого сохранения" "нового файла нет, конфиг прежний" "состояние изменилось"
+rm -f "$ZD/fail-generation"
+cp "$TMP/previous-pool" "$LIVE"
+
 # --- reset ---------------------------------------------------------------------
-cgi POST /strategy/pool/reset '' 'pool=rkn_tcp' >/dev/null 2>&1
+out=$(cgi POST /strategy/pool/reset '' 'pool=rkn_tcp')
+case "$out" in *'"ok":true'*'"restarted":false'*) ok "после отката сброс снова доступен" ;;
+               *) no "после отката сброс снова доступен" 'ok:true restarted:false' "$out" ;; esac
 [ ! -f "$LIVE" ] && ok "возврат на авто удаляет файл" \
                  || no "возврат на авто удаляет файл" "файла нет" "остался"
 
@@ -265,13 +305,15 @@ done
 # restarted, so the panel reported «Стратегия применена» while nfqws2 kept running
 # the previous one: it receives NFQWS2_OPT as argv at start and never re-reads it.
 # Rule: anything that regenerates the LIVE config must restart the service.
-# Exempt are only the primitive itself and the two validation helpers, which write
-# to a throwaway path precisely so a candidate cannot touch a working router.
-_exempt=" regenerate_config regenerate_config_to strategy_validate "
+# The primitive and validation helpers do not restart. Custom pool mutations
+# have their own functional checks in the HTTP contract suite.
+_exempt=" regenerate_config regenerate_config_to strategy_validate _strategy_pool_change "
 _noresta=""
 for _fn in $(grep -oE '^[a-z_]+\(\)' "$ACTIONS" | sed 's/()//'); do
     case "$_exempt" in *" $_fn "*) continue ;; esac
     _body=$(awk "/^${_fn}\(\)/,/^}/" "$ACTIONS")
+    # Упоминание генератора в комментарии не является вызовом.
+    _body=$(printf '%s\n' "$_body" | sed '/^[[:space:]]*#/d')
     printf '%s' "$_body" | grep -q 'regenerate_config' || continue
     printf '%s' "$_body" | grep -Eq 'restart_service_if_running|\$INIT_SCRIPT" (restart|start)' \
         || _noresta="$_noresta $_fn"

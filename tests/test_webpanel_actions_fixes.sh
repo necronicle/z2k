@@ -380,6 +380,17 @@ act 'toggle_customd 1' >/dev/null 2>&1 && _rc=0 || _rc=1
 [ "$(act "read_flag DISABLE_CUSTOM '$ZD/config'")" = "0" ] \
     && ok "флаг вернулся в 0" || no "флаг вернулся в 0" "0" "$(act "read_flag DISABLE_CUSTOM '$ZD/config'")"
 
+if act 'is_running() { return 0; }; svc_restart() { return 1; }; toggle_customd 1' >/dev/null 2>&1; then
+    no "ошибка рестарта custom.d" "отказ" "успех"
+else
+    ok "отказ перезапуска виден в результате переключения custom.d"
+fi
+if act 'is_running() { return 1; }; regenerate_config() { return 1; }; toggle_dynamic_ttl 0' >/dev/null 2>&1; then
+    no "ошибка генерации TTL" "отказ" "успех"
+else
+    ok "выключенная служба не маскирует отказ генерации TTL"
+fi
+
 # ===========================================================================
 printf '\n--- 5. подмена файла: режим, владелец, конкуренция ---\n'
 # ===========================================================================
@@ -511,7 +522,11 @@ esac
 printf '\n--- 8. имя политики доступа ---\n'
 # ===========================================================================
 POLCFG="$TMP/policy.conf"
-ACT_ENV="CONFIG_FILE='$POLCFG'; ZAPRET2_DIR='$TMP/nolib'"
+# Имя проверяется на стадии записи, генератор для этой фикстуры оставляет
+# корректный файл как есть. Отказ генератора проверяем отдельно ниже.
+mkdir -p "$TMP/policy/lib"
+printf '%s\n' 'create_official_config() { sh -n "$1"; }' > "$TMP/policy/lib/config_official.sh"
+ACT_ENV="CONFIG_FILE='$POLCFG'; ZAPRET2_DIR='$TMP/policy'"
 
 printf 'ENABLED=1\n' > "$POLCFG"
 PNAME="O'Brien"; export PNAME
@@ -545,6 +560,11 @@ PNAME="ааааааааааааааааааааааааааааааааа"; expo
 act 'policy_save "$PNAME" 0' >/dev/null 2>&1 && _rc=0 || _rc=1
 [ "$_rc" = 1 ] && ok "имя из 33 символов по-прежнему отвергается" \
                || no "имя из 33 символов отвергается" "rc=1" "rc=$_rc"
+if act 'regenerate_config() { return 1; }; policy_save "Home" 0' >/dev/null 2>&1; then
+    no "ошибка генерации политики" "отказ" "успех"
+else
+    ok "отказ генерации политики возвращает ошибку"
+fi
 unset PNAME
 ACT_ENV=""
 

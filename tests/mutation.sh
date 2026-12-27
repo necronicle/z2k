@@ -182,7 +182,8 @@ printf '\n=== Shell mutants (z2k-warp.sh) ===\n'
 
 # A mutant is only meaningful if the unmodified fixture passes. Copy the
 # destination parser and policy hook too; missing dependencies are not kills.
-mkdir -p "$WORK/sh-base/files/ndm" "$WORK/sh-base/tests"
+mkdir -p "$WORK/sh-base/files/ndm" "$WORK/sh-base/tests" "$WORK/sh-base/lib"
+cp "$ROOT/lib/utils.sh" "$WORK/sh-base/lib/"
 cp "$ROOT/files/z2k-warp.sh" "$ROOT/files/z2k-warp-list-filter.awk" "$WORK/sh-base/files/"
 cp "$ROOT/files/ndm/93-z2k-warp.sh" "$WORK/sh-base/files/ndm/"
 cp "$ROOT/tests/test_warp_script.sh" "$ROOT/tests/test_warp_scope.sh" "$ROOT/tests/warp_scope_test.py" "$WORK/sh-base/tests/"
@@ -214,8 +215,9 @@ sh_mutant "remove burns the device key" \
 
 # Без движка флаг обязан откатиться, иначе панель врёт «включено».
 sh_mutant "enable without engine leaves the flag on" \
-    '    [ -x "$WARP_BIN" ] || { _wlog "движок не установлен — нажмите «Установить»"; warp_set_flag 0; warp_op_unlock; warp_op_end; return 1; }' \
-    '    [ -x "$WARP_BIN" ] || { _wlog "движок не установлен — нажмите «Установить»"; warp_op_unlock; warp_op_end; return 1; }'
+    '        _wlog "$2"
+        warp_set_flag 0' \
+    '        _wlog "$2"'
 
 # --set-mark затирает mark-word Keenetic; форма с маской — не косметика.
 sh_mutant "MARK regresses to --set-mark (clobbers the mark word)" \
