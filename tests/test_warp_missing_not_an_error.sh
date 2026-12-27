@@ -145,6 +145,11 @@ printf 'ENABLED=0\n' > "$ZAPRET2_DIR/config"
 main >/dev/null 2>&1
 assert_eq "обновление списков при выключенной службе успешно" "0" "$?"
 assert_eq "служба с ENABLED=0 не перезапускается" "3" "$(restarts)"
+mkdir "$ZAPRET2_DIR/.update-lists-restart-pending"
+touch "$SB/stopped"
+Z2K_PLATFORM=openwrt restart_for_updated_lists 0 >/dev/null 2>&1
+assert_eq "OpenWrt: pending не отменяет явный stop при включённом автозапуске" "3" "$(restarts)"
+assert_eq "OpenWrt: явный stop снимает отложенный рестарт" no "$([ -d "$ZAPRET2_DIR/.update-lists-restart-pending" ] && echo yes || echo no)"
 rm "$ZAPRET2_DIR/config"
 touch "$SB/stopped" "$SB/boot-disabled"
 Z2K_PLATFORM=openwrt main >/dev/null 2>&1

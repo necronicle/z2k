@@ -860,7 +860,11 @@ restart_for_updated_lists() {
         return 0
     fi
 
-    if [ "${Z2K_PLATFORM:-}" = openwrt ]; then
+    # На OpenWrt автозапуск procd остаётся включённым и после ручного
+    # stop из панели. Отложенный повтор не должен отменять решение пользователя.
+    if grep -Eq "^ENABLED=(0|'0'|\"0\")([[:space:]]*(#.*)?)$" "${ZAPRET2_DIR}/config" 2>/dev/null; then
+        disabled=1
+    elif [ "${Z2K_PLATFORM:-}" = openwrt ]; then
         if [ -x "$INIT_SCRIPT" ]; then
             if "$INIT_SCRIPT" running engine >/dev/null 2>&1; then
                 running=1
@@ -868,8 +872,6 @@ restart_for_updated_lists() {
                 disabled=1
             fi
         fi
-    elif grep -Eq "^ENABLED=(0|'0'|\"0\")([[:space:]]*(#.*)?)$" "${ZAPRET2_DIR}/config" 2>/dev/null; then
-        disabled=1
     elif [ -x "$INIT_SCRIPT" ] && "$INIT_SCRIPT" status >/dev/null 2>&1; then
         running=1
     fi
