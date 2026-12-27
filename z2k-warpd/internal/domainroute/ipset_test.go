@@ -1,8 +1,10 @@
 package domainroute
 
 import (
+	"errors"
 	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -15,10 +17,49 @@ func pairSetStubs(t *testing.T, stale string) (PairSet, string) {
 	log := filepath.Join(dir, "commands")
 	ipset := filepath.Join(dir, "ipset")
 	iptables := filepath.Join(dir, "iptables")
-	ipsetScript := "#!/bin/sh\necho \"ipset $*\" >> \"$Z2K_PAIR_LOG\"\n" +
-		"if [ \"$1\" = restore ]; then while IFS= read -r l; do echo \"ipset $l\" >> \"$Z2K_PAIR_LOG\"; done; fi\n" +
-		"if [ \"$1 $2\" = 'list -n' ]; then printf '%s\\n' \"$Z2K_STALE_SET\"; fi\n" +
-		"if [ \"$1 $2\" = 'save z2kd_192.168.1.10' ]; then :; fi\n"
+	ipsetScript := `#!/bin/sh
+echo "ipset $*" >> "$Z2K_PAIR_LOG"
+echo "$*" >> "$Z2K_PAIR_LOG.exec"
+failure() {
+	if [ "$1 $2" = "$Z2K_PAIR_FAIL" ]; then
+		echo "simulated kernel failure" >&2
+		exit 2
+	fi
+}
+missing() {
+	echo "ipset v7.21: ${1}The set with the given name does not exist" >&2
+	exit 1
+}
+failure "$1" "$2"
+case "$1" in
+	restore)
+		n=0
+		while read -r command name args; do
+			n=$((n + 1))
+			echo "ipset $command $name $args" >> "$Z2K_PAIR_LOG"
+			failure "$command" "$name"
+			case "$command" in
+				create) : > "$Z2K_PAIR_LOG.$name" ;;
+				del)
+					if [ "$name" = "$Z2K_PAIR_MISSING" ] && [ ! -f "$Z2K_PAIR_LOG.$name" ]; then
+						missing "Error in line $n: "
+					fi
+					;;
+			esac
+		done
+		;;
+	list) printf '%s\n' "$Z2K_STALE_SET" ;;
+	save)
+		if [ "$2" = "$Z2K_PAIR_MISSING" ] && [ ! -f "$Z2K_PAIR_LOG.$2" ]; then
+			missing
+		fi
+		if [ "$2" = "$Z2K_PAIR_RETAINED" ]; then
+			printf 'create %s hash:ip\nadd %s 8.8.8.8 timeout 60\n' "$2" "$2"
+		fi
+		;;
+esac
+exit 0
+`
 	iptablesScript := "#!/bin/sh\necho \"iptables $*\" >> \"$Z2K_PAIR_LOG\"\ncase \"$*\" in *' -C '*) exit 1;; esac\n"
 	if err := os.WriteFile(ipset, []byte(ipsetScript), 0700); err != nil {
 		t.Fatal(err)
@@ -28,7 +69,19 @@ func pairSetStubs(t *testing.T, stale string) (PairSet, string) {
 	}
 	t.Setenv("Z2K_PAIR_LOG", log)
 	t.Setenv("Z2K_STALE_SET", stale)
+	t.Setenv("Z2K_PAIR_FAIL", "")
+	t.Setenv("Z2K_PAIR_MISSING", "")
+	t.Setenv("Z2K_PAIR_RETAINED", "")
 	return PairSet{Binary: ipset, IPTablesBinary: iptables}, log
+}
+
+func readPairLog(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }
 
 func TestPairSetWritesClientScopedDestinationAndTimeout(t *testing.T) {
@@ -129,5 +182,107 @@ func TestPairSetBatchesAddsAndSkipsKnownMarks(t *testing.T) {
 	b, _ = os.ReadFile(log)
 	if n := strings.Count(string(b), "iptables -w -t mangle -C"); n != 2 {
 		t.Fatalf("timer pass must re-check the mark: %d", n)
+	}
+}
+
+func TestPairSetBatchesDeletesAndChecksEachSetOnce(t *testing.T) {
+	s, log := pairSetStubs(t, "")
+	client := netip.MustParseAddr("192.168.1.10")
+	other := netip.MustParseAddr("192.168.1.11")
+	t.Setenv("Z2K_PAIR_RETAINED", pairSetName(other, false))
+	marked := marks{{client, false}: true, {other, false}: true}
+	var changes []Change
+	for i := range 250 {
+		dest := netip.AddrFrom4([4]byte{8, 8, 4, byte(i)})
+		changes = append(changes, Change{Client: client, Dest: dest, Delete: true},
+			Change{Client: other, Dest: dest, Delete: true})
+	}
+	if err := s.apply(changes, time.Unix(100, 0), marked); err != nil {
+		t.Fatal(err)
+	}
+	want := "restore -exist\nsave z2kd_192.168.1.10\ndestroy z2kd_192.168.1.10\nsave z2kd_192.168.1.11\n"
+	if got := readPairLog(t, log+".exec"); got != want {
+		t.Fatalf("ipset processes:\n%s\nwant:\n%s", got, want)
+	}
+	got := readPairLog(t, log)
+	if n := strings.Count(got, "ipset del "); n != 500 {
+		t.Fatalf("got %d delete operations, want 500", n)
+	}
+	if marked[markKey{client, false}] || !marked[markKey{other, false}] {
+		t.Fatalf("marks after checking both sets: %+v", marked)
+	}
+}
+
+func TestPairSetPreservesMixedChangeOrder(t *testing.T) {
+	const name = "z2kd_192.168.1.10"
+	s, log := pairSetStubs(t, name)
+	t.Setenv("Z2K_PAIR_RETAINED", name)
+	client := netip.MustParseAddr("192.168.1.10")
+	dest := netip.MustParseAddr("8.8.8.8")
+	now := time.Unix(100, 0)
+	if err := s.Apply([]Change{
+		{Client: client, Dest: dest, Delete: true},
+		{Client: client, Dest: dest, Expiry: now.Add(60 * time.Second)},
+		{Client: client, Dest: dest, Delete: true},
+		{Client: client, Dest: dest, Expiry: now.Add(30 * time.Second)},
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	got := readPairLog(t, log)
+	want := "ipset restore -exist\n" +
+		"ipset del " + name + " 8.8.8.8 -exist\n" +
+		"ipset create " + name + " hash:ip family inet timeout 3600 maxelem 8192 -exist\n" +
+		"ipset add " + name + " 8.8.8.8 timeout 60 -exist\n" +
+		"ipset del " + name + " 8.8.8.8 -exist\n" +
+		"ipset add " + name + " 8.8.8.8 timeout 30 -exist\n" +
+		"ipset save " + name + "\n"
+	if !strings.HasPrefix(got, want) || strings.Contains(got, "destroy") {
+		t.Fatalf("mixed operations:\n%s\nwant prefix:\n%s", got, want)
+	}
+}
+
+func TestPairSetRetriesDeletesWhenASetDisappeared(t *testing.T) {
+	const liveName = "z2kd_192.168.1.10"
+	const goneName = "z2kd_192.168.1.11"
+	s, log := pairSetStubs(t, liveName)
+	t.Setenv("Z2K_PAIR_MISSING", goneName)
+	live := netip.MustParseAddr("192.168.1.10")
+	gone := netip.MustParseAddr("192.168.1.11")
+	dest := netip.MustParseAddr("8.8.8.8")
+	marked := marks{{live, false}: true, {gone, false}: true}
+	if err := s.apply([]Change{
+		{Client: live, Dest: dest, Delete: true},
+		{Client: gone, Dest: dest, Delete: true},
+		{Client: live, Dest: netip.MustParseAddr("8.8.4.4"), Delete: true},
+	}, time.Unix(100, 0), marked); err != nil {
+		t.Fatal(err)
+	}
+	retry := "ipset restore -exist\n" +
+		"ipset del " + liveName + " 8.8.8.8 -exist\n" +
+		"ipset del " + liveName + " 8.8.4.4 -exist\n"
+	if got := readPairLog(t, log); !strings.Contains(got, retry) {
+		t.Fatalf("live operations not retried in order:\n%s", got)
+	}
+	if len(marked) != 0 {
+		t.Fatalf("stale marks left after deletion: %+v", marked)
+	}
+}
+
+func TestPairSetReportsKernelFailures(t *testing.T) {
+	const name = "z2kd_192.168.1.10"
+	for _, op := range []string{"del", "save", "destroy"} {
+		t.Run(op, func(t *testing.T) {
+			s, log := pairSetStubs(t, name)
+			t.Setenv("Z2K_PAIR_FAIL", op+" "+name)
+			client := netip.MustParseAddr("192.168.1.10")
+			err := s.Apply([]Change{{Client: client, Dest: netip.MustParseAddr("8.8.8.8"), Delete: true}}, time.Unix(100, 0))
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != 2 || !strings.Contains(err.Error(), "simulated kernel failure") {
+				t.Fatalf("kernel error not propagated: %v", err)
+			}
+			if op != "destroy" && strings.Contains(readPairLog(t, log+".exec"), "destroy") {
+				t.Fatal("destroy after failed deletion or save")
+			}
+		})
 	}
 }

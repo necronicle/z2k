@@ -10,15 +10,23 @@ const MaxClients = 128
 const maxJustifications = 16384
 
 type pair struct{ client, dest netip.Addr }
+type pairState struct {
+	names  map[string]time.Time
+	expiry time.Time // максимальный срок среди доменов, указывающих на этот адрес
+}
 type Change struct {
 	Client, Dest netip.Addr
 	Expiry       time.Time
 	Delete       bool
 }
 type Cache struct {
-	rules   Rules
-	pairs   map[pair]map[string]time.Time
-	skipped uint64
+	rules          Rules
+	pairs          map[pair]*pairState
+	clientPairs    map[netip.Addr]int
+	setSizes       map[markKey]int
+	justifications int
+	nextExpiry     time.Time // нижняя граница срока ближайшей очистки
+	skipped        uint64
 	// global — кэш исключений: адрес действует на всю сеть, поэтому пара одна
 	// на адрес (клиент — networkWide), а не на (клиент, адрес).
 	global bool
@@ -34,7 +42,19 @@ func lanClient6(ip netip.Addr) bool {
 // networkWide — клиент пар в кэше исключений.
 var networkWide = netip.IPv4Unspecified()
 
-func NewCache(r Rules) *Cache { return &Cache{rules: r, pairs: make(map[pair]map[string]time.Time)} }
+func NewCache(r Rules) *Cache {
+	c := &Cache{rules: r}
+	c.resetPairs()
+	return c
+}
+
+func (c *Cache) resetPairs() {
+	c.pairs = make(map[pair]*pairState)
+	c.clientPairs = make(map[netip.Addr]int)
+	c.setSizes = make(map[markKey]int)
+	c.justifications = 0
+	c.nextExpiry = time.Time{}
+}
 
 // NewExclusionCache — кэш доменов-исключений: адрес, который спросил любой
 // клиент сети, идёт мимо WARP для всех.
@@ -63,21 +83,7 @@ func (c *Cache) Observe(client netip.Addr, name string, answers []Answer, now ti
 			continue
 		}
 		k := pair{client, a.IP}
-		if _, exists := c.pairs[k][name]; !exists && c.justificationCount() >= maxJustifications {
-			c.skipped++
-			continue
-		}
-		if _, ok := c.pairs[k]; !ok {
-			if len(c.pairs) >= MaxPairs || (!c.hasClient(client) && c.clientCount() >= MaxClients) {
-				c.skipped++
-				continue
-			}
-			c.pairs[k] = make(map[string]time.Time)
-		}
-		before := latest(c.pairs[k])
-		ttl := min(a.TTL, time.Hour)
-		c.pairs[k][name] = now.Add(ttl)
-		after := latest(c.pairs[k])
+		before, after := c.learn(k, name, now.Add(min(a.TTL, time.Hour)))
 		if !after.Equal(before) {
 			changes = append(changes, Change{Client: client, Dest: a.IP, Expiry: after})
 		}
@@ -85,28 +91,63 @@ func (c *Cache) Observe(client netip.Addr, name string, answers []Answer, now ti
 	return changes
 }
 
-func (c *Cache) hasClient(client netip.Addr) bool {
-	for k := range c.pairs {
-		if k.client == client {
-			return true
-		}
+func (c *Cache) schedule(exp time.Time) {
+	if c.nextExpiry.IsZero() || exp.Before(c.nextExpiry) {
+		c.nextExpiry = exp
 	}
-	return false
-}
-func (c *Cache) clientCount() int {
-	seen := make(map[netip.Addr]struct{})
-	for k := range c.pairs {
-		seen[k.client] = struct{}{}
-	}
-	return len(seen)
 }
 
-func (c *Cache) justificationCount() int {
-	n := 0
-	for _, names := range c.pairs {
-		n += len(names)
+// При продлении достаточно обновить максимум. Перебираем имена одной
+// пары, только если DNS сократил срок домена, задававшего этот максимум.
+func (c *Cache) learn(k pair, name string, exp time.Time) (before, after time.Time) {
+	entry := c.pairs[k]
+	var old time.Time
+	if entry != nil {
+		old = entry.names[name]
 	}
-	return n
+	if old.IsZero() {
+		if c.justifications >= maxJustifications || (entry == nil && (len(c.pairs) >= MaxPairs ||
+			(c.clientPairs[k.client] == 0 && len(c.clientPairs) >= MaxClients))) {
+			c.skipped++
+			return before, before
+		}
+		if entry == nil {
+			entry = &pairState{names: make(map[string]time.Time)}
+			c.pairs[k] = entry
+			c.clientPairs[k.client]++
+			c.setSizes[markKey{k.client, k.dest.Is6()}]++
+		}
+		c.justifications++
+	}
+	before = entry.expiry
+	entry.names[name] = exp
+	c.schedule(exp)
+	if exp.After(before) {
+		entry.expiry = exp
+	} else if old.Equal(before) && exp.Before(before) {
+		entry.expiry = latest(entry.names)
+	}
+	return before, entry.expiry
+}
+
+func (c *Cache) removePair(k pair) {
+	entry, exists := c.pairs[k]
+	if !exists {
+		return
+	}
+	delete(c.pairs, k)
+	c.justifications -= len(entry.names)
+	if c.clientPairs[k.client] == 1 {
+		delete(c.clientPairs, k.client)
+	} else {
+		c.clientPairs[k.client]--
+	}
+	key := markKey{k.client, k.dest.Is6()}
+	if c.setSizes[key] == 1 {
+		delete(c.setSizes, key)
+	} else {
+		c.setSizes[key]--
+	}
 }
 
 func latest(names map[string]time.Time) time.Time {
@@ -121,23 +162,37 @@ func latest(names map[string]time.Time) time.Time {
 
 func (c *Cache) ReplaceRules(r Rules, now time.Time) []Change {
 	c.rules = r
-	return c.clean(now)
+	return c.clean(now, true)
 }
-func (c *Cache) Expire(now time.Time) []Change { return c.clean(now) }
+func (c *Cache) Expire(now time.Time) []Change {
+	if c.nextExpiry.IsZero() || now.Before(c.nextExpiry) {
+		return nil
+	}
+	return c.clean(now, false)
+}
 
-func (c *Cache) clean(now time.Time) []Change {
+func (c *Cache) clean(now time.Time, checkRules bool) []Change {
 	var changes []Change
-	for k, names := range c.pairs {
-		before := latest(names)
-		for name, exp := range names {
-			if !exp.After(now) || !c.rules.Match(name) {
-				delete(names, name)
+	c.nextExpiry = time.Time{}
+	for k, entry := range c.pairs {
+		before := entry.expiry
+		var after time.Time
+		for name, exp := range entry.names {
+			if !exp.After(now) || (checkRules && !c.rules.Match(name)) {
+				delete(entry.names, name)
+				c.justifications--
+				continue
+			}
+			c.schedule(exp)
+			if exp.After(after) {
+				after = exp
 			}
 		}
-		if len(names) == 0 {
-			delete(c.pairs, k)
+		entry.expiry = after
+		if len(entry.names) == 0 {
+			c.removePair(k)
 			changes = append(changes, Change{Client: k.client, Dest: k.dest, Delete: true})
-		} else if after := latest(names); !after.Equal(before) {
+		} else if !after.Equal(before) {
 			changes = append(changes, Change{Client: k.client, Dest: k.dest, Expiry: after})
 		}
 	}
@@ -146,9 +201,13 @@ func (c *Cache) clean(now time.Time) []Change {
 
 func (c *Cache) All(now time.Time) []Change {
 	c.Expire(now)
+	return c.allCurrent()
+}
+
+func (c *Cache) allCurrent() []Change {
 	changes := make([]Change, 0, len(c.pairs))
-	for k, names := range c.pairs {
-		changes = append(changes, Change{Client: k.client, Dest: k.dest, Expiry: latest(names)})
+	for k, entry := range c.pairs {
+		changes = append(changes, Change{Client: k.client, Dest: k.dest, Expiry: entry.expiry})
 	}
 	return changes
 }

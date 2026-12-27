@@ -2,6 +2,7 @@ package domainroute
 
 import (
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -23,8 +24,9 @@ const (
 )
 
 type heldPacket struct {
-	packet  []byte
-	release func()
+	packet   []byte
+	received time.Time
+	release  func()
 }
 
 // holder разбирает пакеты по одному, в порядке прихода: обрывки ответа по
@@ -36,14 +38,17 @@ type holder struct {
 	jobs     chan heldPacket
 	done     chan struct{}
 	limit    time.Duration
+	stats    *dnsCaptureStats
 }
 
-func newHolder(handle func([]byte), limit time.Duration, queue int) *holder {
-	h := &holder{jobs: make(chan heldPacket, queue), done: make(chan struct{}), limit: limit}
+func newHolder(handle func([]byte, time.Time) bool, limit time.Duration, queue int, stats *dnsCaptureStats) *holder {
+	h := &holder{jobs: make(chan heldPacket, queue), done: make(chan struct{}), limit: limit, stats: stats}
 	go func() {
 		defer close(h.done)
 		for j := range h.jobs {
-			handle(j.packet)
+			if handle(j.packet, j.received) {
+				h.stats.recordRouteReady(time.Since(j.received))
+			}
 			if j.release != nil {
 				j.release()
 			}
@@ -53,10 +58,7 @@ func newHolder(handle func([]byte), limit time.Duration, queue int) *holder {
 }
 
 // push: release == nil — копия пакета (NFLOG), держать нечего.
-func (h *holder) push(packet []byte, release func()) {
-	if release != nil {
-		release = releaseOnce(h.limit, release)
-	}
+func (h *holder) push(packet []byte, received time.Time, release func()) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.stopping || len(packet) == 0 {
@@ -65,14 +67,21 @@ func (h *holder) push(packet []byte, release func()) {
 		}
 		return
 	}
-	select {
-	case h.jobs <- heldPacket{packet, release}:
-	default:
+	h.stats.packets.Add(1)
+	if len(h.jobs) == cap(h.jobs) {
 		// Разборщик не успевает: ответ отпускаем сразу, без обучения.
+		h.stats.queueOverflows.Add(1)
 		if release != nil {
 			release()
 		}
+		return
 	}
+	if release != nil {
+		release = releaseOnce(received.Add(h.limit), release, &h.stats.holdTimeouts)
+	}
+	// Пока держим mu, только разборщик может изменить длину очереди,
+	// забрав пакет. Место для отправки уже есть.
+	h.jobs <- heldPacket{packet: packet, received: received, release: release}
 }
 
 // stop разбирает и отпускает всё принятое; новые пакеты отпускаются сразу.
@@ -86,12 +95,16 @@ func (h *holder) stop() {
 	<-h.done
 }
 
-func releaseOnce(limit time.Duration, release func()) func() {
+func releaseOnce(deadline time.Time, release func(), holdTimeouts *atomic.Uint64) func() {
 	var once sync.Once
-	fire := func() { once.Do(release) }
-	t := time.AfterFunc(limit, fire)
+	t := time.AfterFunc(time.Until(deadline), func() {
+		once.Do(func() {
+			holdTimeouts.Add(1)
+			release()
+		})
+	})
 	return func() {
 		t.Stop()
-		fire()
+		once.Do(release)
 	}
 }

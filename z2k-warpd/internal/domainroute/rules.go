@@ -81,10 +81,17 @@ func (r Rules) Match(name string) bool {
 	if _, ok := r.exact[name]; ok {
 		return true
 	}
-	for suffix := range r.wild {
-		if strings.HasSuffix(name, "."+suffix) {
+	// Проверяем только суффиксы по границам меток. Сам домен не
+	// входит в *.domain, даже если это единственное правило.
+	for len(r.wild) != 0 {
+		_, suffix, ok := strings.Cut(name, ".")
+		if !ok {
+			break
+		}
+		if _, ok := r.wild[suffix]; ok {
 			return true
 		}
+		name = suffix
 	}
 	return false
 }

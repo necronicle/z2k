@@ -105,3 +105,56 @@ func TestExclSetWritesSharedSetWithTimeoutAndNoRules(t *testing.T) {
 		t.Fatalf("exclusions are matched by a fixed shell rule, not per-client rules:\n%s", got)
 	}
 }
+
+func TestExclSetBatchesMixedChangesAcrossFamilies(t *testing.T) {
+	s, log := pairSetStubs(t, ExclSetName+" "+ExclSet6Name)
+	x := ExclSet{Binary: s.Binary}
+	now := time.Unix(100, 0)
+	ip4 := netip.MustParseAddr("8.8.8.8")
+	ip6 := netip.MustParseAddr("2606:4700::1111")
+	changes := []Change{
+		{Dest: ip4, Delete: true},
+		{Dest: ip6, Expiry: now.Add(60 * time.Second)},
+		{Dest: ip4, Expiry: now.Add(30 * time.Second)},
+		{Dest: ip6, Delete: true},
+		{Dest: ip4, Delete: true},
+	}
+	if err := x.Apply(changes, now); err != nil {
+		t.Fatal(err)
+	}
+	if got := readPairLog(t, log+".exec"); got != "restore -exist\n" {
+		t.Fatalf("ipset processes: %s", got)
+	}
+	want := "ipset restore -exist\n" +
+		"ipset del " + ExclSetName + " 8.8.8.8 -exist\n" +
+		"ipset create " + ExclSet6Name + " hash:ip family inet6 timeout 3600 maxelem 8192 -exist\n" +
+		"ipset add " + ExclSet6Name + " 2606:4700::1111 timeout 60 -exist\n" +
+		"ipset create " + ExclSetName + " hash:ip family inet timeout 3600 maxelem 8192 -exist\n" +
+		"ipset add " + ExclSetName + " 8.8.8.8 timeout 30 -exist\n" +
+		"ipset del " + ExclSet6Name + " 2606:4700::1111 -exist\n" +
+		"ipset del " + ExclSetName + " 8.8.8.8 -exist\n"
+	if got := readPairLog(t, log); got != want {
+		t.Fatalf("mixed exclusion operations:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestExclSetIgnoresMissingSetButPropagatesDeleteFailure(t *testing.T) {
+	s, log := pairSetStubs(t, ExclSetName)
+	x := ExclSet{Binary: s.Binary}
+	now := time.Unix(100, 0)
+	changes := []Change{
+		{Dest: netip.MustParseAddr("2606:4700::1111"), Delete: true},
+		{Dest: netip.MustParseAddr("8.8.8.8"), Delete: true},
+	}
+	t.Setenv("Z2K_PAIR_MISSING", ExclSet6Name)
+	if err := x.Apply(changes, now); err != nil {
+		t.Fatal(err)
+	}
+	if got := readPairLog(t, log+".exec"); got != "restore -exist\nlist -n\nrestore -exist\n" {
+		t.Fatalf("unexpected exclusion retry:\n%s", got)
+	}
+	t.Setenv("Z2K_PAIR_FAIL", "del "+ExclSetName)
+	if err := x.Apply(changes, now); err == nil || !strings.Contains(err.Error(), "simulated kernel failure") {
+		t.Fatalf("kernel error not propagated: %v", err)
+	}
+}

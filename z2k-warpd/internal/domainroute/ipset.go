@@ -1,6 +1,7 @@
 package domainroute
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -51,7 +52,7 @@ func (s PairSet) ipset(args ...string) ([]byte, error) {
 }
 
 // restore пишет строки одним запуском ipset: запуск на роутере ~10 мс, и
-// ответ DNS ждёт записи, а таймер переписывает все адреса раз в 5 с.
+// ответ DNS ждёт записи, а при очистке могут исчезнуть сотни пар сразу.
 func (s PairSet) restore(lines []string) ([]byte, error) {
 	bin := s.Binary
 	if bin == "" {
@@ -61,6 +62,51 @@ func (s PairSet) restore(lines []string) ([]byte, error) {
 	cmd.Stdin = strings.NewReader(strings.Join(lines, "\n") + "\n")
 	return cmd.CombinedOutput()
 }
+
+func missingSet(output []byte) bool {
+	return bytes.HasSuffix(bytes.TrimSpace(output), []byte("The set with the given name does not exist"))
+}
+
+// -exist пропускает отсутствующие адреса, но отсутствующий набор
+// прерывает restore. Часть строк могла уже выполниться. Повторяем весь
+// пакет без удалений из исчезнувших наборов, сохраняя порядок команд.
+func (s PairSet) restoreChanges(lines []string) error {
+	for len(lines) > 0 {
+		out, err := s.restore(lines)
+		if err == nil {
+			return nil
+		}
+		restoreErr := fmt.Errorf("ipset restore: %w: %s", err, out)
+		if !missingSet(out) {
+			return restoreErr
+		}
+		current, err := s.ipset("list", "-n")
+		if err != nil {
+			return fmt.Errorf("list ipsets after failed restore (%w): %w: %s", restoreErr, err, current)
+		}
+		present := make(map[string]bool)
+		for _, name := range strings.Fields(string(current)) {
+			present[name] = true
+		}
+		remaining := lines[:0]
+		for _, line := range lines {
+			command, args, _ := strings.Cut(line, " ")
+			name, _, _ := strings.Cut(args, " ")
+			if command == "create" {
+				present[name] = true
+			}
+			if command != "del" || present[name] {
+				remaining = append(remaining, line)
+			}
+		}
+		if len(remaining) == len(lines) {
+			return restoreErr
+		}
+		lines = remaining
+	}
+	return nil
+}
+
 func (s PairSet) iptables(args ...string) ([]byte, error) {
 	bin := s.IPTablesBinary
 	if bin == "" {
@@ -192,78 +238,98 @@ func (s PairSet) Apply(changes []Change, now time.Time) error {
 // пересборкой файрвола, вернёт ближайший проход таймера через Apply.
 func (s PairSet) apply(changes []Change, now time.Time, marked marks) error {
 	var lines []string
-	var fresh []markKey
-	created := make(map[string]bool)
-	flush := func() error {
-		if len(lines) > 0 {
-			if out, err := s.restore(lines); err != nil {
-				return fmt.Errorf("add WARP DNS addresses: %w: %s", err, out)
-			}
-			lines = lines[:0]
-		}
-		for _, k := range fresh {
-			var err error
-			if k.v6 {
-				err = s.ensureMark6(k.client)
-			} else {
-				name, _ := clientSet(k.client)
-				err = s.ensureMark(k.client, name)
-			}
-			if errors.Is(err, errMarkLater) {
-				continue
-			}
-			if err != nil {
-				return err
-			}
-			marked[k] = true
-		}
-		fresh = fresh[:0]
-		return nil
-	}
+	var touched []markKey
+	added := make(map[markKey]bool)
+	deleted := make(map[markKey]bool)
 	for _, ch := range changes {
 		if _, err := clientSet(ch.Client); err != nil || !EligibleDestination(ch.Dest) {
 			return errors.New("invalid WARP DNS pair")
 		}
 		v6 := ch.Dest.Is6()
 		name, key := pairSetName(ch.Client, v6), markKey{ch.Client, v6}
-		if ch.Delete {
-			if err := flush(); err != nil {
-				return err
-			}
-			delete(created, name)
-			_, _ = s.ipset("del", name, ch.Dest.String(), "-exist")
-			saved, err := s.ipset("save", name)
-			if err == nil && !strings.Contains(string(saved), "\nadd ") {
-				if v6 {
-					s.removeMark6(name)
-				} else {
-					s.removeMark(ch.Client, name)
-				}
-				delete(marked, key)
-				_, _ = s.ipset("destroy", name)
-			}
+		if !added[key] && !deleted[key] {
+			touched = append(touched, key)
+		}
+		if ch.Delete || !ch.Expiry.After(now) {
+			lines = append(lines, fmt.Sprintf("del %s %s -exist", name, ch.Dest))
+			deleted[key] = true
 			continue
 		}
-		if !created[name] {
-			family := "inet"
-			if v6 {
-				family = "inet6"
-			}
-			lines = append(lines, fmt.Sprintf("create %s hash:ip family %s timeout 3600 maxelem 8192 -exist", name, family))
-			created[name] = true
-			if !marked[key] {
-				fresh = append(fresh, key)
-			}
+		if !added[key] {
+			lines = append(lines, setCreate(name, v6))
+			added[key] = true
 		}
 		lines = append(lines, fmt.Sprintf("add %s %s timeout %d -exist", name, ch.Dest, timeoutSeconds(ch.Expiry, now)))
 	}
-	return flush()
+	if err := s.restoreChanges(lines); err != nil {
+		return fmt.Errorf("apply WARP DNS addresses: %w", err)
+	}
+	for _, key := range touched {
+		name := pairSetName(key.client, key.v6)
+		if deleted[key] {
+			removed, err := s.pruneEmptySet(key, name)
+			if removed {
+				delete(marked, key)
+			}
+			if err != nil {
+				return err
+			}
+			if removed {
+				continue
+			}
+		}
+		if !added[key] || marked[key] {
+			continue
+		}
+		var err error
+		if key.v6 {
+			err = s.ensureMark6(key.client)
+		} else {
+			err = s.ensureMark(key.client, name)
+		}
+		if errors.Is(err, errMarkLater) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		marked[key] = true
+	}
+	return nil
 }
+
+func (s PairSet) pruneEmptySet(key markKey, name string) (bool, error) {
+	saved, err := s.ipset("save", name)
+	if err != nil {
+		if missingSet(saved) {
+			return true, nil
+		}
+		return false, fmt.Errorf("save WARP DNS set %s: %w: %s", name, err, saved)
+	}
+	if bytes.HasPrefix(saved, []byte("add ")) || bytes.Contains(saved, []byte("\nadd ")) {
+		return false, nil
+	}
+	if key.v6 {
+		s.removeMark6(name)
+	} else {
+		s.removeMark(key.client, name)
+	}
+	return true, s.destroySet(name)
+}
+
+func (s PairSet) destroySet(name string) error {
+	if out, err := s.ipset("destroy", name); err != nil && !missingSet(out) {
+		return fmt.Errorf("destroy WARP DNS set %s: %w: %s", name, err, out)
+	}
+	return nil
+}
+
 func (s PairSet) ReplaceAll(changes []Change, now time.Time) error {
 	return s.replaceAll(changes, now, make(marks))
 }
 
 func (s PairSet) replaceAll(changes []Change, now time.Time, marked marks) error {
+	started := time.Now()
 	output, err := s.ipset("list", "-n")
 	if err != nil {
 		return fmt.Errorf("list WARP DNS sets: %w: %s", err, output)
@@ -278,11 +344,12 @@ func (s PairSet) replaceAll(changes []Change, now time.Time, marked marks) error
 		} else {
 			s.removeMark(client, name)
 		}
-		if out, err := s.ipset("destroy", name); err != nil {
-			return fmt.Errorf("destroy stale WARP DNS set: %w: %s", err, out)
+		delete(marked, markKey{client, v6})
+		if err := s.destroySet(name); err != nil {
+			return err
 		}
 	}
-	return s.apply(changes, now, marked)
+	return s.apply(changes, now.Add(time.Since(started)), marked)
 }
 
 // timeoutSeconds — остаток жизни записи для ipset: вверх до целой секунды,
@@ -322,68 +389,57 @@ func (s ExclSet) ipset(args ...string) ([]byte, error) {
 	return PairSet{Binary: s.Binary}.ipset(args...)
 }
 
-func exclCreate(name, family string) string {
+func setCreate(name string, v6 bool) string {
+	family := "inet"
+	if v6 {
+		family = "inet6"
+	}
 	return fmt.Sprintf("create %s hash:ip family %s timeout 3600 maxelem 8192 -exist", name, family)
 }
 
 func (s ExclSet) Apply(changes []Change, now time.Time) error {
-	var v4, v6 []string
-	flush := func() error {
-		var lines []string
-		if len(v4) > 0 {
-			lines = append(append(lines, exclCreate(ExclSetName, "inet")), v4...)
-		}
-		if len(v6) > 0 {
-			lines = append(append(lines, exclCreate(ExclSet6Name, "inet6")), v6...)
-		}
-		v4, v6 = v4[:0], v6[:0]
-		if len(lines) == 0 {
-			return nil
-		}
-		if out, err := (PairSet{Binary: s.Binary}).restore(lines); err != nil {
-			return fmt.Errorf("add WARP exclusion addresses: %w: %s", err, out)
-		}
-		return nil
-	}
+	var lines []string
+	created := make(map[string]bool)
 	for _, ch := range changes {
 		if !EligibleDestination(ch.Dest) {
 			return errors.New("invalid WARP exclusion address")
 		}
+		v6 := ch.Dest.Is6()
 		name := ExclSetName
-		if ch.Dest.Is6() {
+		if v6 {
 			name = ExclSet6Name
 		}
-		if ch.Delete {
-			if err := flush(); err != nil {
-				return err
-			}
-			_, _ = s.ipset("del", name, ch.Dest.String(), "-exist")
+		if ch.Delete || !ch.Expiry.After(now) {
+			lines = append(lines, fmt.Sprintf("del %s %s -exist", name, ch.Dest))
 			continue
 		}
-		line := fmt.Sprintf("add %s %s timeout %d -exist", name, ch.Dest, timeoutSeconds(ch.Expiry, now))
-		if ch.Dest.Is6() {
-			v6 = append(v6, line)
-		} else {
-			v4 = append(v4, line)
+		if !created[name] {
+			lines = append(lines, setCreate(name, v6))
+			created[name] = true
 		}
+		lines = append(lines, fmt.Sprintf("add %s %s timeout %d -exist", name, ch.Dest, timeoutSeconds(ch.Expiry, now)))
 	}
-	return flush()
+	if err := (PairSet{Binary: s.Binary}).restoreChanges(lines); err != nil {
+		return fmt.Errorf("apply WARP exclusion addresses: %w", err)
+	}
+	return nil
 }
 
 // ReplaceAll — наборы целиком из кэша: после рестарта демона в них не должно
 // остаться адресов доменов, которые человек уже убрал из исключений.
 func (s ExclSet) ReplaceAll(changes []Change, now time.Time) error {
-	sets := []struct{ name, family string }{{ExclSetName, "inet"}, {ExclSet6Name, "inet6"}}
+	started := time.Now()
+	sets := []string{ExclSetName, ExclSet6Name}
 	if s.NoV6 {
 		sets = sets[:1]
 	}
-	for _, set := range sets {
-		if out, err := (PairSet{Binary: s.Binary}).restore([]string{exclCreate(set.name, set.family)}); err != nil {
+	for _, name := range sets {
+		if out, err := (PairSet{Binary: s.Binary}).restore([]string{setCreate(name, name == ExclSet6Name)}); err != nil {
 			return fmt.Errorf("create WARP exclusion set: %w: %s", err, out)
 		}
-		if out, err := s.ipset("flush", set.name); err != nil {
+		if out, err := s.ipset("flush", name); err != nil {
 			return fmt.Errorf("flush WARP exclusion set: %w: %s", err, out)
 		}
 	}
-	return s.Apply(changes, now)
+	return s.Apply(changes, now.Add(time.Since(started)))
 }

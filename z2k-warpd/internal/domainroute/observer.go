@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net"
 	"net/netip"
 	"os"
@@ -14,12 +15,13 @@ import (
 )
 
 type Status struct {
-	Active   bool   `json:"active"`
-	Rules    int    `json:"rules"`
-	Pairs    int    `json:"pairs"`
-	Skipped  uint64 `json:"skipped"`
-	Overflow uint64 `json:"overflow"`
-	Error    string `json:"error,omitempty"`
+	DNSCapture DNSCaptureStatus `json:"dns_capture"`
+	Active     bool             `json:"active"`
+	Rules      int              `json:"rules"`
+	Pairs      int              `json:"pairs"`
+	Skipped    uint64           `json:"skipped"`
+	Overflow   uint64           `json:"overflow"`
+	Error      string           `json:"error,omitempty"`
 	// Исключения: домены «никогда через WARP» и сколько их адресов в наборе.
 	ExclRules int `json:"excl_rules"`
 	ExclPairs int `json:"excl_pairs"`
@@ -40,18 +42,20 @@ type Options struct {
 var ErrObserverAlreadyRunning = errors.New("domain observer is already running")
 
 type Observer struct {
-	mu      sync.Mutex
-	decoder *PacketDecoder
-	cache   *Cache
-	excl    *Cache
-	local   map[netip.Addr]struct{}
-	neigh   *neighbors
+	dnsCapture dnsCaptureStats
+	mu         sync.Mutex
+	decoder    *PacketDecoder
+	cache      *Cache
+	excl       *Cache
+	local      map[netip.Addr]struct{}
+	neigh      *neighbors
 	// noV6 — ядро без IPv6: ответы AAAA не учим, IPv6-наборов нет.
-	noV6      bool
-	active    bool
-	overflow  uint64
-	unmapped  uint64
-	lastError string
+	noV6         bool
+	active       bool
+	overflow     uint64
+	unmapped     uint64
+	lastError    string
+	captureError string
 }
 
 func NewObserver(r Rules) *Observer {
@@ -62,16 +66,20 @@ func NewObserver(r Rules) *Observer {
 func (o *Observer) SetLocalAddresses(addresses []netip.Addr) []Change {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	o.local = make(map[netip.Addr]struct{}, len(addresses))
+	local := make(map[netip.Addr]struct{}, len(addresses))
 	for _, ip := range addresses {
 		// Свои адреса роутера обоих семейств: имя, указывающее на сам роутер,
 		// в туннель уводить нельзя.
-		o.local[ip.WithZone("")] = struct{}{}
+		local[ip.WithZone("")] = struct{}{}
 	}
+	if maps.Equal(local, o.local) {
+		return nil
+	}
+	o.local = local
 	var changes []Change
 	for k := range o.cache.pairs {
 		if _, owned := o.local[k.dest]; owned {
-			delete(o.cache.pairs, k)
+			o.cache.removePair(k)
 			changes = append(changes, Change{Client: k.client, Dest: k.dest, Delete: true})
 		}
 	}
@@ -104,8 +112,13 @@ func (o *Observer) Process(packet []byte, now time.Time) []Change {
 // ProcessAll разбирает ответ DNS один раз и отдаёт изменения обоим наборам:
 // маршрутизации в WARP и исключений.
 func (o *Observer) ProcessAll(packet []byte, now time.Time) (include, exclude []Change) {
+	return o.processAll(packet, now, 0)
+}
+
+func (o *Observer) processAll(packet []byte, now time.Time, age time.Duration) (include, exclude []Change) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	o.captureError = ""
 	if len(packet) > maxDNSFrame+60 {
 		o.overflow++
 		return nil, nil
@@ -120,7 +133,7 @@ func (o *Observer) ProcessAll(packet []byte, now time.Time) (include, exclude []
 	}
 	filtered := answers[:0]
 	for _, answer := range answers {
-		if _, local := o.local[answer.IP]; !local && !(o.noV6 && answer.IP.Is6()) {
+		if _, local := o.local[answer.IP]; answer.TTL > age && !local && !(o.noV6 && answer.IP.Is6()) {
 			filtered = append(filtered, answer)
 		}
 	}
@@ -154,10 +167,27 @@ func (o *Observer) ReplaceRules(r Rules, now time.Time) []Change {
 }
 
 func (o *Observer) status() Status {
+	capture := o.dnsCapture.snapshot()
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	return Status{Active: o.active, Rules: o.cache.rules.Len(), Pairs: o.cache.Len(), Skipped: o.cache.Skipped(), Overflow: o.overflow, Error: o.lastError,
-		ExclRules: o.excl.rules.Len(), ExclPairs: o.excl.Len(), Unmapped: o.unmapped}
+	active, detail := o.active, o.lastError
+	if o.captureError != "" {
+		active, detail = false, o.captureError
+	}
+	return Status{
+		DNSCapture: capture, Active: active, Error: detail,
+		Rules: o.cache.rules.Len(), Pairs: o.cache.Len(), Skipped: o.cache.Skipped(),
+		Overflow: o.overflow, ExclRules: o.excl.rules.Len(),
+		ExclPairs: o.excl.Len(), Unmapped: o.unmapped,
+	}
+}
+
+// Успешная проверка ipset сама по себе не означает, что захват DNS
+// восстановился. Следующий полученный пакет подтверждает восстановление.
+func (o *Observer) captureFailed(err error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.captureError = err.Error()
 }
 
 func (o *Observer) setState(active bool, err error) {
@@ -202,136 +232,17 @@ func (o *Observer) Run(ctx context.Context, opts Options) error {
 		return ErrObserverAlreadyRunning
 	}
 	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
-	data, err := os.ReadFile(opts.DomainPath)
-	if err != nil {
+	syncer := newRouteSync(o, opts)
+	if err := syncer.start(); err != nil {
 		o.setState(false, err)
 		_ = writeStatus(opts.StatusPath, o.status())
 		return err
 	}
-	rules, err := ParseRules(data)
+	stop, err := receivePackets(ctx, syncer.packet, o.captureFailed, &o.dnsCapture)
 	if err != nil {
 		o.setState(false, err)
 		_ = writeStatus(opts.StatusPath, o.status())
 		return err
-	}
-	o.ReplaceRules(rules, time.Now())
-	if _, err := os.Stat("/proc/net/if_inet6"); err != nil {
-		o.mu.Lock()
-		o.noV6 = true
-		o.mu.Unlock()
-		opts.ExclSet.NoV6 = true
-	}
-	if opts.PairSet.MACOf == nil {
-		opts.PairSet.MACOf = func(client netip.Addr) (string, bool) { return o.neigh.macFor(client, time.Now()) }
-	}
-	excl := opts.ExcludePath != ""
-	if excl {
-		if r, err := readExclusions(opts.ExcludePath); err == nil {
-			o.ReplaceExclusions(r, time.Now())
-		} else {
-			o.setState(false, err)
-		}
-	}
-	o.SetLocalAddresses(routerAddresses())
-	o.mu.Lock()
-	err = o.cache.Load(opts.SnapshotPath, time.Now())
-	if excl {
-		// Битый снимок исключений не должен мешать ни маршрутизации, ни свежему
-		// обучению: пустой кэш доучится по ответам DNS.
-		_ = o.excl.Load(opts.ExcludeSnapshotPath, time.Now())
-	}
-	o.mu.Unlock()
-	o.SetLocalAddresses(routerAddresses())
-	o.mu.Lock()
-	initial := o.cache.All(time.Now())
-	initialExcl := o.excl.All(time.Now())
-	o.mu.Unlock()
-	if err != nil {
-		// A corrupt tmpfs snapshot must not disable fresh DNS learning.
-		o.setState(false, err)
-	}
-	var kernelMu sync.Mutex
-	needReconcile := false
-	// Устройства с проверенным правилом метки (см. PairSet.apply). Полный
-	// проход — все пары кэша — проверяет каждое заново и заменяет память.
-	marked := make(marks)
-	apply := func(changes []Change) {
-		kernelMu.Lock()
-		defer kernelMu.Unlock()
-		if err := opts.PairSet.apply(changes, time.Now(), marked); err != nil {
-			needReconcile = true
-			o.setState(false, err)
-		}
-	}
-	applyAll := func(changes []Change) {
-		kernelMu.Lock()
-		defer kernelMu.Unlock()
-		fresh := make(marks)
-		if err := opts.PairSet.apply(changes, time.Now(), fresh); err != nil {
-			needReconcile = true
-			o.setState(false, err)
-			marked = fresh
-			return
-		}
-		marked = fresh
-	}
-	reconcile := func(changes []Change) {
-		kernelMu.Lock()
-		defer kernelMu.Unlock()
-		fresh := make(marks)
-		err := opts.PairSet.replaceAll(changes, time.Now(), fresh)
-		marked = fresh
-		if err != nil {
-			needReconcile = true
-			o.setState(false, err)
-		} else {
-			needReconcile = false
-			o.setState(true, nil)
-		}
-	}
-	reconcile(initial)
-	exclPending := false
-	applyExcl := func(changes []Change) {
-		if !excl || len(changes) == 0 {
-			return
-		}
-		kernelMu.Lock()
-		defer kernelMu.Unlock()
-		if err := opts.ExclSet.Apply(changes, time.Now()); err != nil {
-			exclPending = true
-			o.setState(false, err)
-		}
-	}
-	reconcileExcl := func(changes []Change) {
-		if !excl {
-			return
-		}
-		kernelMu.Lock()
-		defer kernelMu.Unlock()
-		if err := opts.ExclSet.ReplaceAll(changes, time.Now()); err != nil {
-			exclPending = true
-			o.setState(false, err)
-		} else {
-			exclPending = false
-		}
-	}
-	reconcileExcl(initialExcl)
-	stop, err := receivePackets(ctx, func(packet []byte) {
-		include, exclude := o.ProcessAll(packet, time.Now())
-		apply(include)
-		applyExcl(exclude)
-	}, func(err error) { o.setState(false, err) })
-	if err != nil {
-		o.setState(false, err)
-		_ = writeStatus(opts.StatusPath, o.status())
-		return err
-	}
-	defer stop()
-	kernelMu.Lock()
-	pending := needReconcile
-	kernelMu.Unlock()
-	if !pending {
-		o.setState(true, nil)
 	}
 	_ = writeStatus(opts.StatusPath, o.status())
 	tick := time.NewTicker(5 * time.Second)
@@ -340,78 +251,20 @@ func (o *Observer) Run(ctx context.Context, opts Options) error {
 	for {
 		select {
 		case <-ctx.Done():
-			o.mu.Lock()
-			err := o.cache.Save(opts.SnapshotPath)
-			if excl {
-				_ = o.excl.Save(opts.ExcludeSnapshotPath)
-			}
-			o.mu.Unlock()
-			o.setState(false, err)
+			// Сначала дождаться уже принятых ответов и только потом снимать кэш.
+			stop()
+			o.setState(false, syncer.save())
 			_ = writeStatus(opts.StatusPath, o.status())
 			return nil
-		case now := <-tick.C:
-			apply(o.SetLocalAddresses(routerAddresses()))
-			if data, err := os.ReadFile(opts.DomainPath); err == nil {
-				if next, err := ParseRules(data); err == nil {
-					apply(o.ReplaceRules(next, now))
-				} else {
+		case <-tick.C:
+			syncer.tick()
+			if time.Since(lastSave) >= 15*time.Second {
+				if err := syncer.save(); err != nil {
 					o.setState(false, err)
 				}
-			} else {
-				o.setState(false, err)
-			}
-			if excl {
-				if next, err := readExclusions(opts.ExcludePath); err == nil {
-					applyExcl(o.ReplaceExclusions(next, now))
-				} else {
-					o.setState(false, err)
-				}
-			}
-			o.mu.Lock()
-			changes := o.cache.Expire(now)
-			all := o.cache.All(now)
-			exclChanges := o.excl.Expire(now)
-			exclAll := o.excl.All(now)
-			if now.Sub(lastSave) >= 15*time.Second {
-				_ = o.cache.Save(opts.SnapshotPath)
-				if excl {
-					_ = o.excl.Save(opts.ExcludeSnapshotPath)
-				}
-				lastSave = now
-			}
-			o.mu.Unlock()
-			apply(changes)
-			applyExcl(exclChanges)
-			kernelMu.Lock()
-			exclRetry := exclPending
-			kernelMu.Unlock()
-			if exclRetry {
-				reconcileExcl(exclAll)
-			} else {
-				applyExcl(exclAll)
-			}
-			kernelMu.Lock()
-			pending := needReconcile
-			kernelMu.Unlock()
-			if pending {
-				reconcile(all)
-			} else {
-				applyAll(all)
+				lastSave = time.Now()
 			}
 			_ = writeStatus(opts.StatusPath, o.status())
 		}
 	}
-}
-
-// readExclusions — домены-исключения. Нет файла — нет исключений: так у
-// большинства, и это не ошибка наблюдателя.
-func readExclusions(path string) (Rules, error) {
-	data, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		data, err = []byte("v1\n"), nil
-	}
-	if err != nil {
-		return Rules{}, err
-	}
-	return ParseRules(data)
 }

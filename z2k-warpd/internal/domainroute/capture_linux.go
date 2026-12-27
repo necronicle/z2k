@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"time"
 
 	"github.com/florianl/go-nflog/v2"
 	"github.com/florianl/go-nfqueue/v2"
@@ -16,8 +17,8 @@ import (
 // ядре без NFQUEUE) ответы приходят копией — без придерживания, как раньше.
 const dnsGroup = 189
 
-func receivePackets(ctx context.Context, handle func([]byte), onError func(error)) (func(), error) {
-	h := newHolder(handle, holdMax, holdQueueLen)
+func receivePackets(_ context.Context, handle func([]byte, time.Time) bool, onError func(error), stats *dnsCaptureStats) (func(), error) {
+	h := newHolder(handle, holdMax, holdQueueLen, stats)
 	// Свой контекст, не ctx наблюдателя: библиотека по отмене отвязывает
 	// очередь, и ядро сбрасывает придержанные ответы. Сначала отпускаем их.
 	own, cancel := context.WithCancel(context.Background())
@@ -69,12 +70,13 @@ func registerQueue(ctx context.Context, cfg nfqueue.Config, h *holder, report fu
 		if a.PacketID == nil {
 			return 0
 		}
+		received := time.Now()
 		id := *a.PacketID
 		var packet []byte
 		if a.Payload != nil {
 			packet = append([]byte(nil), *a.Payload...)
 		}
-		h.push(packet, func() {
+		h.push(packet, received, func() {
 			verdict.Lock()
 			defer verdict.Unlock()
 			_ = q.SetVerdict(id, nfqueue.NfAccept)
@@ -94,7 +96,8 @@ func openLog(ctx context.Context, h *holder, report func(error) int) (*nflog.Nfl
 	}
 	if err := nf.RegisterWithErrorFunc(ctx, func(a nflog.Attribute) int {
 		if a.Payload != nil {
-			h.push(append([]byte(nil), *a.Payload...), nil)
+			received := time.Now()
+			h.push(append([]byte(nil), *a.Payload...), received, nil)
 		}
 		return 0
 	}, report); err != nil {
