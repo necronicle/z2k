@@ -901,450 +901,145 @@ reset_config() {
     return 0
 }
 
-# Имена в архиве не зависят от расположения установки. Список одновременно
-# задаёт разрешённые файлы и порядок восстановления.
-_config_backup_keys() {
-    printf '%s\n' \
-        config \
-        lists/whitelist.txt lists/extra-domains.txt lists/custom.txt \
-        ipset/zapret-hosts-user-exclude.txt \
-        extra_strats/TCP/YT/Strategy.txt extra_strats/TCP/YT_GV/Strategy.txt \
-        extra_strats/TCP/RKN/Strategy.txt extra_strats/UDP/YT/Strategy.txt \
-        extra_strats/cache/autocircular/state.tsv \
-        settings/current_strategy settings/quic_strategy.conf \
-        lists/custom-strategies/yt_tcp.txt lists/custom-strategies/gv_tcp.txt \
-        lists/custom-strategies/rkn_tcp.txt lists/custom-strategies/quic.txt \
-        lists/custom-strategies/discord_udp.txt
-}
+# Создать backup конфигурации
+backup_config() {
+    local backup_dir="${CONFIG_DIR}/backups"
+    local timestamp
+    timestamp=$(date +%Y%m%d_%H%M%S)
+    local backup_file="${backup_dir}/config_backup_${timestamp}.tar.gz"
 
-_config_backup_target() {
-    case "$1" in
-        lists/*)    printf '%s/%s\n' "${LISTS_DIR%/}" "${1#lists/}" ;;
-        settings/*) printf '%s/%s\n' "${CONFIG_DIR%/}" "${1#settings/}" ;;
-        *)          printf '%s/%s\n' "${ZAPRET2_DIR%/}" "$1" ;;
-    esac
-}
-
-_config_backup_live_path() {
-    local key="$1" path root parent
-    path=$(_config_backup_target "$key") || return 1
-    case "$key" in
-        lists/*)    root="${LISTS_DIR%/}" ;;
-        settings/*) root="${CONFIG_DIR%/}" ;;
-        *)          root="${ZAPRET2_DIR%/}" ;;
-    esac
-    case "$root" in /*) ;; *) return 1 ;; esac
-
-    # На Keenetic /opt может быть ссылкой. Под заданным корнем установки
-    # ссылок не допускаем, включая сам файл и промежуточные каталоги.
-    [ ! -L "$path" ] && { [ ! -e "$path" ] || [ -f "$path" ]; } || return 1
-    parent=${path%/*}
-    while :; do
-        [ ! -L "$parent" ] && { [ ! -e "$parent" ] || [ -d "$parent" ]; } || return 1
-        [ "$parent" = "$root" ] && break
-        parent=${parent%/*}
-    done
-    printf '%s\n' "$path"
-}
-
-# Оба каталога и сам архив должны принадлежать владельцу установки. Старые
-# копии могли иметь режим 0644, поэтому проверяем право посторонних на запись.
-_config_backup_owned() {
-    local owner
-    owner=$(id -u) || return 1
-    LC_ALL=C ls -ldn "$1" 2>/dev/null | LC_ALL=C awk -v owner="$owner" '
-        NR == 1 && $3 == owner && substr($1, 6, 1) != "w" && substr($1, 9, 1) != "w" { ok = 1 }
-        END { exit !ok }
-    '
-}
-
-_config_backup_directory() {
-    local dir="${CONFIG_DIR%/}/backups"
-    [ -d "$CONFIG_DIR" ] && [ ! -L "${CONFIG_DIR%/}" ] &&
-        [ -d "$dir" ] && [ ! -L "$dir" ] &&
-        _config_backup_owned "$CONFIG_DIR" && _config_backup_owned "$dir"
-}
-
-_config_backup_name_ok() {
-    case "$1" in
-        *[!A-Za-z0-9_.-]*) return 1 ;;
-        config_backup_?*.tar.gz) return 0 ;;
-        *) return 1 ;;
-    esac
-}
-
-_config_backup_archive() {
-    local name="$1" archive="${CONFIG_DIR%/}/backups/$1"
-    LC_ALL=C _config_backup_name_ok "$name" && _config_backup_directory &&
-        [ -f "$archive" ] && [ ! -L "$archive" ] && _config_backup_owned "$archive" || return 1
-    printf '%s\n' "$archive"
-}
-
-list_config_backups() {
-    local path name
-    _config_backup_directory || return 1
-    set --
-    for path in "${CONFIG_DIR%/}/backups"/config_backup_*.tar.gz; do
-        name=${path##*/}
-        LC_ALL=C _config_backup_name_ok "$name" &&
-            [ -f "$path" ] && [ ! -L "$path" ] && _config_backup_owned "$path" || continue
-        set -- "$@" "$path"
-    done
-    [ "$#" -gt 0 ] || return 1
-    # Имена проверены до ls, а путь каталога может содержать пробелы.
-    LC_ALL=C ls -1t "$@" | sed 's|.*/||'
-}
-
-backup_config() (
-    local backup_dir="${CONFIG_DIR%/}/backups" work timestamp archive keys key source_path
     print_header "Создание резервной копии"
-    umask 077
-    if ! mkdir -p "$CONFIG_DIR" || [ -L "${CONFIG_DIR%/}" ] ||
-        ! _config_backup_owned "$CONFIG_DIR" || [ -L "$backup_dir" ] ||
-        ! mkdir -p "$backup_dir" || ! _config_backup_directory; then
-        print_error "Каталог резервных копий недоступен"
-        return 1
-    fi
-    work=$(mktemp -d "$backup_dir/.backup.XXXXXX") || {
-        print_error "Не удалось подготовить резервную копию"
+
+    mkdir -p "$backup_dir" || {
+        print_error "Не удалось создать директорию backup"
         return 1
     }
-    trap 'rm -rf "$work"' EXIT
-    trap 'exit 1' HUP INT TERM
-    keys=$(_config_backup_keys) || return 1
-    mkdir "$work/files" && printf '%s\n' z2k-config-backup-v1 > "$work/files/z2k-config-backup-v1" || return 1
-    set -- z2k-config-backup-v1
-    for key in $keys; do
-        source_path=$(_config_backup_live_path "$key") || {
-            print_error "Небезопасный путь к файлу $key"
-            return 1
-        }
-        [ -e "$source_path" ] || continue
-        if ! mkdir -p "$(dirname "$work/files/$key")" || ! cp "$source_path" "$work/files/$key"; then
-            print_error "Не удалось сохранить $key"
-            return 1
-        fi
-        set -- "$@" "$key"
+
+    print_info "Создание архива..."
+
+    # Собрать список существующих файлов для бэкапа
+    local file_list=""
+    for f in \
+        "${ZAPRET2_DIR}/config" \
+        "${LISTS_DIR}/whitelist.txt" \
+        "${ZAPRET2_DIR}/extra_strats/TCP/YT/Strategy.txt" \
+        "${ZAPRET2_DIR}/extra_strats/TCP/YT_GV/Strategy.txt" \
+        "${ZAPRET2_DIR}/extra_strats/TCP/RKN/Strategy.txt" \
+        "${ZAPRET2_DIR}/extra_strats/UDP/YT/Strategy.txt" \
+        "${ZAPRET2_DIR}/extra_strats/cache/autocircular/state.tsv" \
+    ; do
+        [ -f "$f" ] && file_list="$file_list $f"
     done
-    if [ ! -s "$work/files/config" ] || ! sh -n "$work/files/config"; then
-        print_error "Файл config отсутствует или содержит ошибку синтаксиса"
+
+    if [ -z "$file_list" ]; then
+        print_error "Нет файлов для бэкапа"
         return 1
     fi
-    timestamp=$(date +%Y%m%d_%H%M%S) || return 1
-    archive="$backup_dir/config_backup_${timestamp}_${work##*.}.tar.gz"
-    if ! tar -czf "$work/archive.tar.gz" -C "$work/files" "$@" ||
-        ! gzip -t "$work/archive.tar.gz" ||
-        ! tar -tzf "$work/archive.tar.gz" > "$work/members" ||
-        ! printf '%s\n' "$@" > "$work/expected" ||
-        ! cmp -s "$work/members" "$work/expected" ||
-        [ -e "$archive" ] || [ -L "$archive" ] ||
-        ! mv -f "$work/archive.tar.gz" "$archive"; then
-        print_error "Не удалось записать и проверить резервную копию"
-        return 1
-    fi
-    print_success "Резервная копия создана: $archive"
-)
 
-_config_backup_legacy_key() {
-    local key path
-    # Копии прежнего формата содержат имена от / без начального слеша.
-    for key in config lists/whitelist.txt \
-        extra_strats/TCP/YT/Strategy.txt extra_strats/TCP/YT_GV/Strategy.txt \
-        extra_strats/TCP/RKN/Strategy.txt extra_strats/UDP/YT/Strategy.txt \
-        extra_strats/cache/autocircular/state.tsv; do
-        path=$(_config_backup_target "$key") || return 1
-        if [ "${path#/}" = "$1" ]; then
-            printf '%s\n' "$key"
-            return 0
-        fi
-    done
-    return 1
-}
+    # Создать tar.gz
+    tar -czf "$backup_file" $file_list 2>/dev/null
 
-_config_backup_unpack() {
-    local archive="$2/archive.tar.gz" work="$2" keys member key marked=0
-    keys=$(_config_backup_keys) || return 1
-    # Проверка и чтение работают с одной закрытой копией архива. tar пишет
-    # содержимое на stdout, поэтому имена, права и ссылки из архива не могут
-    # использоваться для записи на диск.
-    cp "$1" "$archive" && gzip -t "$archive" 2>/dev/null &&
-        LC_ALL=C tar -tzf "$archive" > "$work/members" 2>"$work/tar-error" &&
-        [ ! -s "$work/tar-error" ] &&
-        LC_ALL=C tar -tvzf "$archive" > "$work/types" 2>"$work/tar-error" &&
-        [ ! -s "$work/tar-error" ] || return 1
-    LC_ALL=C awk '
-        FNR == NR { count++; next }
-        { listed++ }
-        substr($0, 1, 1) != "-" { bad = 1 }
-        END { exit (bad || !count || listed != count) }
-    ' "$work/members" "$work/types" || return 1
-
-    grep -qxF z2k-config-backup-v1 "$work/members" && marked=1
-    while IFS= read -r member; do
-        if [ "$marked" = 1 ]; then
-            for key in z2k-config-backup-v1 $keys; do
-                [ "$key" = "$member" ] && break
-            done
-            [ "$key" = "$member" ] || return 1
-        else
-            key=$(_config_backup_legacy_key "$member") || return 1
-        fi
-        [ ! -e "$work/files/$key" ] &&
-            mkdir -p "$(dirname "$work/files/$key")" &&
-            LC_ALL=C tar -xOzf "$archive" "$member" > "$work/files/$key" 2>"$work/tar-error" &&
-            [ ! -s "$work/tar-error" ] || return 1
-    done < "$work/members"
-
-    if [ "$marked" = 1 ]; then
-        grep -qxF z2k-config-backup-v1 "$work/files/z2k-config-backup-v1" &&
-            [ -s "$work/files/config" ] || return 1
-    fi
-    if [ -f "$work/files/config" ]; then
-        [ -s "$work/files/config" ] && sh -n "$work/files/config" || return 1
-    fi
-    return 0
-}
-
-_config_backup_difference() {
-    local key="$1" source_path="$2/files/$1" target="$3" rc
-    if [ -f "$source_path" ]; then
-        if [ ! -f "$target" ]; then
-            printf '%s\n' add
-        else
-            cmp -s "$source_path" "$target"
-            rc=$?
-            case "$rc" in
-                0) printf '%s\n' same ;;
-                1) printf '%s\n' replace ;;
-                *) return 1 ;;
-            esac
-        fi
-    elif [ -f "$2/files/z2k-config-backup-v1" ] && [ -f "$target" ]; then
-        case "$key" in
-            lists/custom-strategies/*) printf '%s\n' remove ;;
-        esac
-    fi
-    return 0
-}
-
-compare_config_backup() (
-    local archive work keys key target change label
-    archive=$(_config_backup_archive "${1:-}") || {
-        print_error "Резервная копия недоступна"
-        return 1
-    }
-    work=$(mktemp -d "${TMPDIR:-/tmp}/z2k-compare.XXXXXX") || {
-        print_error "Не удалось подготовить сравнение"
-        return 1
-    }
-    trap 'rm -rf "$work"' EXIT
-    trap 'exit 1' HUP INT TERM
-    _config_backup_unpack "$archive" "$work" || {
-        print_error "Архив повреждён или содержит недопустимые файлы"
-        return 1
-    }
-    keys=$(_config_backup_keys) || return 1
-    print_header "Сравнение с текущей конфигурацией"
-    for key in $keys; do
-        target=$(_config_backup_live_path "$key") &&
-            change=$(_config_backup_difference "$key" "$work" "$target") || {
-            print_error "Не удалось проверить $key"
-            return 1
-        }
-        case "$change" in
-            add)     label="Будет добавлен" ;;
-            replace) label="Будет заменён" ;;
-            remove)  label="Будет удалён" ;;
-            same)    label="Совпадает" ;;
-            *) continue ;;
-        esac
-        printf '%s — %s\n' "$key" "$label"
-    done
-)
-
-_config_restore_mkdir() {
-    local dir="$1"
-    [ ! -L "$dir" ] || return 1
-    [ ! -d "$dir" ] || return 0
-    _config_restore_mkdir "${dir%/*}" && mkdir -m 755 "$dir" || return 1
-    created_dirs="$dir
-$created_dirs"
-    # Движок читает списки и пишет состояние ротации под nobody.
-    if [ "$dir" = "${ZAPRET2_DIR%/}/extra_strats/cache/autocircular" ] && [ "$(id -u)" = 0 ]; then
-        chown nobody "$dir" || return 1
-    fi
-}
-
-_config_restore_stage() {
-    local key="$1" target="$2" stage="$3" source_path="$work/files/$1"
-    _config_restore_mkdir "${target%/*}" && mkdir "$stage" || return 1
-    prepared="$prepared $key"
-    if [ -f "$target" ]; then
-        cp -p "$target" "$stage/previous" || return 1
-    fi
-    [ -f "$source_path" ] || return 0
-    if [ -f "$stage/previous" ]; then
-        cp -p "$stage/previous" "$stage/next" || return 1
+    if [ -f "$backup_file" ]; then
+        local size
+        size=$(du -h "$backup_file" | cut -f1)
+        print_success "Backup создан: $backup_file ($size)"
+        return 0
     else
-        : > "$stage/next" || return 1
-        [ "$key" = config ] || chmod 644 "$stage/next" || return 1
-        if [ "$key" = extra_strats/cache/autocircular/state.tsv ] && [ "$(id -u)" = 0 ]; then
-            chown nobody "$stage/next" || return 1
-        fi
+        print_error "Не удалось создать backup"
+        return 1
     fi
-    cat "$source_path" > "$stage/next"
 }
 
-_config_restore_restart() {
-    local wait_seconds=0
-    "$INIT_SCRIPT" restart || return 1
-    until "$INIT_SCRIPT" status >/dev/null 2>&1; do
-        [ "$wait_seconds" -lt 5 ] || return 1
-        sleep 1
-        wait_seconds=$((wait_seconds + 1))
-    done
-}
+# Восстановить конфигурацию из backup
+restore_config() {
+    local backup_dir="${CONFIG_DIR}/backups"
 
-_config_restore_finish() {
-    local rc="$1" key target stage dir keep_stage=0
-    trap - EXIT
-    trap '' HUP INT TERM
-    if [ "$committed" = 0 ] && [ -n "$applied" ]; then
-        for key in $applied; do
-            if ! target=$(_config_backup_live_path "$key"); then
-                print_error "Не удалось вернуть $key: путь изменился"
-                keep_stage=1
-                continue
-            fi
-            stage="${target%/*}/${work##*/}.${target##*/}"
-            if [ -f "$stage/previous" ]; then
-                mv -f "$stage/previous" "$target"
+    print_header "Восстановление конфигурации"
+
+    if [ ! -d "$backup_dir" ]; then
+        print_error "Директория backups не найдена"
+        return 1
+    fi
+
+    # Найти последний backup
+    local latest_backup
+    latest_backup=$(ls -t "${backup_dir}"/config_backup_*.tar.gz 2>/dev/null | head -n 1)
+
+    if [ -z "$latest_backup" ]; then
+        print_error "Резервные копии не найдены"
+        return 1
+    fi
+
+    print_info "Последний backup: $latest_backup"
+    printf "Восстановить? [y/N]: "
+    read -r answer </dev/tty
+
+    case "$answer" in
+        [Yy]|[Yy][Ee][Ss])
+            print_info "Восстановление..."
+
+            # Extract to a temp dir first, then move files to their correct locations.
+            # The tar archive contains files from both $CONFIG_DIR and $LISTS_DIR,
+            # but with different -C bases, so we cannot extract directly to one dir.
+            local tmpdir="${CONFIG_DIR}/backups/.restore_tmp"
+            rm -rf "$tmpdir"
+            mkdir -p "$tmpdir"
+            # Пробная распаковка: убеждаемся, что архив вообще целый, ДО того
+            # как разворачивать его поверх живого конфига.
+            if tar -xzf "$latest_backup" -C "$tmpdir" 2>/dev/null; then
+                # Временную копию убираем СРАЗУ, а не после боевой распаковки:
+                # она лежит на той же флешке и занимает ровно столько же места,
+                # сколько предстоит записать. Держать её до конца означало
+                # требовать двойного запаса там, где его чаще всего нет.
+                rm -rf "$tmpdir"
+
+                # Архив содержит абсолютные пути — извлекаем поверх /
+                #
+                # КОД ВОЗВРАТА ЗДЕСЬ ОБЯЗАТЕЛЕН. Раньше проверялась только
+                # пробная распаковка выше, а боевая шла без проверки, и следом
+                # безусловно печаталось «Конфигурация восстановлена». На флешке,
+                # где место кончилось на середине, человек получал сообщение об
+                # успехе поверх наполовину восстановленного дерева и тут же
+                # соглашался перезапустить сервис на этой смеси.
+                if ! tar -xzf "$latest_backup" -C / 2>/dev/null; then
+                    print_error "Восстановление оборвалось на середине — конфигурация в смешанном состоянии"
+                    print_info "Архив цел: $latest_backup. Проверьте свободное место (df -h /opt) и повторите."
+                    return 1
+                fi
+                print_success "Конфигурация восстановлена"
+
+                # Предложить перезапуск
+                if is_zapret2_running; then
+                    printf "Перезапустить сервис? [Y/n]: "
+                    read -r restart_answer </dev/tty
+
+                    case "$restart_answer" in
+                        [Nn]|[Nn][Oo])
+                            print_info "Сервис не перезапущен"
+                            ;;
+                        *)
+                            "$INIT_SCRIPT" restart
+                            print_success "Сервис перезапущен"
+                            ;;
+                    esac
+                fi
             else
-                rm -f "$target"
+                # Пробная распаковка не прошла — архив битый. Временный каталог
+                # убираем и здесь: это полная копия конфигурации, и оставлять её
+                # на флешке после неудачи значит занимать место ровно тогда,
+                # когда его вероятнее всего и не хватило.
+                rm -rf "$tmpdir"
+                print_error "Ошибка восстановления: архив повреждён или не читается"
+                return 1
             fi
-            if [ "$?" -ne 0 ]; then
-                print_error "Не удалось вернуть $key. Предыдущая версия хранится в $stage"
-                keep_stage=1
-            fi
-        done
-        if [ "$keep_stage" = 0 ]; then
-            print_info "Прежние настройки возвращены"
-            if [ "$restart_attempted" = 1 ] && ! _config_restore_restart; then
-                print_error "Не удалось запустить сервис с прежними настройками"
-            fi
-        else
-            print_error "Откат завершился с ошибкой. Временные копии сохранены рядом с файлами"
-        fi
-    fi
+            ;;
+        *)
+            print_info "Отменено"
+            ;;
+    esac
 
-    if [ "$keep_stage" = 0 ]; then
-        for key in $prepared; do
-            target=$(_config_backup_live_path "$key") &&
-                rm -rf "${target%/*}/${work##*/}.${target##*/}" || rc=1
-        done
-        if [ "$committed" = 0 ]; then
-            while IFS= read -r dir; do
-                [ -n "$dir" ] || continue
-                rmdir "$dir" || rc=1
-            done <<EOF
-$created_dirs
-EOF
-        fi
-        [ -z "$work" ] || rm -rf "$work" || rc=1
-    fi
-    rm -f "$lock/pid" && rmdir "$lock" || rc=1
-    if [ "$rc" -eq 0 ]; then
-        print_success "Конфигурация восстановлена"
-    elif [ "$committed" = 1 ]; then
-        print_error "Конфигурация восстановлена. Не удалось удалить временные файлы"
-    fi
-    exit "$rc"
-}
-
-restore_config() (
-    local archive work="" keys key target stage change restart_requested=0
-    # Панель и проба линии тоже пересобирают config и пользовательские
-    # стратегии. Их запись между публикацией и откатом потерялась бы.
-    local lock="${STRATEGY_CONFIG_LOCK:-/tmp/z2k-strategy-config.lock}"
-    local prepared="" applied="" created_dirs="" committed=0 restart_attempted=0
-    archive=$(_config_backup_archive "${1:-}") || {
-        print_error "Резервная копия недоступна"
-        return 1
-    }
-    umask 077
-    mkdir "$lock" 2>/dev/null || {
-        print_error "Конфигурация занята. Повтори восстановление позже"
-        return 1
-    }
-    printf '%s\n' "$$" > "$lock/pid" || { rmdir "$lock"; return 1; }
-    # ash может восстановить перенаправления вызова функции до EXIT-trap.
-    # Откат и его сообщения должны попасть туда же, куда остальной вывод.
-    exec 3>&1 4>&2
-    trap '_config_restore_finish "$?" >&3 2>&4' EXIT
-    trap 'exit 1' HUP INT TERM
-    if [ -d "${ZAPRET2_DIR%/}/config.z2k-flaglock" ]; then
-        print_error "Сейчас изменяются настройки. Повтори восстановление позже"
-        return 1
-    fi
-    work=$(mktemp -d "${CONFIG_DIR%/}/backups/.restore.XXXXXX") &&
-        _config_backup_unpack "$archive" "$work" || {
-        print_error "Не удалось прочитать архив. Проверьте его целостность и свободное место"
-        return 1
-    }
-    if [ "${2:-}" = restart ]; then
-        "$INIT_SCRIPT" status >/dev/null 2>&1
-        case "$?" in
-            0) restart_requested=1 ;;
-            1) ;;
-            *) print_error "Не удалось проверить состояние сервиса"; return 1 ;;
-        esac
-    fi
-
-    keys=$(_config_backup_keys) || return 1
-    for key in $keys; do
-        target=$(_config_backup_live_path "$key") &&
-            change=$(_config_backup_difference "$key" "$work" "$target") || {
-            print_error "Не удалось проверить $key"
-            return 1
-        }
-        case "$change" in add|replace|remove) ;; *) continue ;; esac
-        stage="${target%/*}/${work##*/}.${target##*/}"
-        _config_restore_stage "$key" "$target" "$stage" || {
-            print_error "Не удалось подготовить замену $key"
-            return 1
-        }
-    done
-
-    for key in $prepared; do
-        target=$(_config_backup_live_path "$key") || {
-            print_error "Путь к $key изменился перед записью"
-            return 1
-        }
-        stage="${target%/*}/${work##*/}.${target##*/}"
-        # Запоминаем попытку до mv, чтобы обработчик сигнала вернул файл и
-        # при обрыве соединения сразу после атомарной замены.
-        applied="$key $applied"
-        if [ -f "$stage/next" ]; then
-            mv -f "$stage/next" "$target"
-        else
-            rm -f "$target"
-        fi
-        if [ "$?" -ne 0 ]; then
-            print_error "Не удалось восстановить $key"
-            return 1
-        fi
-    done
-    if [ "$restart_requested" = 1 ]; then
-        restart_attempted=1
-        if ! _config_restore_restart; then
-            print_error "Сервис не запустился с восстановленными настройками"
-            return 1
-        fi
-        print_success "Сервис перезапущен"
-    fi
-    committed=1
     return 0
-)
+}
 
 # ==============================================================================
 # ЭКСПОРТ ФУНКЦИЙ

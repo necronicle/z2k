@@ -639,28 +639,7 @@ menu_update_lists() {
 # ПОДМЕНЮ: BACKUP/RESTORE
 # ==============================================================================
 
-menu_select_config_backup() {
-    local backups choice
-    backups=$(list_config_backups) && [ -n "$backups" ] || {
-        print_error "Доступные резервные копии не найдены"
-        return 1
-    }
-    printf '%s\n' "$backups" | awk '{ printf "[%d] %s\n", NR, $0 }'
-    printf "\nНомер копии или [B] назад: "
-    read_input choice
-    case "$choice" in
-        [Bb]|"") return 1 ;;
-        *[!0-9]*) print_error "Неверный номер копии"; return 1 ;;
-    esac
-    selected_backup=$(printf '%s\n' "$backups" | awk -v choice="$choice" 'NR == choice { print; exit }')
-    [ -n "$selected_backup" ] || {
-        print_error "Копия с таким номером не найдена"
-        return 1
-    }
-}
-
 menu_backup_restore() {
-    local action selected_backup restart
     while true; do
         clear_screen
         print_header "[4] Резервная копия/Восстановление"
@@ -675,7 +654,6 @@ menu_backup_restore() {
 [1] Создать резервную копию
 [2] Восстановить из резервной копии
 [3] Сбросить конфигурацию
-[4] Сравнить копию с текущей конфигурацией
 [B] Назад
 
 SUBMENU
@@ -688,25 +666,12 @@ SUBMENU
                 backup_config
                 ;;
             2)
-                if menu_select_config_backup &&
-                    compare_config_backup "$selected_backup" &&
-                    confirm "Восстановить выбранную копию?" "N"; then
-                    restart=""
-                    if is_zapret2_running && confirm "Перезапустить сервис после восстановления?" "Y"; then
-                        restart=restart
-                    fi
-                    restore_config "$selected_backup" "$restart"
-                fi
+                restore_config
                 ;;
             3)
                 print_warning "Это сбросит всю конфигурацию к значениям по умолчанию!"
                 confirm "Вы уверены?" "N" || { pause; continue; }
                 reset_config
-                ;;
-            4)
-                if menu_select_config_backup; then
-                    compare_config_backup "$selected_backup"
-                fi
                 ;;
             [Bb])
                 return
