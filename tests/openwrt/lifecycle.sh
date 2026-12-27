@@ -121,6 +121,38 @@ wait_for protected /
 protected /cgi-bin/api/status
 wait_for status_is active
 curl-real -fsS -u "z2k:$(cat "$z/webpanel/password")" "http://$addr:1987/" | grep -q 'data-platform="openwrt"'
+step "OpenWrt panel password"
+old_pass=$(cat "$z/webpanel/password")
+new_pass='local test $!\z=7'
+panel_code() {
+    curl-real -sS --max-time 3 --noproxy '*' -o /dev/null -w '%{http_code}' \
+        -u "z2k:$1" "http://$addr:1987/"
+}
+printf '\n\n' | expect_fail 'Пустой' z2k passwd
+printf 'different\nagain\n' | expect_fail 'не совпадают' z2k passwd
+printf 'incomplete\n' | expect_fail 'отменена' z2k passwd
+(
+    exec 7>/var/lock/z2k-install.lock
+    busybox flock 7
+    printf 'busy\nbusy\n' | expect_fail 'Установка занята' z2k passwd
+)
+[ "$(cat "$z/webpanel/password")" = "$old_pass" ]
+[ "$(panel_code "$old_pass")" = 200 ]
+printf '%s\n%s\n' "$new_pass" "$new_pass" | z2k passwd >/tmp/passwd.log 2>&1
+if grep -qF "$new_pass" /tmp/passwd.log; then fail 'password printed'; fi
+[ "$(panel_code "$old_pass")" = 401 ]
+[ "$(panel_code "$new_pass")" = 200 ]
+[ "$(cat "$z/webpanel/password")" = "$new_pass" ]
+printf '7\n%s\n%s\n' 'second-panel-pass' 'second-panel-pass' | z2k
+[ "$(panel_code "$new_pass")" = 401 ]
+[ "$(panel_code 'second-panel-pass')" = 200 ]
+for file in password httpd.conf; do
+    case "$(ls -ld "$z/webpanel/$file")" in
+        -rw-------\ *) ;;
+        *) fail "wrong mode $file" ;;
+    esac
+done
+queued
 step "local traffic via the kernel queue"
 mkdir -p /tmp/test-www
 echo router-test > /tmp/test-www/probe
@@ -288,6 +320,8 @@ api update/check -d '' > /tmp/check.json
 step "apply"
 job update/apply
 wait_for status_is active
+[ "$(panel_code 'second-panel-pass')" = 200 ]
+[ "$(panel_code "$old_pass")" = 401 ]
 preserved() {
     [ "$(cat "$z/.z2k-installed-tag")" = p-900.2 ] || fail tag
     [ "$(cat "$z/.z2k-openwrt")" = 2 ] || fail seq

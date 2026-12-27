@@ -94,6 +94,48 @@ attach() {
     echo "Службы не запустились. Проверьте logread -e z2k." >&2
     return 1
 }
+panel_password() (
+    set +x
+    umask 077
+    # В BusyBox ash ключ -s отключает эхо терминала.
+    printf 'Новый пароль панели Z2K: '
+    # shellcheck disable=SC3045
+    IFS= read -rs first || { echo 'Смена пароля отменена.' >&2; exit 1; }
+    echo
+    case "$first" in
+        '') echo 'Пустой пароль не допускается.' >&2; exit 1 ;;
+        *[[:cntrl:]]*) echo 'Уберите управляющие символы из пароля.' >&2; exit 1 ;;
+    esac
+    printf 'Повторите новый пароль: '
+    # shellcheck disable=SC3045
+    IFS= read -rs second || { echo 'Смена пароля отменена.' >&2; exit 1; }
+    echo
+    [ "$first" = "$second" ] || { echo 'Пароли не совпадают. Пароль не изменён.' >&2; exit 1; }
+
+    # Обновление переносит password, а lighttpd читает httpd.conf при входе.
+    # Блокируем замену установки только на время записи, включая вызов из меню.
+    exec 8>/var/lock/z2k-install.lock
+    busybox flock -n 8 || { echo 'Установка занята. Повторите позже.' >&2; exit 1; }
+    cd "$Z/webpanel"
+    for file in password httpd.conf; do
+        [ -f "$file" ] && [ ! -L "$file" ] || { echo "Проверьте файл $file." >&2; exit 1; }
+    done
+    work=$(mktemp -d .passwd.XXXXXX)
+    trap 'rm -rf "$work"' EXIT
+    trap 'exit 1' HUP INT TERM
+    printf '%s\n' "$first" > "$work/password"
+    printf 'z2k:%s\n' "$first" > "$work/httpd.conf"
+    cp password "$work/previous"
+    # Не прерывать запись между двумя переименованиями при закрытии SSH.
+    trap '' HUP INT TERM
+    mv "$work/password" password
+    if ! mv "$work/httpd.conf" httpd.conf; then
+        mv "$work/previous" password
+        echo 'Не удалось изменить пароль панели.' >&2
+        exit 1
+    fi
+    echo 'Пароль панели изменён. Войдите заново с именем z2k.'
+)
 panel() {
     echo "http://$(cat "$Z/webpanel/bind"):$(cat "$Z/webpanel/port")/ — пользователь z2k, пароль в $Z/webpanel/password"
 }
@@ -119,6 +161,7 @@ case "${1:-menu}" in
     diag|d|diagnostics|healthcheck) exec sh "$L/diag.sh" ;;
     start|stop|restart|reload|enable|disable) exec "$S" "$1" ;;
     panel) panel ;;
+    passwd) panel_password ;;
     warp) shift; exec sh "$Z/z2k-warp.sh" "${1:-status}" ;;
     media) . "$L/env.sh"; exec sh "$Z/z2k-media-test.sh" manual "${2:-}" ;;
     uninstall|remove)
@@ -142,10 +185,12 @@ case "${1:-menu}" in
     menu|m)
         echo 'Z2K · OpenWrt beta'
         echo '1 — состояние, 2 — запуск, 3 — остановка, 4 — панель, 5 — обновление, 6 — удаление'
+        echo '7 — сменить пароль панели'
         read -r action
         case "$action" in
             1) exec "$0" status ;; 2) exec "$S" start ;; 3) exec "$S" stop ;;
             4) panel ;; 5) exec "$Z/z2k.sh" update ;; 6) exec "$Z/z2k.sh" uninstall ;;
+            7) panel_password ;;
             *) exit 0 ;;
         esac ;;
     *) echo "Неизвестная команда. См. z2k help" >&2; exit 1 ;;
