@@ -391,6 +391,27 @@ else
     ok "выключенная служба не маскирует отказ генерации TTL"
 fi
 
+# В p-89.22 rc.common сообщает об отказе nft и о таймауте NFQUEUE.
+# Пропуск рестарта на выключенной службе не должен маскировать отказ живой.
+cat > "$TMP/ow-init" <<'OW'
+#!/bin/sh
+case "$1" in
+    running) [ "$2" = engine ] ;;
+    stop) exit 0 ;;
+    restart|start) echo "queue: kmod-nft-queue" >&2; exit 1 ;;
+    *) exit 2 ;;
+esac
+OW
+chmod +x "$TMP/ow-init"
+for _toggle in 'toggle_dynamic_ttl 1' 'toggle_customd 0'; do
+    _msg=$(act 'Z2K_PLATFORM=openwrt; INIT_SCRIPT="$TMP/ow-init"; ow_queue_ready() { return 0; }; '"$_toggle" 2>&1) && _rc=0 || _rc=$?
+    if [ "$_rc" != 0 ] && printf '%s' "$_msg" | grep -qF 'kmod-nft-queue'; then
+        ok "OpenWrt: $_toggle передаёт ошибку запуска и подсказку про очередь"
+    else
+        no "OpenWrt: $_toggle" "отказ с диагностикой" "rc=$_rc $_msg"
+    fi
+done
+
 # ===========================================================================
 printf '\n--- 5. подмена файла: режим, владелец, конкуренция ---\n'
 # ===========================================================================
