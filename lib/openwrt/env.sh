@@ -29,3 +29,11 @@ ow_refresh_rules() {
     "$INIT_SCRIPT" running engine >/dev/null 2>&1 || return 0
     sh "$ZAPRET2_DIR/lib/openwrt/network.sh" apply
 }
+
+# Между проверкой состояния и рестартом списков мог пройти ручной stop.
+# Сетевой замок здесь брать нельзя: его захватывает сам init.
+ow_with_service_lock() (
+    exec 6>"$ZAPRET2_DIR/.service.lock" || exit 1
+    busybox flock 6 || exit 1
+    "$@" 6>&-
+)

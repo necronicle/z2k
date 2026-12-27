@@ -852,6 +852,14 @@ update_warp_game_list() {
 # ==============================================================================
 
 restart_for_updated_lists() {
+    if [ "${Z2K_PLATFORM:-}" = openwrt ]; then
+        ow_with_service_lock _restart_for_updated_lists "$1"
+    else
+        _restart_for_updated_lists "$1"
+    fi
+}
+
+_restart_for_updated_lists() {
     local changed="$1" pending="${ZAPRET2_DIR}/.update-lists-restart-pending"
     local running=0 disabled=0
 
@@ -860,17 +868,16 @@ restart_for_updated_lists() {
         return 0
     fi
 
-    # На OpenWrt автозапуск procd остаётся включённым и после ручного
-    # stop из панели. Отложенный повтор не должен отменять решение пользователя.
-    if grep -Eq "^ENABLED=(0|'0'|\"0\")([[:space:]]*(#.*)?)$" "${ZAPRET2_DIR}/config" 2>/dev/null; then
+    # procd может запустить движок со старым ENABLED=0 (например, после
+    # перезагрузки). Для работающего движка обновления всё равно нужны.
+    if [ "${Z2K_PLATFORM:-}" = openwrt ] && [ -x "$INIT_SCRIPT" ] &&
+        "$INIT_SCRIPT" running engine >/dev/null 2>&1; then
+        running=1
+    elif grep -Eq "^ENABLED=(0|'0'|\"0\")([[:space:]]*(#.*)?)$" "${ZAPRET2_DIR}/config" 2>/dev/null; then
         disabled=1
     elif [ "${Z2K_PLATFORM:-}" = openwrt ]; then
-        if [ -x "$INIT_SCRIPT" ]; then
-            if "$INIT_SCRIPT" running engine >/dev/null 2>&1; then
-                running=1
-            elif ! "$INIT_SCRIPT" enabled >/dev/null 2>&1; then
-                disabled=1
-            fi
+        if [ -x "$INIT_SCRIPT" ] && ! "$INIT_SCRIPT" enabled >/dev/null 2>&1; then
+            disabled=1
         fi
     elif [ -x "$INIT_SCRIPT" ] && "$INIT_SCRIPT" status >/dev/null 2>&1; then
         running=1

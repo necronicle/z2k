@@ -265,6 +265,12 @@ rm -f /tmp/z2k-gv-ips.txt
 job service/start
 queued || fail 'panel finished before NFQUEUE was ready'
 [ -s /tmp/z2k-gv-ips.txt ]
+# Проверяем именно применение списков без внешней сети.
+apply_lists() (
+    Z2K_UL_SOURCE_ONLY=1
+    . "$z/z2k-update-lists.sh"
+    restart_for_updated_lists "$1"
+)
 step "panel reports failed nft transaction"
 mv /usr/sbin/nft /usr/sbin/nft.real
 cat >/usr/sbin/nft <<'EOF'
@@ -276,6 +282,22 @@ fi
 exec /usr/sbin/nft.real "$@"
 EOF
 chmod +x /usr/sbin/nft
+pending="$z/.update-lists-restart-pending"
+if apply_lists 1; then fail 'list reload ignored nft failure'; fi
+[ -d "$pending" ] || fail 'missing retry after failed list reload'
+mv /usr/sbin/nft /tmp/nft-reject
+mv /usr/sbin/nft.real /usr/sbin/nft
+z2k start
+queued
+z2k stop
+apply_lists 0
+absent queued
+absent /etc/init.d/z2k running engine
+[ ! -d "$pending" ] || fail 'CLI stop left a pending restart'
+grep -qx ENABLED=0 "$z/config"
+z2k start
+mv /usr/sbin/nft /usr/sbin/nft.real
+mv /tmp/nft-reject /usr/sbin/nft
 reject_job 'queue: Could not process rule' toggle/dynamic-ttl value=0
 wait_for absent queued
 reject_job 'queue: Could not process rule' service/start
@@ -300,6 +322,15 @@ job service/start
 queued
 job service/restart
 status_is active || fail 'panel reported a premature restart'
+step "list reload after panel stop and CLI start"
+job service/stop
+z2k start
+grep -qx ENABLED=1 "$z/config"
+queued
+before_pid=$(pidof nfqws2)
+apply_lists 1
+queued
+[ "$(pidof nfqws2)" != "$before_pid" ] || fail 'list reload skipped after CLI start'
 step "regenerate shared profiles"
 job toggle/category-discord-voice value=0
 wait_for status_is active

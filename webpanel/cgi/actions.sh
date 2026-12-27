@@ -854,6 +854,22 @@ svc_start()   { ensure_init_exec; "$INIT_SCRIPT" start   2>&1; }
 svc_stop()    { ensure_init_exec; "$INIT_SCRIPT" stop    2>&1; }
 svc_restart() { ensure_init_exec; "$INIT_SCRIPT" restart 2>&1; }
 
+# Ручные команды OpenWrt проходят тем же путём, что и z2k по SSH.
+# Внутренние рестарты стратегии не меняют намерение пользователя.
+svc_manual() {
+    if [ "${Z2K_PLATFORM:-}" = openwrt ]; then
+        ensure_init_exec
+        sh "$ZAPRET2_DIR/lib/openwrt/control.sh" "$1"
+        return $?
+    fi
+    case "$1" in
+        start)   set_flag ENABLED 1 "$CONFIG_FILE" && svc_start ;;
+        stop)    set_flag ENABLED 0 "$CONFIG_FILE" && svc_stop ;;
+        restart) set_flag ENABLED 1 "$CONFIG_FILE" && svc_restart ;;
+        *) return 1 ;;
+    esac
+}
+
 # Убрать файлы прошлых задач. Каждый запуск задачи из панели оставляет в /tmp
 # три файла (.log, .pid, .exit), и до 2026-08-04 их не удалял никто: на роутере
 # владельца накопилось 11 штук от четырёх запусков, два лога по 30 КБ. Само по

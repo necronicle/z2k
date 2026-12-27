@@ -96,6 +96,8 @@ cat > "$INIT_SCRIPT" <<'EOF'
 case "$1" in
     status|running) [ ! -f "$SB/stopped" ] ;;
     enabled) [ ! -f "$SB/boot-disabled" ] ;;
+    start) rm -f "$SB/stopped" ;;
+    stop) touch "$SB/stopped" ;;
     restart)
         echo restart >> "$SB/restarted"
         if [ -f "$SB/silent-failure" ]; then
@@ -113,7 +115,41 @@ case "$1" in
 esac
 EOF
 chmod +x "$INIT_SCRIPT"
+
+# Оба обработчика должны видеть одни и те же файлы, а init и NFQUEUE
+# остаются под управлением теста. Пути боевой установки не затрагиваем.
+mkdir -p "$ZAPRET2_DIR/lib/openwrt" "$ZAPRET2_DIR/state" "$SB/bin"
+ln -s "$SCRIPT_DIR/lib/utils.sh" "$ZAPRET2_DIR/lib/utils.sh"
+sed -e 's|^Z=/opt/zapret2$|Z="${SB:?}/opt/zapret2"|' \
+    -e 's|^S=/etc/init.d/z2k$|S="${SB:?}/S99zapret2"|' \
+    "$SCRIPT_DIR/lib/openwrt/control.sh" > "$ZAPRET2_DIR/lib/openwrt/control.sh"
+sed -e 's|ZAPRET2_DIR=/opt/zapret2|ZAPRET2_DIR="${SB:?}/opt/zapret2"|' \
+    -e 's|INIT_SCRIPT=/etc/init.d/z2k |INIT_SCRIPT="${SB:?}/S99zapret2" |' \
+    -e 's|^export PATH=.*|export PATH="${SB:?}/bin:$PATH"|' \
+    "$SCRIPT_DIR/lib/openwrt/env.sh" > "$ZAPRET2_DIR/lib/openwrt/env.sh"
+cat >> "$ZAPRET2_DIR/lib/openwrt/env.sh" <<'EOF'
 ow_queue_ready() { [ ! -f "$SB/queue-unbound" ]; }
+EOF
+
+# В CI под dash и при локальном прогоне BusyBox может быть без flock.
+# Python в таком случае берёт тот же файловый замок на унаследованном FD.
+if ! busybox flock --help >/dev/null 2>&1; then
+    cat > "$SB/bin/busybox" <<'EOF'
+#!/bin/sh
+[ "$#" = 2 ] && [ "$1" = flock ] || exit 1
+if command -v flock >/dev/null 2>&1; then
+    exec flock "$2"
+fi
+exec python3 -c 'import fcntl, sys; fcntl.flock(int(sys.argv[1]), fcntl.LOCK_EX)' "$2"
+EOF
+    chmod +x "$SB/bin/busybox"
+fi
+test_platform=${Z2K_PLATFORM:-}
+# shellcheck disable=SC1091
+. "$ZAPRET2_DIR/lib/openwrt/env.sh"
+Z2K_PLATFORM=$test_platform
+ow_cli() { "${Z2K_TEST_SH:-sh}" "$ZAPRET2_DIR/lib/openwrt/control.sh" "$@"; }
+
 GEO_CHANGED=0 GEO_RC=0
 : > "$SB/restarted"
 restarts() { grep -c '^restart$' "$SB/restarted"; }
@@ -211,6 +247,76 @@ assert_eq "OpenWrt: маркер повтора сохранён во время
     "$([ -f "$SB/waited-with-pending" ] && echo yes)"
 assert_eq "OpenWrt: готовая NFQUEUE позволяет снять маркер повтора" yes "$([ ! -d "$PENDING" ] && echo yes)"
 rm "$SB/hold-queue-on-restart"
+
+printf 'ENABLED=1\n' > "$ZAPRET2_DIR/config"
+GEO_CHANGED=1
+touch "$SB/fail-restart"
+Z2K_PLATFORM=openwrt main >/dev/null 2>&1
+assert_eq "OpenWrt CLI: после сбоя рестарта запланирован повтор" yes "$([ -d "$PENDING" ] && echo yes)"
+if ow_cli restart >/dev/null 2>&1; then rc=0; else rc=$?; fi
+assert_eq "OpenWrt CLI: ошибка ручного restart видна пользователю" 1 "$rc"
+assert_eq "OpenWrt CLI: неудачный restart сохраняет повтор" yes "$([ -d "$PENDING" ] && echo yes)"
+rm "$SB/fail-restart"
+ow_cli start
+assert_eq "OpenWrt CLI: ручной запуск после сбоя рестарта успешен" 0 "$?"
+assert_eq "OpenWrt CLI: успешный запуск снимает отложенный рестарт" yes "$([ ! -d "$PENDING" ] && echo yes)"
+# Оставляем маркер от неудачного рестарта при уже запущенном процессе.
+# Проверка stop должна ловить регрессию даже при исправном start.
+mkdir -p "$PENDING"
+ow_cli stop
+assert_eq "OpenWrt CLI: ручная остановка успешна" 0 "$?"
+assert_eq "OpenWrt CLI: ручная остановка записывает ENABLED=0" ENABLED=0 "$(cat "$ZAPRET2_DIR/config")"
+assert_eq "OpenWrt CLI: ручная остановка отменяет отложенный рестарт" yes "$([ ! -d "$PENDING" ] && echo yes)"
+before_retry=$(restarts)
+GEO_CHANGED=0
+Z2K_PLATFORM=openwrt main >/dev/null 2>&1
+assert_eq "OpenWrt CLI: после ручной остановки прогон без изменений успешен" 0 "$?"
+assert_eq "OpenWrt CLI: прогон без изменений не перезапускает службу после ручной остановки" "$before_retry" "$(restarts)"
+assert_eq "OpenWrt CLI: служба после прогона остаётся остановленной" yes "$([ -f "$SB/stopped" ] && echo yes)"
+
+# Панель оставляет ENABLED=0 после остановки. CLI должен согласовать
+# намерение пользователя с работающим движком, чтобы новые списки загрузились.
+ow_cli start
+mkdir -p "$PENDING"
+(
+    Z2K_PLATFORM=openwrt
+    . "$SCRIPT_DIR/webpanel/cgi/actions.sh"
+    svc_manual stop
+)
+assert_eq "OpenWrt: остановка из панели успешна" 0 "$?"
+assert_eq "OpenWrt: панель снимает маркер сразу" yes "$([ ! -d "$PENDING" ] && echo yes)"
+assert_eq "OpenWrt: панель оставляет ENABLED=0" ENABLED=0 "$(cat "$ZAPRET2_DIR/config")"
+ow_cli start
+assert_eq "OpenWrt CLI: ручной запуск после остановки из панели успешен" 0 "$?"
+assert_eq "OpenWrt CLI: после ручного запуска движок работает" yes "$("$INIT_SCRIPT" running engine && echo yes)"
+assert_eq "OpenWrt CLI: ручной запуск обновляет состояние в конфиге" ENABLED=1 "$(cat "$ZAPRET2_DIR/config")"
+before_retry=$(restarts)
+GEO_CHANGED=1
+Z2K_PLATFORM=openwrt main >/dev/null 2>&1
+assert_eq "OpenWrt CLI: обновление списков после ручного запуска успешно" 0 "$?"
+assert_eq "OpenWrt CLI: новые списки применяются после ручного запуска" "$((before_retry + 1))" "$(restarts)"
+
+# До исправления CLI уже мог оставить ENABLED=0 при работающем движке.
+printf 'ENABLED=0\n' > "$ZAPRET2_DIR/config"
+before_retry=$(restarts)
+Z2K_PLATFORM=openwrt main >/dev/null 2>&1
+assert_eq "OpenWrt: новый список применён при работающем движке с устаревшим ENABLED=0" "$((before_retry + 1))" "$(restarts)"
+
+"$INIT_SCRIPT" stop
+mkdir -p "$PENDING"
+before_retry=$(restarts)
+ow_cli restart
+assert_eq "OpenWrt CLI: явный restart после остановки успешен" 0 "$?"
+assert_eq "OpenWrt CLI: явный restart запускает движок ровно один раз" "$((before_retry + 1))" "$(restarts)"
+assert_eq "OpenWrt CLI: после явного restart движок работает" yes "$("$INIT_SCRIPT" running engine && echo yes)"
+assert_eq "OpenWrt CLI: явный restart обновляет состояние в конфиге" ENABLED=1 "$(cat "$ZAPRET2_DIR/config")"
+assert_eq "OpenWrt CLI: успешный явный restart снимает отложенный рестарт" yes "$([ ! -d "$PENDING" ] && echo yes)"
+
+mkdir -p "$PENDING"
+printf '3\n' | ow_cli menu >/dev/null
+assert_eq "OpenWrt: остановка из меню отменяет повтор" yes "$([ ! -d "$PENDING" ] && [ -f "$SB/stopped" ] && echo yes)"
+printf '2\n' | ow_cli menu >/dev/null
+assert_eq "OpenWrt: запуск из меню восстанавливает ENABLED" ENABLED=1 "$(cat "$ZAPRET2_DIR/config")"
 
 # Тот же результат фильтрации не требует записи даже при изменениях сырого списка.
 GAME="$ZAPRET2_DIR/lists/warp/games/Steam.txt"

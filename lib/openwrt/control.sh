@@ -196,6 +196,17 @@ panel_password() (
 panel() {
     echo "http://$(cat "$Z/webpanel/bind"):$(cat "$Z/webpanel/port")/ — пользователь z2k, пароль в $Z/webpanel/password"
 }
+# Только явные команды пользователя. Внутренний stop при restart не
+# должен отменять повтор, если запуск или привязка NFQUEUE не удались.
+manual_service() {
+    local enabled=1 pending="$Z/.update-lists-restart-pending"
+    [ "$1" != stop ] || enabled=0
+    set_flag ENABLED "$enabled" "$Z/config" || return 1
+    "$S" "$1" || return $?
+    # service_started уже дождался и процесса, и очереди. После успешного
+    # запуска текущие списки загружены, после stop повтор больше не нужен.
+    [ ! -d "$pending" ] || rmdir "$pending"
+}
 case "${1:-menu}" in
     preflight)
         check_paths
@@ -216,7 +227,11 @@ case "${1:-menu}" in
         sh "$L/daemon.sh" validate
         sh "$L/network.sh" check ;;
     diag|d|diagnostics|healthcheck) exec sh "$L/diag.sh" ;;
-    start|stop|restart|reload|enable|disable) exec "$S" "$1" ;;
+    start|stop|restart)
+        . "$L/env.sh"
+        . "$Z/lib/utils.sh"
+        ow_with_service_lock manual_service "$1" ;;
+    reload|enable|disable) exec "$S" "$1" ;;
     panel) panel ;;
     passwd) panel_password ;;
     warp) shift; exec sh "$Z/z2k-warp.sh" "${1:-status}" ;;
@@ -245,7 +260,7 @@ case "${1:-menu}" in
         echo '7 — сменить пароль панели'
         read -r action
         case "$action" in
-            1) exec "$0" status ;; 2) exec "$S" start ;; 3) exec "$S" stop ;;
+            1) exec "$0" status ;; 2) exec sh "$0" start ;; 3) exec sh "$0" stop ;;
             4) panel ;; 5) exec "$Z/z2k.sh" update ;; 6) exec "$Z/z2k.sh" uninstall ;;
             7) panel_password ;;
             *) exit 0 ;;
