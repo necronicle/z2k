@@ -47,6 +47,24 @@ job() {
 protected() {
     [ "$(curl-real -s --max-time 2 --noproxy '*' -o /dev/null -w '%{http_code}' "http://$addr:1987$1")" = 401 ]
 }
+luci=http://127.0.0.1:8181/cgi-bin/luci/admin
+check_luci_menu() {
+    local menu=/tmp/luci-menu.json
+    curl-real -fsS --max-time 4 -b /tmp/luci.cookies "$luci/menu" -o "$menu"
+    [ "$(jsonfilter -i "$menu" -e '@.children.admin.children.services.title')" = Services ] ||
+        fail 'LuCI Services unavailable'
+    [ "$(jsonfilter -i "$menu" -e '@.children.admin.children.services.children.z2k.title')" = "$1" ] ||
+        fail "expected LuCI Services entry: '$1'"
+}
+luci_target() {
+    curl-real -sS --max-time 4 -o /dev/null -w '%{http_code}:%{redirect_url}' "$@" "$luci/services/z2k"
+}
+check_luci() {
+    local target
+    check_luci_menu Z2K
+    target=$(luci_target -b /tmp/luci.cookies)
+    [ "$target" = "302:http://$addr:${1:-1987}/" ] || fail "LuCI target: $target"
+}
 tunnel() { [ "$(api status | jsonfilter -e '@.tunnel.running')" = "$1" ]; }
 platform=$(sh /fixture/z2k.sh platform)
 case "$1" in 24.*) pm=opkg ;; 25.*) pm=apk ;; esac
@@ -96,6 +114,18 @@ nft delete table inet z2k
     busybox flock 7
     expect_fail 'уже выполняется' sh /fixture/z2k.sh install
 )
+step "LuCI before installation"
+# Только в одноразовом контейнере. Входим в штатную LuCI, прогреваем кеш меню.
+printf 'local-luci-test\nlocal-luci-test\n' | passwd root >/dev/null 2>&1
+rpcd >/tmp/rpcd.log 2>&1 &
+uhttpd -f -p 127.0.0.1:8181 -h /www -x /cgi-bin >/tmp/uhttpd.log 2>&1 &
+luci_login() {
+    ubus list session >/dev/null 2>&1 || return 1
+    [ "$(curl-real -s --max-time 4 -o /dev/null -c /tmp/luci.cookies -w '%{http_code}' \
+        -d 'luci_username=root&luci_password=local-luci-test' "$luci")" = 302 ]
+}
+wait_for luci_login
+check_luci_menu ''
 step "signed installation"
 sh /fixture/z2k.sh install >/tmp/install.log 2>&1 || { tail -12 /tmp/install.log; exit 1; }
 [ "$(cat "$z/.z2k-installed-tag")" = p-900.1 ]
@@ -121,6 +151,10 @@ wait_for protected /
 protected /cgi-bin/api/status
 wait_for status_is active
 curl-real -fsS -u "z2k:$(cat "$z/webpanel/password")" "http://$addr:1987/" | grep -q 'data-platform="openwrt"'
+step "LuCI menu, login and loopback-only panel"
+check_luci_menu Z2K
+[ "$(luci_target)" = '403:' ] || fail 'expected LuCI login'
+[ "$(luci_target -b /tmp/luci.cookies)" = '503:' ] || fail 'unexpected loopback redirect'
 step "OpenWrt panel password"
 old_pass=$(cat "$z/webpanel/password")
 new_pass='local test $!\z=7'
@@ -242,6 +276,17 @@ wait_for lan_ready
 ACTION=ifup INTERFACE=lan sh /etc/hotplug.d/iface/97-z2k
 addr=192.168.77.1
 wait_for protected /
+step "LuCI opens the current LAN panel with its own login"
+check_luci
+[ "$(luci_target -L -b /tmp/luci.cookies)" = '401:' ] || fail 'expected Z2K login'
+echo 21987 > "$z/webpanel/port"
+/etc/init.d/z2k-panel reload
+wait_for curl-real -s --max-time 2 -o /dev/null "http://$addr:21987/"
+check_luci 21987
+echo 1987 > "$z/webpanel/port"
+/etc/init.d/z2k-panel reload
+wait_for protected /
+check_luci
 wait_for tunnel true
 nft list chain inet z2k_tg lan | grep -q 'iifname "lan0".*redirect to :1443'
 job tunnel/disable
@@ -323,6 +368,7 @@ wait_for status_is active
 [ "$(panel_code 'second-panel-pass')" = 200 ]
 [ "$(panel_code "$old_pass")" = 401 ]
 preserved() {
+    check_luci
     [ "$(cat "$z/.z2k-installed-tag")" = p-900.2 ] || fail tag
     [ "$(cat "$z/.z2k-openwrt")" = 2 ] || fail seq
     cmp -s /tmp/initial-pass "$z/webpanel/password" || fail password
@@ -363,15 +409,26 @@ if z2k update >/tmp/rollback.log 2>&1; then fail 'rollback missing'; fi
 wait_for status_is active
 preserved
 [ -z "$(find /opt -maxdepth 1 -name '.z2k-stage.*')" ]
-step "stopped service and autostart stay off"
+step "stopped service and autostart stay off without LuCI"
 z2k stop
 z2k disable
 wait_for absent queued
 echo 2 >/tmp/version
+menu_file=/usr/share/luci/menu.d/luci-app-z2k.json
+controller=/usr/share/ucode/luci/controller/z2k.uc
+mv /usr/share/ucode/luci/dispatcher.uc /tmp/dispatcher.uc
 z2k install >/tmp/reinstall.log 2>&1 || { tail -8 /tmp/reinstall.log; exit 1; }
+[ ! -L "$menu_file" ] && [ ! -L "$controller" ] || fail 'LuCI links without LuCI'
+mv /tmp/dispatcher.uc /usr/share/ucode/luci/dispatcher.uc
 absent /etc/init.d/z2k enabled
 absent queued
 wait_for status_is stopped
+step "foreign LuCI menu is preserved"
+echo '{}' > "$menu_file"
+z2k install >/tmp/foreign-luci.log 2>&1 || { tail -8 /tmp/foreign-luci.log; exit 1; }
+[ "$(cat "$menu_file")" = '{}' ] && [ ! -L "$controller" ] || fail 'foreign LuCI file replaced'
+rm "$menu_file"
+step "rollback with LuCI available again"
 echo 3 >/tmp/version
 if z2k update >/tmp/rollback-stopped.log 2>&1; then fail 'rollback of stopped service missing'; fi
 absent /etc/init.d/z2k enabled
@@ -393,6 +450,7 @@ else
 fi
 wait_for absent queued
 wait_for absent pgrep -f '^(/bin/sh |sh )?/opt/zapret2/'
+check_luci_menu ''
 wait_for absent dns_has i.ytimg.com 192.0.2.22
 dns_has kept.test 192.0.2.20
 [ ! -e /tmp/hosts/z2k ]
@@ -405,7 +463,8 @@ absent nft list table inet z2k_rt
 absent nft list table inet z2k
 absent nft list table inet z2k_tg
 nft list chain inet fixture preserved >/dev/null
-for f in "$z" /opt/etc/z2k-warp /usr/bin/z2k /etc/init.d/z2k* /etc/hotplug.d/iface/97-z2k /etc/rc.d/*z2k*; do
+for f in "$z" /opt/etc/z2k-warp /usr/bin/z2k /etc/init.d/z2k* /etc/hotplug.d/iface/97-z2k /etc/rc.d/*z2k* \
+    "$menu_file" "$controller"; do
     [ ! -e "$f" ] && [ ! -L "$f" ] || fail "leftover $f"
 done
 echo "PASS $platform"

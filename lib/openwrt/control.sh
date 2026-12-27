@@ -4,6 +4,8 @@ set -e
 Z=/opt/zapret2
 L=$Z/lib/openwrt
 S=/etc/init.d/z2k
+LUCI_CONTROLLER=/usr/share/ucode/luci/controller/z2k.uc
+LUCI_MENU=/usr/share/luci/menu.d/luci-app-z2k.json
 export ZAPRET2_DIR=$Z
 links() {
     echo "/usr/bin/z2k $Z/z2k.sh"
@@ -15,11 +17,61 @@ links() {
     echo "/etc/init.d/z2k-scheduler $Z/init.d/z2k-scheduler"
     echo "/etc/hotplug.d/iface/97-z2k $L/hotplug.sh"
 }
+check_link() {
+    if [ -e "$1" ] || [ -L "$1" ]; then
+        [ "$(readlink "$1")" = "$2" ] || { echo "Чужой файл: $1" >&2; return 1; }
+    fi
+}
 check_paths() {
-    links | while read -r path target; do
-        if [ -e "$path" ] || [ -L "$path" ]; then
-            [ "$(readlink "$path")" = "$target" ] || { echo "Чужой файл: $path" >&2; exit 1; }
-        fi
+    links | while read -r path target; do check_link "$path" "$target" || exit 1; done
+}
+# LuCI необязательна. Обработчик читает адрес при каждом переходе, поскольку
+# hotplug может сменить его после запуска панели.
+luci_attach() (
+    [ -f /usr/share/ucode/luci/dispatcher.uc ] && [ -d "${LUCI_MENU%/*}" ] &&
+        [ -d "${LUCI_CONTROLLER%/*}" ] || exit 0
+    for path in "$LUCI_CONTROLLER" "$LUCI_MENU"; do
+        check_link "$path" "$L/${path##*/}" || exit 1
+    done
+    umask 022
+    cat > "$L/z2k.uc" <<'UCODE' || exit 1
+const fs = require('fs');
+return {
+    panel: function() {
+        const dir = '/opt/zapret2/webpanel/';
+        const addr = trim(fs.readfile(dir + 'bind') ?? '');
+        const port = trim(fs.readfile(dir + 'port') ?? '');
+        const ip = iptoarr(addr);
+        http.header('Cache-Control', 'no-store');
+        if (length(ip) == 4 && ip[0] != 127 &&
+            match(port, /^[0-9]+$/) && +port >= 1024 && +port <= 65535)
+            return http.redirect('http://' + addr + ':' + port + '/');
+
+        http.status(503, 'Service Unavailable');
+        http.header('Content-Type', 'text/plain; charset=UTF-8');
+        http.write('Панель Z2K недоступна в локальной сети. Проверьте адрес LAN и выполните z2k panel по SSH.');
+    }
+};
+UCODE
+    cat > "$L/luci-app-z2k.json" <<'MENU' || exit 1
+{
+    "admin/services/z2k": {
+        "title": "Z2K",
+        "order": 90,
+        "action": { "type": "function", "module": "luci.controller.z2k", "function": "panel" },
+        "depends": { "acl": [ "luci-base" ] }
+    }
+}
+MENU
+    # Пункт меню публикуем только после обработчика.
+    for path in "$LUCI_CONTROLLER" "$LUCI_MENU"; do
+        [ -L "$path" ] || ln -s "$L/${path##*/}" "$path" || exit 1
+    done
+)
+luci_detach() {
+    local path
+    for path in "$LUCI_MENU" "$LUCI_CONTROLLER"; do
+        if [ "$(readlink "$path" 2>/dev/null)" = "$L/${path##*/}" ]; then rm -f "$path"; fi
     done
 }
 configure() {
@@ -53,6 +105,7 @@ configure() {
     sh "$L/network.sh" check
 }
 detach() {
+    luci_detach
     for svc in "$S-scheduler" "$S-warp" "$S-rt" "$S-telegram" "$S-panel" "$S"; do
         [ -L "$svc" ] || continue
         "$svc" stop || true
@@ -85,6 +138,10 @@ attach() {
             "$S-warp" start
             "$S-scheduler" enable
             "$S-scheduler" start
+            if ! luci_attach; then
+                luci_detach
+                echo "Не удалось добавить Z2K в LuCI. Адрес панели доступен по команде z2k panel." >&2
+            fi
             panel
             return 0
         fi
