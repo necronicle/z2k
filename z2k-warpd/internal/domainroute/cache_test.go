@@ -1,7 +1,6 @@
 package domainroute
 
 import (
-	"fmt"
 	"net/netip"
 	"testing"
 	"time"
@@ -36,6 +35,11 @@ func TestCacheScopesPairsToClientAndKeepsSharedJustification(t *testing.T) {
 	if c.Len() != 1 {
 		t.Fatalf("wanted one retained pair, got %d", c.Len())
 	}
+	if c.justifications != 1 || c.clientPairs[a] != 1 || len(c.clientPairs) != 1 ||
+		c.setSizes[markKey{a, false}] != 1 || len(c.setSizes) != 1 {
+		t.Fatalf("rule cleanup left stale counts: justifications=%d clients=%v sets=%v",
+			c.justifications, c.clientPairs, c.setSizes)
+	}
 	r, _ = ParseRules([]byte("v1\n"))
 	changes = c.ReplaceRules(r, now)
 	if len(changes) != 1 || !changes[0].Delete || c.Len() != 0 {
@@ -46,14 +50,39 @@ func TestCacheScopesPairsToClientAndKeepsSharedJustification(t *testing.T) {
 func TestCacheJustificationCapDoesNotLeaveEmptyRoute(t *testing.T) {
 	r, _ := ParseRules([]byte("v1\n*.example.com\n"))
 	c := NewCache(r)
-	k := pair{netip.MustParseAddr("192.168.1.10"), netip.MustParseAddr("8.8.8.8")}
-	c.pairs[k] = make(map[string]time.Time)
-	for i := 0; i < maxJustifications; i++ {
-		c.pairs[k][fmt.Sprintf("n%d.example.com", i)] = time.Unix(200, 0)
+	now := time.Unix(100, 0)
+	client := netip.MustParseAddr("192.168.1.10")
+	answers := make([]Answer, MaxPairs-1)
+	for i := range answers {
+		answers[i] = Answer{netip.AddrFrom4([4]byte{8, 8, byte(i >> 8), byte(i)}), 10 * time.Second}
 	}
-	got := c.Observe(netip.MustParseAddr("192.168.1.11"), "new.example.com", []Answer{{netip.MustParseAddr("1.1.1.1"), 10 * time.Second}}, time.Unix(100, 0))
-	if len(got) != 0 || c.Len() != 1 {
+	c.Observe(client, "a.example.com", answers, now)
+	for i := range answers {
+		answers[i].TTL = time.Minute
+	}
+	c.Observe(client, "b.example.com", answers, now)
+	c.Observe(client, "c.example.com", answers[:1], now)
+	c.Observe(client, "d.example.com", answers[:1], now)
+	if c.justifications != maxJustifications {
+		t.Fatalf("want %d justifications, got %d", maxJustifications, c.justifications)
+	}
+	other := netip.MustParseAddr("192.168.1.11")
+	newAnswer := []Answer{{netip.MustParseAddr("1.1.1.1"), time.Minute}}
+	got := c.Observe(other, "new.example.com", newAnswer, now)
+	if len(got) != 0 || c.Len() != MaxPairs-1 || c.Skipped() != 1 {
 		t.Fatalf("cap left empty pair: changes=%+v pairs=%d", got, c.Len())
+	}
+	answers[0].TTL = 2 * time.Minute
+	if got := c.Observe(client, "b.example.com", answers[:1], now); len(got) != 1 || c.justifications != maxJustifications {
+		t.Fatalf("existing justification not refreshed at capacity: %+v", got)
+	}
+	if got := c.Expire(now.Add(10 * time.Second)); len(got) != 0 || c.Len() != MaxPairs-1 ||
+		c.justifications != maxJustifications-len(answers) {
+		t.Fatalf("partial expiry changed routes or left stale counts: changes=%d pairs=%d justifications=%d",
+			len(got), c.Len(), c.justifications)
+	}
+	if got := c.Observe(other, "new.example.com", newAnswer, now.Add(10*time.Second)); len(got) != 1 || c.Len() != MaxPairs {
+		t.Fatalf("expired justifications did not free capacity: changes=%+v pairs=%d", got, c.Len())
 	}
 }
 
@@ -62,14 +91,31 @@ func TestCacheCapsDistinctClientsToBoundFirewallRules(t *testing.T) {
 	c := NewCache(r)
 	now := time.Unix(100, 0)
 	ip := netip.MustParseAddr("8.8.8.8")
-	for i := 1; i <= 128; i++ {
+	for i := 1; i <= MaxClients; i++ {
 		client := netip.AddrFrom4([4]byte{10, 0, 0, byte(i)})
 		if got := c.Observe(client, "selected.example", []Answer{{ip, 10 * time.Second}}, now); len(got) != 1 {
 			t.Fatalf("client %d rejected", i)
 		}
 	}
-	if got := c.Observe(netip.MustParseAddr("10.0.0.129"), "selected.example", []Answer{{ip, 10 * time.Second}}, now); len(got) != 0 || c.Len() != 128 {
-		t.Fatalf("129th client admitted: %+v pairs=%d", got, c.Len())
+	newClient := netip.AddrFrom4([4]byte{10, 0, 0, MaxClients + 1})
+	if got := c.Observe(newClient, "selected.example", []Answer{{ip, 10 * time.Second}}, now); len(got) != 0 || c.Len() != MaxClients {
+		t.Fatalf("extra client admitted: %+v pairs=%d", got, c.Len())
+	}
+	firstClient := netip.MustParseAddr("10.0.0.1")
+	secondIP := netip.MustParseAddr("1.1.1.1")
+	if got := c.Observe(firstClient, "selected.example", []Answer{{secondIP, 10 * time.Second}}, now); len(got) != 1 {
+		t.Fatalf("extra pair for admitted client rejected: %+v", got)
+	}
+	c.removePair(pair{firstClient, ip})
+	if got := c.Observe(newClient, "selected.example", []Answer{{ip, 10 * time.Second}}, now); len(got) != 0 {
+		t.Fatalf("client with one remaining pair freed a slot: %+v", got)
+	}
+	c.removePair(pair{firstClient, secondIP})
+	c.removePair(pair{firstClient, secondIP})
+	if got := c.Observe(newClient, "selected.example", []Answer{{ip, 10 * time.Second}}, now); len(got) != 1 ||
+		c.justifications != MaxClients || len(c.clientPairs) != MaxClients {
+		t.Fatalf("last pair did not free client slot: changes=%+v justifications=%d clients=%d",
+			got, c.justifications, len(c.clientPairs))
 	}
 }
 
@@ -102,6 +148,10 @@ func TestCacheExpiryLimitsAndZeroTTL(t *testing.T) {
 	if got := c.Expire(now.Add(time.Hour)); len(got) != 1 || !got[0].Delete {
 		t.Fatalf("not expired: %+v", got)
 	}
+	if c.justifications != 0 || len(c.clientPairs) != 0 || len(c.setSizes) != 0 {
+		t.Fatalf("expiry left stale counts: justifications=%d clients=%v sets=%v",
+			c.justifications, c.clientPairs, c.setSizes)
+	}
 }
 
 func TestSnapshotRestoresOnlyCurrentlySelectedAndUnexpiredNames(t *testing.T) {
@@ -128,5 +178,28 @@ func TestSnapshotRestoresOnlyCurrentlySelectedAndUnexpiredNames(t *testing.T) {
 	}
 	if restored.Len() != 0 {
 		t.Fatalf("restored expired pair: %d", restored.Len())
+	}
+}
+
+func TestSharedAddressShorterTTLAndCleanupDeadline(t *testing.T) {
+	rules, _ := ParseRules([]byte("v1\n*.cdn.example\n"))
+	c := NewCache(rules)
+	now := time.Unix(100, 0)
+	client, dest := netip.MustParseAddr("192.168.1.1"), netip.MustParseAddr("8.8.8.8")
+	put := func(name string, d time.Duration) []Change { return c.Observe(client, name, []Answer{{dest, d}}, now) }
+	put("a.cdn.example", time.Minute)
+	put("b.cdn.example", 2*time.Minute)
+	if got := put("b.cdn.example", time.Second); len(got) != 1 || !got[0].Expiry.Equal(now.Add(time.Minute)) {
+		t.Fatalf("old maximum left: %+v", got)
+	}
+	if got := c.Expire(now.Add(time.Second)); len(got) != 0 || c.justifications != 1 || !c.nextExpiry.Equal(now.Add(time.Minute)) {
+		t.Fatalf("deadline after partial expiry: %v, %+v", c.nextExpiry, got)
+	}
+	put("a.cdn.example", 3*time.Minute)
+	if got := c.Expire(now.Add(time.Minute)); len(got) != 0 || !c.nextExpiry.Equal(now.Add(3*time.Minute)) {
+		t.Fatal("renewal expired prematurely")
+	}
+	if got := c.Expire(now.Add(3 * time.Minute)); len(got) != 1 || !got[0].Delete || !c.nextExpiry.IsZero() {
+		t.Fatalf("final expiry: %+v", got)
 	}
 }

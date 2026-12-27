@@ -9,22 +9,35 @@ import (
 	"time"
 )
 
-type snapshotEntry struct {
-	Client, Dest, Name string
-	Expiry             int64
+type snapshotPair struct {
+	Client, Dest netip.Addr
+	Name         string
+	Expiry       int64
 }
+
 type snapshotFile struct {
 	Version int
-	Entries []snapshotEntry
+	Entries []snapshotPair
 }
 
 func (c *Cache) Save(path string) error {
+	return c.snapshot().save(path)
+}
+
+func (c *Cache) snapshot() snapshotFile {
 	s := snapshotFile{Version: 1}
-	for k, names := range c.pairs {
-		for name, exp := range names {
-			s.Entries = append(s.Entries, snapshotEntry{k.client.String(), k.dest.String(), name, exp.Unix()})
+	if c.justifications != 0 {
+		s.Entries = make([]snapshotPair, 0, c.justifications)
+	}
+	for k, entry := range c.pairs {
+		for name, exp := range entry.names {
+			s.Entries = append(s.Entries, snapshotPair{k.client, k.dest, name, exp.Unix()})
 		}
 	}
+	return s
+}
+
+func (s snapshotFile) save(path string) error {
 	b, err := json.Marshal(s)
 	if err != nil {
 		return err
@@ -65,14 +78,21 @@ func (c *Cache) Load(path string, now time.Time) error {
 	if len(b) > 2<<20 {
 		return errors.New("domain snapshot too large")
 	}
-	var s snapshotFile
+	// Декодируем адреса строками, чтобы пропускать отдельные некорректные записи.
+	var s struct {
+		Version int
+		Entries []struct {
+			Client, Dest, Name string
+			Expiry             int64
+		}
+	}
 	if err := json.Unmarshal(b, &s); err != nil {
 		return err
 	}
 	if s.Version != 1 || len(s.Entries) > maxJustifications {
 		return errors.New("invalid domain snapshot")
 	}
-	c.pairs = make(map[pair]map[string]time.Time)
+	c.resetPairs()
 	for _, e := range s.Entries {
 		client, ce := netip.ParseAddr(e.Client)
 		dest, de := netip.ParseAddr(e.Dest)
@@ -86,15 +106,7 @@ func (c *Cache) Load(path string, now time.Time) error {
 		} else if _, err := clientSet(client); err != nil {
 			continue
 		}
-		k := pair{client, dest}
-		if _, ok := c.pairs[k]; !ok {
-			if len(c.pairs) >= MaxPairs || (!c.hasClient(client) && c.clientCount() >= MaxClients) {
-				c.skipped++
-				continue
-			}
-			c.pairs[k] = make(map[string]time.Time)
-		}
-		c.pairs[k][e.Name] = time.Unix(e.Expiry, 0)
+		c.learn(pair{client, dest}, e.Name, time.Unix(e.Expiry, 0))
 	}
 	return nil
 }
