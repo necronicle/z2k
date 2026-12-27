@@ -8,7 +8,7 @@ import { renderAutohostlistDomains, renderExtraDomains } from "./pages/extra-dom
 import { renderState } from "./pages/strategies.js";
 import { renderStrategyPick } from "./pages/strategy-pick.js";
 import { renderToggles } from "./pages/toggles.js";
-import { renderWarp } from "./pages/warp.js";
+import { leaveWarp, renderWarp } from "./pages/warp.js";
 
 const routes = {
   dashboard: renderDashboard,
@@ -90,6 +90,7 @@ export function navigate() {
     if (cancelBtn) cancelBtn.click();
     else el.remove();
   });
+  if (document.getElementById("warp-status-grid")) leaveWarp();
   $app.innerHTML = "";
   routes[name]();
 }

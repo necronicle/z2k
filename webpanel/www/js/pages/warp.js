@@ -29,12 +29,31 @@ let _warpMode = "auto";
 // просто перестаёт слушать его итог — владеет состоянием последнее нажатие.
 let _warpJob = null;
 let _warpJobTitle = "";
-let _warpReqs = 0;          // запросы, ещё не получившие id задачи
-let _warpPoll = null;       // перечитывание статуса, пока действие идёт
+// Номер назначаем при клике, до POST. У каждой загрузки панели свой
+// счётчик, чтобы вкладки и перезагрузки не подавляли запросы друг друга.
+const _warpClient = Date.now().toString(36) + Math.random().toString(36).slice(2);
+let _warpIntent = 0;
+let _warpPosting = false;
+let _warpToggleRequest = 0;
+let _warpEnabled = false;
+let _warpPoll = null;
+let _warpReading = null;
 
-function warpReqBegin() { _warpReqs++; }
-function warpReqEnd() { _warpReqs = Math.max(0, _warpReqs - 1); }
-function warpActing() { return !!_warpJob || _warpReqs > 0; }
+function warpReqBegin() {
+  _warpPosting = true;
+  _warpJob = null;
+  _newLoad("warpStatus");
+  warpPendingUI();
+  return ++_warpIntent;
+}
+
+function warpReqEnd(intent) {
+  if (intent !== _warpIntent) return false;
+  _warpPosting = false;
+  return true;
+}
+
+function warpActing() { return !!_warpJob || _warpPosting; }
 
 // Последняя содержательная строка лога задачи — для тоста о неудаче: модалки
 // с логом у этих действий нет, а причина нужна сразу. Рамки и отметки
@@ -55,16 +74,31 @@ function warpPendingUI() {
         "Если зависло — выключите тумблер или выберите другой транспорт, это прервёт текущее действие.";
     }
   }
-  clearInterval(_warpPoll);
+  scheduleWarpStatus();
+}
+
+function scheduleWarpStatus() {
+  clearTimeout(_warpPoll);
   _warpPoll = null;
-  if (_warpJob) {
-    _warpPoll = setInterval(() => {
-      if (!document.getElementById("warp-status-grid")) { clearInterval(_warpPoll); _warpPoll = null; return; }
-      if (typeof document.hidden === "boolean" && document.hidden) return;
-      loadWarpStatus();
-    }, 3000);
+  if (_warpJob && !_warpReading && !document.hidden && document.getElementById("warp-status-grid")) {
+    _warpPoll = setTimeout(loadWarpStatus, 3000);
   }
 }
+
+export function leaveWarp() {
+  clearTimeout(_warpPoll);
+  _warpPoll = null;
+  _newLoad("warpStatus");
+  if (_warpReading) {
+    _warpReading.again = false;
+    _warpReading.controller?.abort();
+  }
+}
+
+document.addEventListener?.("visibilitychange", () => {
+  if (document.hidden) clearTimeout(_warpPoll);
+  else if (_warpJob && !_warpReading) loadWarpStatus();
+});
 
 // Запуск действия без модалки. onFinal зовётся только для ПОСЛЕДНЕГО
 // действия: итог перебитого никого не интересует, и откатывать по нему
@@ -76,6 +110,9 @@ function warpTrack(title, jobId, onFinal) {
   trackJob(title, jobId, {
     lockGroup: "warp",
     onDone: (d) => {
+      // Пока шёл enable, выбор транспорта мог завершиться без задания.
+      // Тогда сверяем состояние после enable, не показывая старый итог.
+      if (!warpActing()) loadWarpStatus();
       if (_warpJob !== jobId) return;
       _warpJob = null;
       warpPendingUI();
@@ -311,6 +348,12 @@ export async function renderWarp() {
   document.getElementById("warp-editor-cancel").addEventListener("click", () => {
     document.getElementById("warp-editor-card").hidden = true;
   });
+  if (warpActing()) {
+    box.checked = _warpEnabled;
+    box.disabled = !!_warpToggleRequest;
+    setWarpMode(_warpMode);
+  }
+  warpPendingUI();
   loadWarpStatus();
   loadWarpGames();
   loadWarpLists();
@@ -453,18 +496,38 @@ async function warpGameToggle(box) {
 }
 
 async function loadWarpStatus() {
+  clearTimeout(_warpPoll);
+  _warpPoll = null;
   const grid = document.getElementById("warp-status-grid");
   if (!grid) return;
   const seq = _newLoad("warpStatus");
-  let d;
-  try {
-    d = await apiGet("/warp/status");
-  } catch (e) {
-    if (_stale("warpStatus", seq)) return;
-    grid.innerHTML = `<div class="status-cell bad"><div class="label">Ошибка</div><div class="value">${errHtml(e)}</div></div>`;
+  if (_warpReading) {
+    // Все явные запросы во время GET (например, конец задачи) объединяем
+    // в одно чтение после него. Периодический опрос здесь не пересекается.
+    _warpReading.again = true;
     return;
   }
-  if (_stale("warpStatus", seq)) return;
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  const request = { controller, again: false };
+  _warpReading = request;
+  const deadline = controller && setTimeout(() => controller.abort(), 15000);
+  const current = () => !_stale("warpStatus", seq) && grid === document.getElementById("warp-status-grid");
+  try {
+    const d = await apiGet("/warp/status", { signal: controller?.signal });
+    if (current()) renderWarpStatus(grid, d);
+  } catch (e) {
+    if (current()) grid.innerHTML = `<div class="status-cell bad"><div class="label">Ошибка</div><div class="value">${errHtml(e)}</div></div>`;
+  } finally {
+    clearTimeout(deadline);
+    if (_warpReading === request) {
+      _warpReading = null;
+      if (request.again) loadWarpStatus();
+      else scheduleWarpStatus();
+    }
+  }
+}
+
+function renderWarpStatus(grid, d) {
   const enabled = d.enabled === "1";
   const installed = !!d.installed;
   const domainState = document.getElementById("warp-domain-state");
@@ -504,14 +567,15 @@ async function loadWarpStatus() {
   const box = $app.querySelector('[data-key="game_warp"] input');
   // ПОКА ДЕЙСТВИЕ ИДЁТ, ТУМБЛЕР И ВЫБОР ТРАНСПОРТА ПОКАЗЫВАЮТ НАЖАТОЕ, А НЕ
   // КОНФИГ. Статус перечитывается каждые три секунды, а флаг в конфиге
-  // меняется не сразу: выключение пишет его последним шагом. Синхронизация
+  // может ещё не отражать последнего запроса. Синхронизация
   // «всегда» возвращала тумблер во «вкл» через секунду после того, как его
   // выключили, — ровно в тот момент, когда им прерывают зависшее включение.
   if (box) {
     if (!warpActing()) box.checked = enabled;
+    _warpEnabled = box.checked;
     // Под чужой задачей тумблер заперт замком — правим его запомненное
     // состояние, а не .disabled напрямую (иначе снятие замка вернёт старое).
-    setLockAware(box, false);
+    setLockAware(box, !!_warpToggleRequest);
   }
 
   const transportBox = document.getElementById("warp-transport");
@@ -625,17 +689,21 @@ async function warpTransportPick(mode) {
   const label = (WARP_MODES.find(m => m.id === mode) || {}).label;
   _warpMode = mode;
   setWarpMode(mode);
-  warpReqBegin();
+  const intent = warpReqBegin();
   let resp;
   try {
-    resp = await apiPost("/warp/transport", { value: mode });
+    resp = await apiPost("/warp/transport", { value: mode, client: _warpClient, seq: intent });
   } catch (e) {
-    warpReqEnd();
+    if (!warpReqEnd(intent)) return;
     toastErr("Ошибка: ", e);
     loadWarpStatus();
     return;
   }
-  warpReqEnd();
+  if (!warpReqEnd(intent)) return;
+  if (resp?.superseded) {
+    loadWarpStatus();
+    return;
+  }
   if (!resp || !resp.job) {
     toast(`Выбран ${label}. Применится при включении WARP`);
     loadWarpStatus();
@@ -850,20 +918,36 @@ async function warpExcludeSave() {
 async function warpToggle(box) {
   const wanted = box.checked ? "1" : "0";
   box.disabled = true;
-  warpReqBegin();
+  const intent = warpReqBegin();
+  _warpToggleRequest = intent;
+  _warpEnabled = box.checked;
+  const title = (wanted === "1" ? "Включаю" : "Отключаю") + " WARP-туннель";
   let resp;
   try {
     resp = await apiPost("/toggle/game-warp", { value: wanted });
   } catch (e) {
-    warpReqEnd();
-    box.checked = !box.checked;
-    box.disabled = false;
+    if (!warpReqEnd(intent)) return;
+    box.checked = wanted !== "1";
     toastErr("Ошибка: ", e);
+    loadWarpStatus();
+    return;
+  } finally {
+    if (_warpToggleRequest === intent) {
+      _warpToggleRequest = 0;
+      setLockAware(box, false);
+      if (!box.isConnected) setLockAware($app.querySelector('[data-key="game_warp"] input'), false);
+    }
+  }
+  if (!warpReqEnd(intent)) {
+    // Смена транспорта не отменяет сам факт запуска. Сохраняем наблюдение
+    // за фоновым заданием, но не передаём ему управление страницей.
+    if (resp.job) trackJob(title, resp.job, {
+      lockGroup: "warp",
+      onDone: () => { if (!warpActing()) loadWarpStatus(); },
+    });
     return;
   }
-  warpReqEnd();
-  box.disabled = false;
-  warpTrack((wanted === "1" ? "Включаю" : "Отключаю") + " WARP-туннель", resp.job, (outcome, d) => {
+  warpTrack(title, resp.job, (outcome, d) => {
     if (outcome === JOB_FAIL) {
       box.checked = wanted !== "1";
       toast((wanted === "1" ? "Не включилось: " : "Не выключилось: ") + jobReason(d), "bad");
