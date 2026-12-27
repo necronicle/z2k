@@ -1890,7 +1890,7 @@ z2k_openwrt() {
         platform) echo "OpenWrt $OW_RELEASE beta $OW_ARCH $OW_PM $OW_ENGINE"; return 0 ;;
         version|-v|v|--version) echo "z2k $(z2k_display_version) (OpenWrt beta)"; return 0 ;;
         u) action=update ;;
-        help|-h|--help|h) echo 'z2k OpenWrt beta: install | menu | status | start | stop | restart | enable | disable | panel | media | warp | check | update | diag | validate | snapshot | rollback | uninstall'; return 0 ;;
+        help|-h|--help|h) echo 'z2k OpenWrt beta: install | menu | status | start | stop | restart | enable | disable | panel | passwd | media | warp | check | update | diag | validate | snapshot | rollback | uninstall'; return 0 ;;
     esac
     [ "$(id -u)" = 0 ] || die "Нужны права root"
     case "$action" in
