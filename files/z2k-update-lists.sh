@@ -893,13 +893,13 @@ restart_for_updated_lists() {
         log_msg "FAIL: Service restart failed"
         return 1
     fi
-    # procd может принять restart до регистрации процесса. Маркер стираем
-    # лишь когда сам движок снова виден, иначе 304 навсегда скроет отказ.
-    local attempts=0
     if [ "${Z2K_PLATFORM:-}" = openwrt ]; then
-        until "$INIT_SCRIPT" running engine >/dev/null 2>&1; do
+        # procd видит процесс раньше, чем движок привяжет NFQUEUE.
+        # Без маркера следующий прогон с 304 не повторит рестарт.
+        local attempts=0
+        until "$INIT_SCRIPT" running engine >/dev/null 2>&1 && ow_queue_ready; do
             if [ "$attempts" -ge 10 ]; then
-                log_msg "FAIL: engine did not start after restart"
+                log_msg "FAIL: engine or NFQUEUE not ready after restart"
                 return 1
             fi
             attempts=$((attempts + 1))

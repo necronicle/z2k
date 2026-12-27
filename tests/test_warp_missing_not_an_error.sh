@@ -106,12 +106,14 @@ case "$1" in
             touch "$SB/stopped"
             exit 1
         fi
+        [ ! -f "$SB/hold-queue-on-restart" ] || touch "$SB/queue-unbound"
         rm -f "$SB/stopped"
         ;;
     *) exit 1 ;;
 esac
 EOF
 chmod +x "$INIT_SCRIPT"
+ow_queue_ready() { [ ! -f "$SB/queue-unbound" ]; }
 GEO_CHANGED=0 GEO_RC=0
 : > "$SB/restarted"
 restarts() { grep -c '^restart$' "$SB/restarted"; }
@@ -177,6 +179,33 @@ for platform in keenetic openwrt; do
     Z2K_PLATFORM=$platform restart_for_updated_lists 0 >/dev/null 2>&1
     assert_eq "$platform: повтор при 304 поднимает службу" yes "$([ ! -f "$SB/stopped" ] && echo yes)"
 done
+
+# procd уже видит процесс, а NFQUEUE после рестарта ещё не привязана.
+PENDING="$ZAPRET2_DIR/.update-lists-restart-pending"
+cp "$CF_LIST" "$SB/cf-upstream"
+GEO_CHANGED=1
+touch "$SB/hold-queue-on-restart"
+( sleep() { :; }; Z2K_PLATFORM=openwrt main ) >/dev/null 2>&1
+assert_eq "OpenWrt: таймаут NFQUEUE виден по коду ночного прогона" 1 "$?"
+assert_eq "OpenWrt: при таймауте NFQUEUE процесс уже виден procd" yes \
+    "$("$INIT_SCRIPT" running engine && echo yes)"
+assert_eq "OpenWrt: таймаут NFQUEUE сохраняет маркер повтора" yes "$([ -d "$PENDING" ] && echo yes)"
+
+GEO_CHANGED=0
+before_retry=$(restarts)
+(
+    sleep() {
+        [ ! -d "$PENDING" ] || touch "$SB/waited-with-pending"
+        rm -f "$SB/queue-unbound"
+    }
+    Z2K_PLATFORM=openwrt main
+) >/dev/null 2>&1
+assert_eq "OpenWrt: повтор при 304 успешен после привязки NFQUEUE" 0 "$?"
+assert_eq "OpenWrt: при 304 выполнен повторный рестарт" "$((before_retry + 1))" "$(restarts)"
+assert_eq "OpenWrt: маркер повтора сохранён во время ожидания NFQUEUE" yes \
+    "$([ -f "$SB/waited-with-pending" ] && echo yes)"
+assert_eq "OpenWrt: готовая NFQUEUE позволяет снять маркер повтора" yes "$([ ! -d "$PENDING" ] && echo yes)"
+rm "$SB/hold-queue-on-restart"
 
 # Тот же результат фильтрации не требует записи даже при изменениях сырого списка.
 GAME="$ZAPRET2_DIR/lists/warp/games/Steam.txt"
