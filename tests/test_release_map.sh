@@ -32,9 +32,12 @@ assert_eq "статика панели"           "/opt/zapret2/www/js/app.js|" 
 assert_eq "не деливерабл"            "" "$(p tests/test_x.sh)"
 assert_eq "бинарник — не по общему пути" "" "$(p z2k-warpd/builds/z2k-warpd-linux-arm64)"
 
-# Доставляемость — адрес ИЛИ шаг. Релиз из одних бинарников доставляем
-# (refresh-binaries), а vps-relay/, docs и тесты — нечем и незачем.
+# У OpenWrt собственная установка из подписанного манифеста.
 d() { if z2k_is_deliverable "$1"; then echo yes; else echo no; fi; }
+assert_eq "отдельный патч OpenWrt доставляем" "yes" "$(d lib/openwrt/control.sh)"
+assert_eq "модуль OpenWrt не ставится на Keenetic" "" "$(p lib/openwrt/control.sh)"
+assert_eq "патч OpenWrt не требует действий на Keenetic" "" "$(s lib/openwrt/control.sh)"
+assert_eq "посторонний файл в каталоге OpenWrt не доставляется" "no" "$(d lib/openwrt/README.md)"
 assert_eq "бинарник доставляем (шагом)"    "yes" "$(d mtproxy-client/builds/tg-mtproxy-client-linux-arm64)"
 assert_eq "скрипт доставляем (адресом)"    "yes" "$(d files/z2k-scheduler.sh)"
 assert_eq "код релея не доставляем"        "no"  "$(d vps-relay/main.go)"
