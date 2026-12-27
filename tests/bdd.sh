@@ -35,6 +35,10 @@ WARP_BIN="$SB/engine"; printf '#!/bin/sh\nexit 0\n' > "$WARP_BIN"; chmod 755 "$W
 WARP_INIT="$SB/init"
 WARP_DEVICE="$SB/device.json"; printf '{"iface":"z2ktun0","id":"dev"}\n' > "$WARP_DEVICE"
 WARP_STATUS="$SB/status.json"
+WARP_DOMAINS="$SB/domains.v1"
+ZAPRET2_DIR="$SB"
+mkdir -p "$SB/lib"
+cp "$ROOT/lib/utils.sh" "$SB/lib/"
 WARP_LISTS_DIR="$SB/lists"; mkdir -p "$WARP_LISTS_DIR/games"
 CONFIG_FILE="$SB/config"; printf 'GAME_WARP_ENABLED=1\n' > "$CONFIG_FILE"
 WARP_READY_WAIT=1

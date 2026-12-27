@@ -142,6 +142,12 @@ export async function apiGet(path, opts = {}) {
   return r.json();
 }
 
+function postError(r, data) {
+  const error = httpError(r.status, r.statusText, data?.error || `${r.status}`);
+  error.saved = data?.saved === true && data.applied === false;
+  return error;
+}
+
 export async function apiPost(path, params = {}) {
   const body = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) body.set(k, v);
@@ -154,7 +160,7 @@ export async function apiPost(path, params = {}) {
   const data = await r.json().catch(() => ({ ok: false, error: `${r.status}` }));
   if (!r.ok) {
     if (data && data.needauth) { onUnauthorized(); throw httpError(401, "", ""); }
-    throw httpError(r.status, r.statusText, data.error || `${r.status}`);
+    throw postError(r, data);
   }
   if (!data.ok) throw new Error(data.error || `${r.status}`);
   return data;
@@ -200,7 +206,7 @@ export async function apiPostText(path, text) {
   const data = await r.json().catch(() => ({ ok: false, error: `${r.status}` }));
   if (!r.ok) {
     if (data && data.needauth) { onUnauthorized(); throw httpError(401, "", ""); }
-    throw httpError(r.status, r.statusText, data.error || `${r.status}`);
+    throw postError(r, data);
   }
   if (!data.ok) throw new Error(data.error || `${r.status}`);
   return data;

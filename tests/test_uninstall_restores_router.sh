@@ -11,6 +11,7 @@ INSTALL="$DIR/lib/install.sh"
 WEBPANEL="$DIR/lib/webpanel.sh"
 PANEL_UN="$DIR/webpanel/uninstall.sh"
 CLEANUP="$DIR/z2k_cleanup.sh"
+INIT="$DIR/files/S99zapret2.new"
 PASS=0
 FAIL=0
 ok()  { PASS=$((PASS + 1)); echo "[PASS] $1"; }
@@ -40,6 +41,8 @@ same_copies() { # <имя блока> <файл...>
 }
 same_copies restore_stock_lighttpd "$INSTALL" "$WEBPANEL" "$PANEL_UN" "$CLEANUP"
 same_copies remove_our_ip_hosts "$INSTALL" "$CLEANUP"
+same_copies conntrack_snapshot "$INIT" "$INSTALL" "$CLEANUP"
+same_copies conntrack_upgrade "$INIT" "$INSTALL"
 same_copies restore_kernel_tuning "$INSTALL" "$CLEANUP"
 same_copies warp_routing_sweep "$INSTALL" "$CLEANUP"
 same_copies warp_finish "$INSTALL" "$CLEANUP"
@@ -134,21 +137,40 @@ if PATH="$tmp/bin:$PATH" sh -c "$PFN
 _z2k_ip_hosts_clean" >/dev/null 2>&1; then bad "непрочитанный конфиг посчитан успехом"; else ok "непрочитанный конфиг не успех"; fi
 
 # --- Ускорители --------------------------------------------------------------
-KFN=$(extract "$INSTALL" restore_kernel_tuning)
-kernel_case() { # <имя> <есть hw_nat: 0|1> <ожидаемый fastroute>
-    _k="$tmp/k-$1"; mkdir -p "$_k/nf" "$_k/bin"
+KFN="$(extract "$INSTALL" conntrack_snapshot)
+$(extract "$INSTALL" restore_kernel_tuning)"
+kernel_case() { # <имя> <есть hw_nat: 0|1> <есть d2kd: 0|1> <режим> <ожидаемые значения>
+    local _k="$tmp/k-$1" _v _got
+    mkdir -p "$_k/nf" "$_k/bin"
     [ "$2" = 1 ] && mkdir -p "$_k/hw_nat"
     for _v in fastnat fastnat_xfrm fastroute checksum; do echo 0 > "$_k/nf/nf_conntrack_$_v"; done
     echo 1 > "$_k/nf/nf_conntrack_tcp_be_liberal"; echo 0 > "$_k/mode"
-    printf '#!/bin/sh\nexit 1\n' > "$_k/bin/pidof"; chmod +x "$_k/bin/pidof"
-    PATH="$_k/bin:$PATH" Z2K_NF_SYSCTL="$_k/nf" Z2K_HWNAT_DIR="$_k/hw_nat" Z2K_FASTNAT_MODE="$_k/mode" sh -c "$KFN
-_z2k_restore_kernel_tuning" >/dev/null 2>&1
+    printf '#!/bin/sh\n[ "$1" = d2kd ] && [ "$D2KD_RUNNING" = 1 ] && echo 123\n' > "$_k/bin/pidof"
+    chmod +x "$_k/bin/pidof"
+    case "$4" in
+        snapshot)
+            printf '%s\n' 'tcp_be_liberal=0' 'checksum=0' 'fastnat=1' 'fastnat_xfrm=2' > "$_k/snapshot"
+            ;;
+        stopped)
+            echo 3 > "$_k/nf/nf_conntrack_fastnat_xfrm"
+            ;;
+    esac
+    local _legacy=0
+    [ "$4" != legacy ] || _legacy=1
+    PATH="$_k/bin:$PATH" Z2K_NF_SYSCTL="$_k/nf" Z2K_HWNAT_DIR="$_k/hw_nat" Z2K_FASTNAT_MODE="$_k/mode" \
+        Z2K_CONNTRACK_STATE="$_k/snapshot" D2KD_RUNNING="$3" Z2K_TEST_LEGACY="$_legacy" "${Z2K_TEST_SH:-sh}" -c "$KFN
+_z2k_restore_kernel_tuning \"\$Z2K_TEST_LEGACY\"" || { bad "ускорители/$1: восстановление вернуло ошибку"; return; }
     _got="$(cat "$_k/nf/nf_conntrack_fastnat") $(cat "$_k/nf/nf_conntrack_fastnat_xfrm") $(cat "$_k/mode") $(cat "$_k/nf/nf_conntrack_tcp_be_liberal") $(cat "$_k/nf/nf_conntrack_checksum") $(cat "$_k/nf/nf_conntrack_fastroute")"
-    [ "$_got" = "1 1 1 0 1 $3" ] && ok "ускорители/$1: включены" || bad "ускорители/$1: [$_got]"
+    [ "$_got" = "$5" ] && [ ! -e "$_k/snapshot" ] && ok "ускорители/$1: восстановлены" \
+        || bad "ускорители/$1: [$_got], ожидалось [$5] без снимка"
 }
 # fastroute=0 оставили версии до p-87.21 на платах без драйвера аппаратного NAT.
-kernel_case no-hwnat 0 1
-kernel_case hwnat 1 0
+kernel_case no-hwnat 0 0 legacy '1 1 1 0 1 1'
+kernel_case hwnat 1 0 legacy '1 1 1 0 1 0'
+kernel_case legacy-d2kd 1 1 legacy '0 1 0 0 1 0'
+kernel_case saved 1 0 snapshot '1 2 1 0 0 0'
+kernel_case saved-d2kd 1 1 snapshot '0 2 0 0 0 0'
+kernel_case modern-stopped 1 0 stopped '0 3 1 1 0 0'
 
 # --- WARP: сметание правил ----------------------------------------------------
 WFN=$(extract "$INSTALL" warp_routing_sweep)

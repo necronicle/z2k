@@ -39,7 +39,8 @@
 
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 INIT="${Z2K_INIT:-${Z2K_INIT_UNDER_TEST:-$HERE/files/S99zapret2.new}}"
-BASE="$HERE/../zapret2-z2k-fork/common/base.sh"
+# CI кладёт движок внутрь checkout и задаёт Z2K_FORK_DIR.
+BASE="${Z2K_FORK_DIR:-$HERE/../zapret2-z2k-fork}/common/base.sh"
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/rport.XXXXXX") || exit 1
 kill_pidfiles() {
     # One pid per file. Read them explicitly rather than an unquoted
@@ -128,7 +129,7 @@ matrix() { # $1 label  $2 script  $3 expected (stdout+stderr)
 # Keenetic /bin/sh NDM wrapper rejects the option) are skipped by probe.
 for sh_ in $SHELLS; do
     "$sh_" -n /dev/null >/dev/null 2>&1 || {
-        printf '# %s: no usable -n, syntax gate skipped\n' "$sh_"; continue; }
+        printf '[SKIP] %s: no usable -n, syntax gate skipped\n' "$sh_"; continue; }
     for f in "$INIT" "$BASE"; do
         [ -f "$f" ] || continue
         if err=$("$sh_" -n "$f" 2>&1) && [ -z "$err" ]; then
@@ -150,7 +151,7 @@ done
 # overlap is the point: that file proves it once, this one proves it per shell.
 for src in "$INIT" "$BASE"; do
     lbl=$(basename "$src")
-    [ -f "$src" ] || { printf '# %s absent (fork not checked out) - skipped\n' "$lbl"; continue; }
+    [ -f "$src" ] || { printf '[SKIP] %s absent (fork not checked out)\n' "$lbl"; continue; }
     extract_fn contains "$src" > "$TMP/contains_$lbl.sh"
     [ -s "$TMP/contains_$lbl.sh" ] || { no "$lbl: contains() extractable" "a body" "empty"; continue; }
     # Cases 7/10: an empty needle is FALSE by CONTRACT, not by accident. The

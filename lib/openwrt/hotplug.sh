@@ -11,8 +11,9 @@ case "$ACTION" in
         if [ "$INTERFACE" = lan ] && /etc/init.d/z2k-rt running tunnel; then
             /etc/init.d/z2k-rt reload
         fi
-        if /etc/init.d/z2k running engine; then
-            sh /opt/zapret2/lib/openwrt/network.sh apply
-        fi
+        (
+            . /opt/zapret2/lib/openwrt/env.sh
+            ow_refresh_rules
+        )
         ;;
 esac

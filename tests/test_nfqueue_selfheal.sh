@@ -102,7 +102,7 @@ LOCK="$TMP/lock"; LAST="$TMP/last"; LOG="$TMP/log"
 # PATH includes /opt/sbin so the script skips its own PATH-prepend and our $BIN
 # mocks win over any real iptables/ip on the CI host.
 run() {  # env: NFQ, NFQ6 (def NFQ), PIDOF_OK, ROUTE_OK (v4 def 1), ROUTE6_OK (v6 def 0)
-    env Z2K_FW_STATE="$TMP/state" NFQ="${NFQ:-0}" NFQ6="${NFQ6:-${NFQ:-0}}" RULES="${RULES:-}" PIDOF_OK="${PIDOF_OK:-1}" \
+    env Z2K_CONNTRACK_STATE="$TMP/conntrack" Z2K_FW_STATE="$TMP/state" NFQ="${NFQ:-0}" NFQ6="${NFQ6:-${NFQ:-0}}" RULES="${RULES:-}" PIDOF_OK="${PIDOF_OK:-1}" \
         ROUTE_OK="${ROUTE_OK:-1}" ROUTE6_OK="${ROUTE6_OK:-0}" IPT_FAIL="${IPT_FAIL:-0}" RULES6="${RULES6:-}" \
         ROUTE4_FAIL="${ROUTE4_FAIL:-0}" ROUTE6_FAIL="${ROUTE6_FAIL:-0}" \
         ROUTE4_MAIN_FILE="${ROUTE4_MAIN_FILE:-}" ROUTE4_DEFAULT_FILE="${ROUTE4_DEFAULT_FILE:-}" \
@@ -373,6 +373,27 @@ if [ -f "$LOG" ] && grep -q fastnat "$LOG"; then no "fastnat quiet" "нет ст
 reset; printf '1\n' > "$SYS/nf_conntrack_fastnat"
 RULES="$OK6" PIDOF_OK=0 NF_SYSCTL_DIR="$SYS" run
 v=$(cat "$SYS/nf_conntrack_fastnat"); [ "$v" = 1 ] && ok "nfqws2 down -> fastnat не трогаем" || no "fastnat untouched when down" 1 "$v"
+reset
+
+# Имитируем stop между первым pidof и записью FastNAT.
+mkdir "$TMP/conntrack.lock"
+RULES="$OK6" NF_SYSCTL_DIR="$SYS" run
+v=$(cat "$SYS/nf_conntrack_fastnat")
+[ "$v" = 1 ] && ok "тик не пишет под замком init" || no "занятый замок init" 1 "$v"
+rmdir "$TMP/conntrack.lock"
+mv "$BIN/pidof" "$BIN/pidof.orig"
+cat > "$BIN/pidof" <<'EOF'
+#!/bin/sh
+[ "$1" = nfqws2 ] || exit 1
+mkdir "$Z2K_FW_STATE.once" 2>/dev/null || exit 1
+echo 12345
+EOF
+chmod +x "$BIN/pidof"
+reset
+PIDOF_OK=0 RULES="$OK6" NF_SYSCTL_DIR="$SYS" run
+v=$(cat "$SYS/nf_conntrack_fastnat")
+[ -d "$TMP/state.once" ] && [ "$v" = 1 ] && ok "тик после stop не гасит FastNAT" || no "после stop" 1 "$v"
+mv "$BIN/pidof.orig" "$BIN/pidof"
 reset
 
 # --- Сторож движка: мёртвый pid в pid-файле / паника Lua -> restart ----------

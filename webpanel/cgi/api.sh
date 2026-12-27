@@ -122,15 +122,28 @@ au_schedule_json() {
 }
 
 json_fail() {
-    # usage: json_fail <http-status-line> <msg>
+    # usage: json_fail <http-status-line> <msg> [saved]
     local status="$1" msg="$2"
     printf 'Status: %s\r\n' "$status"
     printf 'Content-Type: application/json; charset=utf-8\r\n'
     printf 'Cache-Control: no-store\r\n\r\n'
     printf '{"ok":false,"error":'
     json_string "$msg"
+    [ "${3:-}" != saved ] || printf ',"saved":true,"applied":false'
     printf '}\n'
     exit 0
+}
+
+strategy_pool_response() {
+    local pool="$1" result="$2" rc="$3"
+    case "$rc:$result" in
+        0:true|0:false) ;;
+        2:*) json_fail "400 Bad Request" "${result:-стратегия отклонена}" ;;
+        *) json_fail "500 Internal Server Error" "${result:-не удалось применить стратегию}" ;;
+    esac
+    json_header
+    printf '{"ok":true,"pool":'; json_string "$pool"
+    printf ',"restarted":%s}\n' "$result"
 }
 
 require_method() {
@@ -257,29 +270,36 @@ case "$method $path" in
         installed=$(is_installed && echo true || echo false)
         running=$(is_running   && echo true || echo false)
         svc_state=$(service_status_string "$running" "$installed")
-        disable_cd=$(read_flag "DISABLE_CUSTOM" "$CONFIG_FILE" "1")
+        {
+            IFS= read -r disable_cd
+            IFS= read -r category_youtube
+            IFS= read -r category_rkn
+            IFS= read -r category_discord_voice
+            IFS= read -r gv_preflight
+            IFS= read -r yt_quic_off
+            IFS= read -r quic_off
+            IFS= read -r dynamic_ttl
+            IFS= read -r auto_update
+            IFS= read -r media_nightly
+            IFS= read -r au_hour
+            IFS= read -r autohostlist
+            IFS= read -r game_warp
+        } <<EOF_FLAGS
+$(read_flags "$CONFIG_FILE" '\n' DISABLE_CUSTOM=1 Z2K_CATEGORY_YOUTUBE=1 Z2K_CATEGORY_RKN=1 \
+    Z2K_CATEGORY_DISCORD_VOICE=1 Z2K_GV_SERVER_REPLY2=1 Z2K_YT_QUIC_OFF=0 Z2K_QUIC_OFF=0 \
+    Z2K_DYNAMIC_TTL=1 Z2K_AUTO_UPDATE_ENABLED=1 Z2K_MEDIA_NIGHTLY=1 Z2K_AU_HOUR=02 \
+    Z2K_AUTOHOSTLIST=0 GAME_WARP_ENABLED=0)
+EOF_FLAGS
         # UI wants positive "customd_enabled"
         if [ "$disable_cd" = "0" ]; then customd="1"; else customd="0"; fi
-        category_youtube=$(read_flag "Z2K_CATEGORY_YOUTUBE" "$CONFIG_FILE" "1")
-        category_rkn=$(read_flag "Z2K_CATEGORY_RKN" "$CONFIG_FILE" "1")
-        category_discord_voice=$(read_flag "Z2K_CATEGORY_DISCORD_VOICE" "$CONFIG_FILE" "1")
-        gv_preflight=$(read_flag "Z2K_GV_SERVER_REPLY2" "$CONFIG_FILE" "1")
-        yt_quic_off=$(read_flag "Z2K_YT_QUIC_OFF" "$CONFIG_FILE" "0")
-        quic_off=$(read_flag "Z2K_QUIC_OFF" "$CONFIG_FILE" "0")
-        dynamic_ttl=$(read_flag "Z2K_DYNAMIC_TTL" "$CONFIG_FILE" "1")
-        auto_update=$(read_flag "Z2K_AUTO_UPDATE_ENABLED" "$CONFIG_FILE" "1")
-        media_nightly=$(read_flag "Z2K_MEDIA_NIGHTLY" "$CONFIG_FILE" "1")
         # Час ночного обновления. Нормализуем здесь, а не в панели: конфиг
         # правят и руками, а селектор без совпадающего варианта показал бы
         # пустоту вместо времени, которое на самом деле сработает (02:00).
-        au_hour=$(read_flag "Z2K_AU_HOUR" "$CONFIG_FILE" "02")
         case "$au_hour" in [01][0-9]|2[0-3]) ;; *) au_hour=02 ;; esac
-        autohostlist=$(read_flag "Z2K_AUTOHOSTLIST" "$CONFIG_FILE" "0")
         tpid=$(tunnel_pid 2>/dev/null)
         tunnel_running=false
         [ -n "$tpid" ] && tunnel_running=true
 
-        game_warp=$(read_flag "GAME_WARP_ENABLED" "$CONFIG_FILE" "0")
         json_header
         # Каждое значение флага — через json_string, а не прямым %s. Это
         # сохраняет валидность JSON, даже если конфиг правили вручную.
@@ -310,21 +330,21 @@ case "$method $path" in
     # завершения restart (5-15s) и не понимал что происходит.
     "POST /service/start")
         require_method POST
-        job_id=$(svc_action_async "Запуск сервиса nfqws2" "set_flag ENABLED 1 \"${CONFIG_FILE}\"; svc_start")
+        job_id=$(svc_action_async "Запуск сервиса nfqws2" "svc_manual start")
         json_header
         printf '{"ok":true,"job":'; json_string "$job_id"; printf '}\n'
         exit 0
         ;;
     "POST /service/stop")
         require_method POST
-        job_id=$(svc_action_async "Остановка сервиса nfqws2" "set_flag ENABLED 0 \"${CONFIG_FILE}\"; svc_stop")
+        job_id=$(svc_action_async "Остановка сервиса nfqws2" "svc_manual stop")
         json_header
         printf '{"ok":true,"job":'; json_string "$job_id"; printf '}\n'
         exit 0
         ;;
     "POST /service/restart")
         require_method POST
-        job_id=$(svc_action_async "Перезапуск сервиса nfqws2" "set_flag ENABLED 1 \"${CONFIG_FILE}\"; svc_restart")
+        job_id=$(svc_action_async "Перезапуск сервиса nfqws2" "svc_manual restart")
         json_header
         printf '{"ok":true,"job":'; json_string "$job_id"; printf '}\n'
         exit 0
@@ -853,7 +873,9 @@ case "$method $path" in
         fi
         _err_f="/tmp/z2k-wexcl-err.$$"
         result=$(read_body_raw | warp_exclude_save 2>"$_err_f") || {
+            w_rc=$?
             _err=$(cat "$_err_f" 2>/dev/null); rm -f "$_err_f"
+            [ "$w_rc" != 5 ] || json_fail "500 Internal Server Error" "Исключения сохранены, но WARP не применил изменения" saved
             json_fail "400 Bad Request" "${_err:-save failed}"
         }
         rm -f "$_err_f"
@@ -999,28 +1021,18 @@ case "$method $path" in
         if [ "${CONTENT_LENGTH:-0}" -gt 262144 ] 2>/dev/null; then
             json_fail "413 Payload Too Large" "стратегия слишком большая (максимум 256 КБ)"
         fi
-        s_err=$(read_body_raw | strategy_pool_save "$s_name" 2>&1) || \
-            json_fail "400 Bad Request" "$s_err"
-        json_header
-        printf '{"ok":true,"pool":'; json_string "$s_name"
-        printf '}\n'
+        # В ash EXIT-обработчик отката пишет после снятия перенаправления
+        # отдельной команды. Канал нужен на весь срок жизни подстановки.
+        s_result=$(exec 2>&1; read_body_raw | strategy_pool_save "$s_name")
+        strategy_pool_response "$s_name" "$s_result" "$?"
         exit 0
         ;;
 
     "POST /strategy/pool/reset")
         s_name=$(form_value "$(read_body)" "pool")
         [ -z "$s_name" ] && s_name=$(form_value "${QUERY_STRING:-}" "pool")
-        # Захват ОБЯЗАТЕЛЕН: strategy_pool_reset зовёт restart_service_if_running,
-        # а та печатает в stdout — либо весь вывод init-скрипта, либо «сервис не
-        # запущен». Контракт функции менять нельзя, на её stdout рассчитывает
-        # svc_action_async (job-лог). Здесь же stdout — это тело HTTP-ответа, и
-        # эти строки уезжали ПЕРЕД заголовками: lighttpd разбирает первые байты
-        # как заголовок, двоеточия в них нет — 500 либо мусор до JSON.
-        s_err=$(strategy_pool_reset "$s_name" 2>&1) || \
-            json_fail "400 Bad Request" "${s_err:-reset failed}"
-        json_header
-        printf '{"ok":true,"pool":'; json_string "$s_name"
-        printf '}\n'
+        s_result=$(exec 2>&1; strategy_pool_reset "$s_name")
+        strategy_pool_response "$s_name" "$s_result" "$?"
         exit 0
         ;;
 
@@ -1051,7 +1063,7 @@ case "$method $path" in
         _err=$(warp_game_toggle "$g_name" "$g_val" 2>&1) || json_fail "400 Bad Request" "${_err:-toggle failed}"
         # Same live-apply path the list editor uses: the set is rebuilt on the
         # spot, so a switch takes effect without a restart.
-        warp_ipset_reload_if_enabled
+        warp_ipset_reload_if_enabled || json_fail "500 Internal Server Error" "Выбор сохранён, но WARP не применил изменения" saved
         json_header
         printf '{"ok":true,"name":'; json_string "$g_name"
         printf ',"enabled":%s}\n' "$g_val"
@@ -1116,7 +1128,9 @@ case "$method $path" in
         fi
         _err_f="/tmp/z2k-wlist-err.$$"
         result=$(read_body_raw | warp_list_save "$w_name" "$w_mode" 2>"$_err_f") || {
+            w_rc=$?
             _err=$(cat "$_err_f" 2>/dev/null); rm -f "$_err_f"
+            [ "$w_rc" != 5 ] || json_fail "500 Internal Server Error" "Список сохранён, но WARP не применил изменения" saved
             json_fail "400 Bad Request" "${_err:-save failed}"
         }
         rm -f "$_err_f"
@@ -1146,7 +1160,7 @@ case "$method $path" in
             *) json_fail "400 Bad Request" "value must be 0 or 1" ;;
         esac
         _err=$(warp_list_toggle "$l_name" "$l_val" 2>&1) || json_fail "400 Bad Request" "${_err:-toggle failed}"
-        warp_ipset_reload_if_enabled
+        warp_ipset_reload_if_enabled || json_fail "500 Internal Server Error" "Выбор сохранён, но WARP не применил изменения" saved
         json_header
         printf '{"ok":true,"name":'; json_string "$l_name"
         printf ',"on":%s}\n' "$l_val"
@@ -1157,7 +1171,10 @@ case "$method $path" in
         body=$(read_body)
         w_name=$(form_value "$body" "name")
         [ -z "$w_name" ] && json_fail "400 Bad Request" "name required"
-        warp_list_delete "$w_name" || json_fail "400 Bad Request" "invalid or delete failed"
+        warp_list_delete "$w_name" || {
+            [ "$?" != 5 ] || json_fail "500 Internal Server Error" "Список удалён, но WARP не применил изменения" saved
+            json_fail "400 Bad Request" "Не удалось удалить список"
+        }
         json_ok
         ;;
 

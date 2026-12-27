@@ -196,16 +196,45 @@ mkdir -p "$(dirname "$FLAG")" 2>/dev/null
 # с номером процесса: mkdir атомарен и есть в BusyBox. Владелец умер (SIGKILL,
 # перезагрузка без чистки tmpfs не бывает) — замок снимается.
 LOCKDIR="${Z2K_TCP16_LOCK:-/tmp/z2k-tcp16-probe.lock}"
-if ! mkdir "$LOCKDIR" 2>/dev/null; then
-    _lp=$(cat "$LOCKDIR/pid" 2>/dev/null)
-    if [ -n "$_lp" ] && kill -0 "$_lp" 2>/dev/null; then
-        echo "проба уже идёт (процесс $_lp) — второй прогон не запускаю" >&2
-        exit 2
+# Пока один процесс между mkdir и записью pid, другой не должен
+# принять его за погибшего. Этот короткий замок защищает только регистрацию.
+_t16_register() {
+    local owner
+    if [ -d "$LOCKDIR" ]; then
+        owner=$(cat "$LOCKDIR/pid" 2>/dev/null)
+        if _z2k_lock_owner_alive "$owner"; then
+            echo "проба уже идёт (процесс $owner) — второй прогон не запускаю" >&2
+            return 1
+        fi
+        rm -rf "$LOCKDIR" || return 1
     fi
-    rm -rf "$LOCKDIR" 2>/dev/null
-    mkdir "$LOCKDIR" 2>/dev/null || { echo "замок пробы занят — отложено" >&2; exit 2; }
-fi
-echo "$$" > "$LOCKDIR/pid"
+    mkdir "$LOCKDIR" && printf '%s\n' "$$" > "$LOCKDIR/pid"
+}
+
+_t16_claim() (
+    if [ -r "$ZAPRET2_DIR/lib/utils.sh" ]; then
+        . "$ZAPRET2_DIR/lib/utils.sh" >/dev/null 2>&1
+    fi
+    if command -v z2k_with_config_lock >/dev/null 2>&1; then
+        z2k_with_config_lock "$LOCKDIR" _t16_register
+    else
+        # При частичном обновлении не удаляем чужой каталог без проверки.
+        mkdir "$LOCKDIR" 2>/dev/null && echo "$$" > "$LOCKDIR/pid"
+    fi
+)
+_t16_claim || { echo "замок пробы занят — отложено" >&2; exit 2; }
+
+_t16_config_cleanup() {
+    if [ -n "${_t16_config_child:-}" ]; then
+        kill "$_t16_config_child" 2>/dev/null || :
+        _t16_config_child=
+    fi
+    if [ -n "${_t16_config_candidate:-}" ]; then
+        rm -f "$_t16_config_candidate" "$_t16_config_candidate.new.$$" "$_t16_config_candidate.toggles.$$"
+        _t16_config_candidate=
+    fi
+    if command -v z2k_config_lock_release >/dev/null 2>&1; then z2k_config_lock_release; fi
+}
 
 # Оборванный прогон обязан оборвать и замер. Раньше родительский скрипт
 # умирал от SIGTERM, а z2k-detect доживал сиротой и дописывал карту во
@@ -214,8 +243,20 @@ echo "$$" > "$LOCKDIR/pid"
 # z2k-detect на SIGTERM выходит, ничего не записав.
 _t16_cleanup() {
     _cp=$(cat "$LOCKDIR/child" 2>/dev/null)
-    [ -n "$_cp" ] && kill "$_cp" 2>/dev/null
+    # Замер запущен первым звеном конвейера, а потому wait родителя
+    # его не дождётся. После TERM не открываем замок следующей пробе,
+    # пока прежняя завершает запись. Ограничиваем ожидание на случай
+    # зависшего процесса, повторный сигнал по старому PID не отправляем.
+    if [ -n "$_cp" ] && kill "$_cp" 2>/dev/null; then
+        _left=4
+        while [ "$_left" -gt 0 ] && kill -0 "$_cp" 2>/dev/null; do
+            sleep 1
+            _left=$((_left - 1))
+        done
+    fi
+    [ -z "${_rcf:-}" ] || rm -f "$_rcf"
     rm -f "$SNIOUT.new" "$_cand_all" "$_cand_quick" "$_cand_tail" "$_miss" 2>/dev/null
+    _t16_config_cleanup
     rm -rf "$LOCKDIR" 2>/dev/null
 }
 trap _t16_cleanup EXIT
@@ -298,55 +339,85 @@ bump_ver() { date +%s > "$VERFILE.tmp" 2>/dev/null && mv -f "$VERFILE.tmp" "$VER
 # Проверка валидатором идёт ДО подмены: негодный конфиг не становится боевым
 # (прежде генератор подменял файл, а проверка шла после).
 reconcile_config() {
-    CONFIG="${CONFIG:-$ZAPRET2_DIR/config}"
-    [ -r "$ZAPRET2_DIR/lib/config_official.sh" ] || { echo "генератор конфига недоступен — пересборку пропустил" >&2; return 0; }
-    [ -s "$CONFIG" ] || { echo "нет конфига $CONFIG — пересборку пропустил" >&2; return 0; }
-    # Замок стратегий панели: пересборка не должна вклиниться в её транзакцию
-    # над пулами. Ждём до минуты.
-    _scl="${STRATEGY_CONFIG_LOCK:-/tmp/z2k-strategy-config.lock}"
-    _w=0
-    while ! mkdir "$_scl" 2>/dev/null; do
-        _o=$(cat "$_scl/pid" 2>/dev/null)
-        if [ -n "$_o" ] && ! kill -0 "$_o" 2>/dev/null; then rm -rf "$_scl"; continue; fi
-        _w=$((_w + 1)); [ "$_w" -le 60 ] || { echo "панель держит замок стратегий — пересборку отложил" >&2; return 1; }
-        sleep 1
-    done
-    echo "$$" > "$_scl/pid"
-    # Сохранённые настройки генератор читает из целевого файла, поэтому
-    # временный начинается копией работающего.
-    _tmpcfg="$CONFIG.tcp16.$$"
-    _rc=0
-    if cp -p "$CONFIG" "$_tmpcfg" 2>/dev/null && (
-            # shellcheck source=/dev/null
-            . "$ZAPRET2_DIR/lib/utils.sh" >/dev/null 2>&1
-            # shellcheck source=/dev/null
-            . "$ZAPRET2_DIR/lib/config_official.sh" >/dev/null 2>&1
-            command -v create_official_config >/dev/null 2>&1 || exit 1
-            create_official_config "$_tmpcfg" >/dev/null 2>&1
-        ); then
-        # Различаем поколения: старый селектор отключён в Lua, поэтому
-        # наличие любой строки механизма не означает, что конфиг актуален.
-        _have=0; grep -q -- "--lua-desync=z2k_sni_pick" "$CONFIG" 2>/dev/null && _have=1
-        grep -q -- "--lua-desync=z2k_sni_fake" "$CONFIG" 2>/dev/null && _have=2
-        _new=0; grep -q -- "--lua-desync=z2k_sni_fake" "$_tmpcfg" 2>/dev/null && _new=2
-        if [ "$_have" = "$_new" ]; then
-            echo "механизм в конфиге: $_have — пересборка не нужна"
-        elif [ -r "$ZAPRET2_DIR/z2k-config-validator.sh" ] \
-             && { sh "$ZAPRET2_DIR/z2k-config-validator.sh" "$_tmpcfg" >/dev/null 2>&1; [ "$?" -ge 2 ]; }; then
-            echo "новый конфиг не прошёл проверку — работающий не трогаю" >&2
-            _rc=3
-        elif mv -f "$_tmpcfg" "$CONFIG" 2>/dev/null; then
-            echo "механизм в конфиге: было $_have, стало $_new — конфиг пересобран"
-            [ -x "$_tcp16_init" ] && "$_tcp16_init" restart 7>&- >/dev/null 2>&1 \
-                && echo "сервис перезапущен"
-        fi
-    else
-        echo "генератор конфига не отработал — работающий не трогаю" >&2
-        _rc=1
+    local CONFIG_FILE="${CONFIG:-$ZAPRET2_DIR/config}" rc=0 published=0 owner
+    if ! [ -r "$ZAPRET2_DIR/lib/utils.sh" ] || ! [ -r "$ZAPRET2_DIR/lib/config_official.sh" ]; then
+        echo "генератор конфига недоступен — пересборку пропустил" >&2
+        return 0
     fi
-    rm -f "$_tmpcfg" "$_tmpcfg.tmp" 2>/dev/null
-    rm -rf "$_scl" 2>/dev/null
-    return "$_rc"
+    # shellcheck source=/dev/null
+    . "$ZAPRET2_DIR/lib/utils.sh" >/dev/null 2>&1
+    # shellcheck source=/dev/null
+    . "$ZAPRET2_DIR/lib/config_official.sh" >/dev/null 2>&1
+    [ -s "$CONFIG_FILE" ] || { echo "нет конфига $CONFIG_FILE — пересборку пропустил" >&2; return 0; }
+    z2k_config_lock_acquire "$CONFIG_FILE" || return 1
+    owner=${_z2k_config_lock_owner##*/}
+    _t16_rebuild_config || rc=$?
+    _t16_config_cleanup
+    # Сначала публикуем и отпускаем config. Затем проверяем, осталась ли
+    # служба запущена, уже в одной транзакции с самим перезапуском.
+    if [ "$published" = 1 ] && (
+        exec 7>&-
+        if [ "${Z2K_PLATFORM:-}" = openwrt ]; then
+            ow_with_service_lock _t16_restart_if_running "$owner"
+        else
+            _t16_restart_if_running "$owner"
+        fi
+    ) >/dev/null 2>&1; then
+        echo "сервис перезапущен"
+    fi
+    return "$rc"
+}
+
+_t16_validate_config() {
+    local rc=0
+    sh "$ZAPRET2_DIR/z2k-config-validator.sh" "$1" 7>&- >/dev/null 2>&1 &
+    _t16_config_child=$!
+    wait "$_t16_config_child" || rc=$?
+    _t16_config_child=
+    return "$rc"
+}
+
+_t16_rebuild_config() {
+    local candidate have=0 new=0 rc=0
+    _t16_config_candidate=$(mktemp "$CONFIG_FILE.tcp16.XXXXXX") || return 1
+    candidate="$_t16_config_candidate"
+    # Соседний файл сохраняет контекст миграции: state, tag и старый lib.
+    if ! cp -p "$CONFIG_FILE" "$candidate" || ! (
+        exec 7>&-
+        create_official_config "$candidate"
+    ) >/dev/null 2>&1; then
+        echo "генератор конфига не отработал — работающий не трогаю" >&2
+        return 1
+    fi
+    # Старый селектор и новый отправитель считаются разными механизмами.
+    grep -q -- "--lua-desync=z2k_sni_pick" "$CONFIG_FILE" && have=1
+    grep -q -- "--lua-desync=z2k_sni_fake" "$CONFIG_FILE" && have=2
+    grep -q -- "--lua-desync=z2k_sni_fake" "$candidate" && new=2
+    if [ "$have" = "$new" ]; then
+        echo "механизм в конфиге: $have — пересборка не нужна"
+        return 0
+    fi
+    if [ -r "$ZAPRET2_DIR/z2k-config-validator.sh" ]; then
+        _t16_validate_config "$candidate" || rc=$?
+        if [ "$rc" -ge 2 ]; then
+            echo "новый конфиг не прошёл проверку — работающий не трогаю" >&2
+            return 3
+        fi
+    fi
+    mv -f "$candidate" "$CONFIG_FILE" || return 1
+    published=1
+    echo "механизм в конфиге: было $have, стало $new — конфиг пересобран"
+}
+
+_t16_restart_if_running() {
+    _z2k_lock_owner_alive "$1" || return 1
+    if [ "${Z2K_PLATFORM:-}" = openwrt ]; then
+        "$INIT_SCRIPT" running engine && ow_service_apply restart
+    elif [ -x "$_tcp16_init" ]; then
+        Z2K_RESTART_IF_RUNNING=1 "$_tcp16_init" restart
+    else
+        return 1
+    fi
 }
 
 echo "проба линии: $(_t16_count "$TARGETS") мишеней в $PARALLEL потоков, качаю с каждой по 20 КБ"

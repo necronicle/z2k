@@ -445,7 +445,7 @@ menu_instagram_dns() {
         fi
 
         print_info "Прошиваю базовый набор записей..."
-        set_flag "Z2K_INSTA_DNS" "1" "${ZAPRET2_DIR}/config" 2>/dev/null
+        set_flag "Z2K_INSTA_DNS" "1" "${ZAPRET2_DIR}/config" || { print_error "Не удалось сохранить настройку"; pause; return 1; }
         # Общая функция из install.sh (один источник истины для 7 записей).
         if ! z2k_instagram_dns_add_fallback; then
             print_error "Не удалось прошить записи (ndmc недоступен)"
@@ -560,34 +560,24 @@ menu_service_control() {
 
 SUBMENU
 
-    # Persist the user's explicit on/off intent in ENABLED so a manual stop
-    # survives config regen, auto-update reinstall and reboot (the init start()
-    # gate in S99zapret2.new reads ENABLED; config_official now preserves it).
-    # ONLY the user-facing start/stop/restart below call this — internal /
-    # automatic restarts must leave ENABLED untouched so they honor it.
-    _persist_enabled() {
-        [ -f "${ZAPRET2_DIR}/config" ] || return 0
-        set_flag ENABLED "$1" "${ZAPRET2_DIR}/config"
-    }
-
     printf "Выберите действие: "
     read_input action
 
+    local verb enabled rc=0
     case "$action" in
-        1)
-            print_info "Запуск сервиса..."
-            _persist_enabled 1
-            "$INIT_SCRIPT" start
-            ;;
-        2)
-            print_info "Остановка сервиса..."
-            _persist_enabled 0
-            "$INIT_SCRIPT" stop
-            ;;
-        3)
-            print_info "Перезапуск сервиса..."
-            _persist_enabled 1
-            "$INIT_SCRIPT" restart
+        1|2|3)
+            case "$action" in
+                1) verb=start; enabled=1 ;;
+                2) verb=stop; enabled=0 ;;
+                3) verb=restart; enabled=1 ;;
+            esac
+            # Как в панели, отказ записи не должен менять состояние службы.
+            if set_flag ENABLED "$enabled" "$ZAPRET2_DIR/config"; then
+                "$INIT_SCRIPT" "$verb" || rc=$?
+            else
+                print_error "Не удалось сохранить настройку. Состояние службы не изменено."
+                rc=1
+            fi
             ;;
         4)
             "$INIT_SCRIPT" status
@@ -601,6 +591,7 @@ SUBMENU
     esac
 
     pause
+    return "$rc"
 }
 
 # ==============================================================================
@@ -882,7 +873,7 @@ INFO
 
     case "$sub_choice" in
         1)
-            sed -i 's/^DISABLE_CUSTOM=.*/DISABLE_CUSTOM=0/' "$zapret_config"
+            set_flag DISABLE_CUSTOM 0 "$zapret_config" || { print_error "Не удалось сохранить настройку"; pause; return 1; }
             print_warning "Скрипты custom.d ВКЛЮЧЕНЫ"
 
             if is_zapret2_running; then
@@ -904,9 +895,14 @@ INFO
             is_zapret2_running && _customd_was_running=1
             if [ "$_customd_was_running" = "1" ]; then
                 print_info "Остановка сервиса (чистый teardown custom.d)..."
-                "$INIT_SCRIPT" stop
+                "$INIT_SCRIPT" stop || { print_error "Не удалось остановить службу"; pause; return 1; }
             fi
-            sed -i 's/^DISABLE_CUSTOM=.*/DISABLE_CUSTOM=1/' "$zapret_config"
+            if ! set_flag DISABLE_CUSTOM 1 "$zapret_config"; then
+                print_error "Не удалось сохранить настройку"
+                if [ "$_customd_was_running" = 1 ]; then "$INIT_SCRIPT" start || print_error "Не удалось вернуть службу"; fi
+                pause
+                return 1
+            fi
             print_success "Скрипты custom.d ОТКЛЮЧЕНЫ"
             if [ "$_customd_was_running" = "1" ]; then
                 print_info "Запуск сервиса..."
@@ -1034,7 +1030,7 @@ SUBMENU
 
     _policy_set_and_restart() {
         local key="$1" val="$2"
-        set_flag "$key" "$val" "$config_file"
+        set_flag "$key" "$val" "$config_file" || return 1
         if is_zapret2_running; then
             print_info "Перезапуск сервиса..."
             "$INIT_SCRIPT" restart
@@ -1078,17 +1074,17 @@ SUBMENU
                     print_error "Слишком длинное имя (>32 символов)"; pause; return 1
                 fi
             fi
-            _policy_set_and_restart "POLICY_NAME" "$new_name"
+            _policy_set_and_restart "POLICY_NAME" "$new_name" || { print_error "Не удалось применить политику"; pause; return 1; }
             print_success "Имя политики сохранено: ${new_name:-(пусто)}"
             pause
             ;;
         2)
-            _policy_set_and_restart "POLICY_EXCLUDE" "0"
+            _policy_set_and_restart "POLICY_EXCLUDE" "0" || { print_error "Не удалось применить политику"; pause; return 1; }
             print_success "Режим: только устройства В политике"
             pause
             ;;
         3)
-            _policy_set_and_restart "POLICY_EXCLUDE" "1"
+            _policy_set_and_restart "POLICY_EXCLUDE" "1" || { print_error "Не удалось применить политику"; pause; return 1; }
             print_success "Режим: все КРОМЕ устройств политики"
             pause
             ;;
@@ -1150,15 +1146,11 @@ SUBMENU
 
     case "$sub_choice" in
         1)
-            if grep -q '^Z2K_DYNAMIC_TTL=' "$config_file"; then
-                sed -i 's/^Z2K_DYNAMIC_TTL=.*/Z2K_DYNAMIC_TTL=1/' "$config_file"
-            else
-                echo "Z2K_DYNAMIC_TTL=1" >> "$config_file"
-            fi
+            set_flag "Z2K_DYNAMIC_TTL" 1 "$config_file" || { print_error "Не удалось сохранить настройку"; pause; return 1; }
             print_success "Динамический TTL включён"
 
             print_info "Пересоздание конфига..."
-            create_official_config "/opt/zapret2/config"
+            create_official_config "$config_file" || { print_error "Не удалось пересобрать конфигурацию"; pause; return 1; }
 
             if is_zapret2_running; then
                 print_info "Перезапуск сервиса..."
@@ -1178,15 +1170,11 @@ SUBMENU
                 return 0
             fi
 
-            if grep -q '^Z2K_DYNAMIC_TTL=' "$config_file"; then
-                sed -i 's/^Z2K_DYNAMIC_TTL=.*/Z2K_DYNAMIC_TTL=0/' "$config_file"
-            else
-                echo "Z2K_DYNAMIC_TTL=0" >> "$config_file"
-            fi
+            set_flag "Z2K_DYNAMIC_TTL" 0 "$config_file" || { print_error "Не удалось сохранить настройку"; pause; return 1; }
             print_success "Динамический TTL выключен"
 
             print_info "Пересоздание конфига..."
-            create_official_config "/opt/zapret2/config"
+            create_official_config "$config_file" || { print_error "Не удалось пересобрать конфигурацию"; pause; return 1; }
 
             if is_zapret2_running; then
                 print_info "Перезапуск сервиса..."
@@ -1259,14 +1247,10 @@ SUBMENU
 
     case "$_ahl_choice" in
         1)
-            if grep -q '^Z2K_AUTOHOSTLIST=' "$config_file"; then
-                sed -i 's/^Z2K_AUTOHOSTLIST=.*/Z2K_AUTOHOSTLIST=1/' "$config_file"
-            else
-                echo "Z2K_AUTOHOSTLIST=1" >> "$config_file"
-            fi
+            set_flag "Z2K_AUTOHOSTLIST" 1 "$config_file" || { print_error "Не удалось сохранить настройку"; pause; return 1; }
             print_success "Автохостлист включён"
             print_info "Пересоздание конфига (MODE_FILTER -> autohostlist)..."
-            create_official_config "/opt/zapret2/config"
+            create_official_config "$config_file" || { print_error "Не удалось пересобрать конфигурацию"; pause; return 1; }
             if is_zapret2_running; then
                 print_info "Перезапуск сервиса..."
                 "$INIT_SCRIPT" restart
@@ -1274,14 +1258,10 @@ SUBMENU
             pause
             ;;
         2)
-            if grep -q '^Z2K_AUTOHOSTLIST=' "$config_file"; then
-                sed -i 's/^Z2K_AUTOHOSTLIST=.*/Z2K_AUTOHOSTLIST=0/' "$config_file"
-            else
-                echo "Z2K_AUTOHOSTLIST=0" >> "$config_file"
-            fi
+            set_flag "Z2K_AUTOHOSTLIST" 0 "$config_file" || { print_error "Не удалось сохранить настройку"; pause; return 1; }
             print_success "Автохостлист выключен"
             print_info "Пересоздание конфига (MODE_FILTER -> hostlist)..."
-            create_official_config "/opt/zapret2/config"
+            create_official_config "$config_file" || { print_error "Не удалось пересобрать конфигурацию"; pause; return 1; }
             if is_zapret2_running; then
                 print_info "Перезапуск сервиса..."
                 "$INIT_SCRIPT" restart
@@ -1463,9 +1443,7 @@ SUBMENU
                 # Clear user-disabled flag before calling S98tg-tunnel; its
                 # start path intentionally refuses to run while the flag is 1.
                 if [ -f "${ZAPRET2_DIR}/config" ]; then
-                    if grep -q '^TG_PROXY_USER_DISABLED=' "${ZAPRET2_DIR}/config"; then
-                        sed -i 's/^TG_PROXY_USER_DISABLED=.*/TG_PROXY_USER_DISABLED=0/' "${ZAPRET2_DIR}/config"
-                    fi
+                    set_flag TG_PROXY_USER_DISABLED 0 "$ZAPRET2_DIR/config" || { print_error "Не удалось сохранить настройку"; pause; continue; }
                 fi
 
                 # Start through init when available so boot/runtime behavior
@@ -1519,11 +1497,7 @@ SUBMENU
                 # killing the process so the watchdog (cron, every minute)
                 # sees the flag and won't resurrect the daemon in 3 min.
                 if [ -f "${ZAPRET2_DIR}/config" ]; then
-                    if grep -q '^TG_PROXY_USER_DISABLED=' "${ZAPRET2_DIR}/config"; then
-                        sed -i 's/^TG_PROXY_USER_DISABLED=.*/TG_PROXY_USER_DISABLED=1/' "${ZAPRET2_DIR}/config"
-                    else
-                        echo "TG_PROXY_USER_DISABLED=1" >> "${ZAPRET2_DIR}/config"
-                    fi
+                    set_flag TG_PROXY_USER_DISABLED 1 "$ZAPRET2_DIR/config" || { print_error "Не удалось сохранить настройку"; pause; continue; }
                 fi
                 if [ -x "/opt/etc/init.d/S98tg-tunnel" ]; then
                     /opt/etc/init.d/S98tg-tunnel stop >/dev/null 2>&1

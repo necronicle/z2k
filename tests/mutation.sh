@@ -182,7 +182,8 @@ printf '\n=== Shell mutants (z2k-warp.sh) ===\n'
 
 # A mutant is only meaningful if the unmodified fixture passes. Copy the
 # destination parser and policy hook too; missing dependencies are not kills.
-mkdir -p "$WORK/sh-base/files/ndm" "$WORK/sh-base/tests"
+mkdir -p "$WORK/sh-base/files/ndm" "$WORK/sh-base/tests" "$WORK/sh-base/lib"
+cp "$ROOT/lib/utils.sh" "$WORK/sh-base/lib/"
 cp "$ROOT/files/z2k-warp.sh" "$ROOT/files/z2k-warp-list-filter.awk" "$WORK/sh-base/files/"
 cp "$ROOT/files/ndm/93-z2k-warp.sh" "$WORK/sh-base/files/ndm/"
 cp "$ROOT/tests/test_warp_script.sh" "$ROOT/tests/test_warp_scope.sh" "$ROOT/tests/warp_scope_test.py" "$WORK/sh-base/tests/"
@@ -197,7 +198,7 @@ done
 
 # Fail-open: мёртвый туннель обязан отпустить трафик напрямую, а не держать его в чёрной дыре.
 sh_mutant "fail-open removed (dead tunnel keeps the route)" \
-    '        warp_pbr_down            # fail open: напрямую лучше, чем в чёрную дыру' \
+    '        warp_pbr_down || return 1' \
     '        warp_pbr_up'
 
 # Маршрут — только на доказанно живой туннель.
@@ -214,8 +215,8 @@ sh_mutant "remove burns the device key" \
 
 # Без движка флаг обязан откатиться, иначе панель врёт «включено».
 sh_mutant "enable without engine leaves the flag on" \
-    '    [ -x "$WARP_BIN" ] || { _wlog "движок не установлен — нажмите «Установить»"; warp_set_flag 0; warp_op_unlock; warp_op_end; return 1; }' \
-    '    [ -x "$WARP_BIN" ] || { _wlog "движок не установлен — нажмите «Установить»"; warp_op_unlock; warp_op_end; return 1; }'
+    '        [ "$1" != enable ] || warp_set_flag 0' \
+    '        :'
 
 # --set-mark затирает mark-word Keenetic; форма с маской — не косметика.
 sh_mutant "MARK regresses to --set-mark (clobbers the mark word)" \
@@ -239,10 +240,8 @@ sh_mutant "all-traffic MARK regresses to --set-mark" \
 
 # Selfheal при выключенном режиме — no-op, иначе реген воскрешает выключенную функцию.
 sh_mutant "selfheal runs with the mode off" \
-    'warp_selfheal() {
-    [ "$(warp_flag)" = "1" ] || return 0' \
-    'warp_selfheal() {
-    true'
+    '    if [ "$(warp_flag)" != 1 ] && [ ! -f "$WARP_DISABLE_PENDING" ]; then return 0; fi' \
+    '    if [ "$(warp_flag)" != 1 ] && [ ! -f "$WARP_DISABLE_PENDING" ]; then warp_selfheal_apply 0; return $?; fi'
 
 # Установка — это бинарь и ключ, и только. Демон стартует по тумблеру.
 sh_mutant "install starts the daemon" \

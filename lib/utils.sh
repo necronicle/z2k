@@ -456,69 +456,162 @@ set_flag() {
     # вид завязаны проверки вида `grep -q "^ENABLED=1"` в files/000-zapret2.sh и
     # z2k-nfqueue-selfheal.sh. Один ключ не должен выглядеть в конфиге
     # по-разному в зависимости от того, кто его последним трогал.
-    local _val _esc
+    local _val
     case "$val" in
         ''|*[!A-Za-z0-9_.-]*) _val="'$(printf '%s' "$val" | sed "s/'/'\\\\''/g")'" ;;
         *) _val="$val" ;;
     esac
-    # Второй слой — для sed: разделитель здесь слэш, & в замене означает «весь
-    # совпавший текст», а обратный слэш мог прийти из экранирования апострофа.
-    _esc=$(printf '%s' "$_val" | sed 's/[&/\\]/\\&/g')
+    z2k_with_config_lock "$file" _z2k_write_flag "$key" "$_val" "$file"
+}
 
-    # ЗАМОК ВОКРУГ ЧТЕНИЯ-ИЗМЕНЕНИЯ-ЗАПИСИ.
-    #
-    # Ниже grep решает, править существующую строку или дописать новую, а sed -i
-    # переписывает файл целиком. Между этими шагами другой процесс успевает
-    # сделать ровно то же самое, и его правка исчезает: sed -i на BusyBox пишет
-    # временный файл и переименовывает его поверх, то есть побеждает тот, кто
-    # закончил вторым, а первый флаг возвращается к прежнему значению.
-    #
-    # Это не редкость. В конфиг через set_flag пишут больше десятка тумблеров
-    # вебпанели, меню и сам планировщик; человек щёлкает переключатели подряд,
-    # каждый уходит отдельным CGI-запросом, и один из них откатывается сам собой
-    # через секунду. Списки в панели от этого уже защищены (_list_lock в
-    # webpanel/cgi/actions.sh), а главный конфиг — единственное, что писалось
-    # без всякой защиты вообще.
-    #
-    # Чиним здесь, а не в четырнадцати вызовах: set_flag — единственная дверь к
-    # этой записи, и замок в ней закрывает заодно меню, которое к _list_lock
-    # доступа не имеет.
-    #
-    # Имя замка НАМЕРЕННО отличается от того, что берёт _list_lock: если когда-
-    # нибудь вызывающий возьмёт список под замок и внутри позовёт set_flag на тот
-    # же путь, одинаковое имя дало бы взаимную блокировку намертво, а разное —
-    # просто два независимых замка.
-    local _lk="${file}.z2k-flaglock" _n=0
-    while ! mkdir "$_lk" 2>/dev/null; do
-        # Держатель мог уйти вместе с убитым CGI. Замок старше минуты — битый:
-        # критическая секция здесь это единицы миллисекунд.
-        if [ -n "$(find "$_lk" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then
-            rmdir "$_lk" 2>/dev/null
-            continue
-        fi
-        _n=$((_n + 1))
-        if [ "$_n" -gt 100 ]; then
-            echo "config busy: $file" >&2
-            return 1
-        fi
-        usleep 20000 2>/dev/null || sleep 1
-    done
+# Один замок на флаги, стратегии и пересборку. Время запуска отличает
+# владельца от нового процесса, которому ядро выдало тот же PID.
+_z2k_lock_proc_stat() {
+    local _stat IFS=' '
+    [ -r "/proc/$1/stat" ] && IFS= read -r _stat 2>/dev/null < "/proc/$1/stat" || return 1
+    _lock_pid=${_stat%% *}
+    # Имя в скобках может содержать пробелы и закрывающие скобки.
+    # shellcheck disable=SC2086
+    set -- ${_stat##*) }
+    [ "$#" -ge 20 ] || return 1
+    _lock_state=$1
+    _lock_start=${20}
+}
 
-    if grep -q "^${key}=" "$file"; then
-        # BSD sed (macOS tests) requires a backup suffix after -i; GNU and
-        # BusyBox accept the same form. The lock above makes this sidecar safe.
-        local _bak="$file.z2k-backup.$$"
-        sed -i.z2k-backup.$$ "s/^${key}=.*/${key}=${_esc}/" "$file" || {
-            rm -f "$_bak"
-            rmdir "$_lk" 2>/dev/null
-            return 1
-        }
-        rm -f "$_bak"
-    else
-        printf '%s=%s\n' "$key" "$_val" >> "$file"
+_z2k_lock_identity() {
+    local _identity_file
+    # В ash и dash $$ остаётся PID родителя даже внутри ( ... ).
+    _z2k_lock_proc_stat self && return 0
+    # Для стендов без procfs читаем PPID дочерней оболочки напрямую.
+    # Подстановка команды дала бы PID подстановки, а не вызывающего процесса.
+    _identity_file=$(mktemp "${TMPDIR:-/tmp}/z2k-lock-pid.XXXXXX") || return 1
+    sh -c 'printf "%s\n" "${PPID:-}"' > "$_identity_file"
+    IFS= read -r _lock_pid < "$_identity_file"
+    rm -f "$_identity_file"
+    _lock_start=0
+    [ -n "$_lock_pid" ]
+}
+
+_z2k_lock_owner_alive() {
+    local _owner="$1" _pid="${1%%.*}" _lock_pid _lock_start _lock_state
+    case "$_pid" in ''|0|*[!0-9]*) return 1 ;; esac
+    if _z2k_lock_proc_stat "$_pid"; then
+        case "$_lock_state" in Z|X) return 1 ;; esac
+        case "$_owner" in "$_pid"|"$_pid.0"|"$_pid.$_lock_start") return 0 ;; esac
+        return 1
     fi
-    _sf_rc=$?
-    rmdir "$_lk" 2>/dev/null
+    kill -0 "$_pid" 2>/dev/null
+}
+
+_z2k_legacy_strategy_busy() {
+    local _legacy="${STRATEGY_CONFIG_LOCK:-/tmp/z2k-strategy-config.lock}" _pid
+    [ "$1" = "$ZAPRET2_DIR/config" ] || [ "$1" = "${CONFIG_FILE:-}" ] || return 1
+    [ -d "$_legacy" ] || return 1
+    if [ -s "$_legacy/pid" ] && IFS= read -r _pid < "$_legacy/pid"; then
+        case "$_pid" in ''|0|*[!0-9]*) ;; *) _z2k_lock_owner_alive "$_pid"; return $? ;; esac
+    fi
+    # Старая версия могла ещё не записать pid. У неё имя pid переиспользуется,
+    # поэтому по прочитанному PID нельзя безопасно удалять весь каталог.
+    [ -z "$(find "$_legacy" -maxdepth 0 -mmin +5 2>/dev/null)" ] && [ -d "$_legacy" ]
+}
+
+_z2k_config_lock_remove_owner() {
+    rmdir "$1" 2>/dev/null && rmdir "${1%/*}" 2>/dev/null || :
+}
+
+# Обработчик со своим EXIT может захватить замок напрямую и освободить его
+# после отката. Захват, изменения и release выполняются в одной оболочке.
+z2k_config_lock_acquire() {
+    local _target="$1" _dir="$1.z2k-flaglock" _n=0 _owner _own _other
+    local _lock_pid _lock_start _lock_state
+    _z2k_lock_identity || return 1
+    _own="$_dir/$_lock_pid.$_lock_start"
+    while [ "$_n" -lt 100 ]; do
+        if mkdir "$_dir" 2>/dev/null; then
+            if mkdir "$_own" 2>/dev/null; then
+                # Пустой каталог мог быть убран между двумя mkdir. Писать
+                # разрешено только после проверки зарегистрированных владельцев.
+                _other=0
+                for _owner in "$_dir"/*; do
+                    [ "$_owner" = "$_own" ] || _other=1
+                done
+                if [ "$_other" = 0 ] && ! _z2k_legacy_strategy_busy "$_target"; then
+                    _z2k_config_lock_owner="$_own"
+                    return 0
+                fi
+                _z2k_config_lock_remove_owner "$_own"
+                [ "$_other" = 1 ] || break
+            fi
+        else
+            for _owner in "$_dir"/[0-9]*; do
+                [ -d "$_owner" ] || continue
+                case "${_owner##*/}" in *[!0-9.]*|*.*.*|*.) continue ;; esac
+                _z2k_lock_owner_alive "${_owner##*/}" || rmdir "$_owner" 2>/dev/null || :
+            done
+            # rmdir не снимет замок, пока в нём есть маркер живого владельца.
+            if rmdir "$_dir" 2>/dev/null; then continue; fi
+        fi
+        if usleep 20000 2>/dev/null; then
+            _n=$((_n + 1))
+        else
+            sleep 1
+            _n=$((_n + 10))
+        fi
+    done
+    echo "config busy: $_target" >&2
+    return 1
+}
+
+_z2k_config_lock_owned() {
+    local _lock_pid _lock_start _lock_state
+    [ -n "${_z2k_config_lock_owner:-}" ] && _z2k_lock_identity &&
+        [ "${_z2k_config_lock_owner##*/}" = "$_lock_pid.$_lock_start" ] &&
+        [ -d "$_z2k_config_lock_owner" ]
+}
+
+z2k_config_lock_release() {
+    if _z2k_config_lock_owned; then
+        _z2k_config_lock_remove_owner "$_z2k_config_lock_owner"
+        _z2k_config_lock_owner=
+    fi
+}
+
+z2k_with_config_lock() {
+    local _target="$1"
+    shift
+    # Вложенный вызов из той же оболочки уже защищён. Подоболочка или
+    # отдельный CGI не получают права записи из унаследованных переменных.
+    if [ -n "${_z2k_config_lock_owner:-}" ] &&
+       [ "${_z2k_config_lock_owner%/*}" = "$_target.z2k-flaglock" ] && _z2k_config_lock_owned; then
+        "$@"
+    else
+        (
+            local _z2k_config_lock_owner=''
+            trap z2k_config_lock_release EXIT
+            trap 'exit 1' HUP INT TERM
+            z2k_config_lock_acquire "$_target" || exit 1
+            "$@"
+        )
+    fi
+}
+
+_z2k_write_flag() {
+    local key="$1" _val="$2" file="$3" _tmp _sf_rc
+    # При отсутствии LF дописывание через >> склеивало две настройки.
+    # ENVIRON сохраняет обратные слэши буквально, в отличие от awk -v.
+    _sf_rc=1
+    if _tmp=$(mktemp "$file.flag.XXXXXX"); then
+        if cp -p "$file" "$_tmp" && LC_ALL=C Z2K_FLAG_VALUE="$_val" awk -v key="$key" '
+            BEGIN { replacement=key "=" ENVIRON["Z2K_FLAG_VALUE"] }
+            index($0,key "=")==1 { print replacement; found=1; next }
+            { print }
+            END { if(!found) print replacement }
+        ' "$file" > "$_tmp" && mv -f "$_tmp" "$file"; then
+            _sf_rc=0
+        else
+            rm -f "$_tmp"
+        fi
+    fi
     return $_sf_rc
 }
 

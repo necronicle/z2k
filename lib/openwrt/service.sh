@@ -3,6 +3,16 @@ USE_PROCD=1
 START=96
 STOP=11
 Z=/opt/zapret2
+# rc.common выполняет команду после подключения этого файла. Берём
+# замок до procd и держим его до проверки очереди и подтверждения списков.
+if [ "${Z2K_OW_SERVICE_LOCKED:-0}" != 1 ]; then
+    case "$action" in
+        start|boot|stop|restart|reload|shutdown|trace)
+            . "$Z/lib/openwrt/env.sh"
+            ow_with_service_lock ow_service_manage "$action" "$@"
+            exit $? ;;
+    esac
+fi
 start_service() {
     # rc.common вызывает procd_close_service даже после return 1. Выйти
     # из init-скрипта до отправки пустого описания службы в procd.

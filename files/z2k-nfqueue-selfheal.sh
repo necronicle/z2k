@@ -126,7 +126,9 @@ daemon_watchdog() {
     fi
     printf '%s' "$now" > "$WD_LAST" 2>/dev/null
     log "движок мёртв: $reason — перезапускаю службу"
-    "$INIT_SCRIPT" restart >/dev/null 2>&1
+    # Pass the observed PID: init checks it again under the stop lock.
+    Z2K_WATCHDOG_PIDFILE="$pidfile" Z2K_WATCHDOG_PID="$pid" \
+        "$INIT_SCRIPT" restart >/dev/null 2>&1
     return 0
 }
 daemon_watchdog && exit 0
@@ -155,15 +157,27 @@ is_nfqws2_running || exit 0
 # вернёт 1 БЕЗ регена: по исходникам ядра Keenetic (nf_conntrack_core.c,
 # fast_bind_reached) при fastnat=1 поток после 6 пакетов в обе стороны уходит
 # мимо всех mangle-хуков, NFQUEUE его больше не видит, ротатор слепнет.
-# Только чтение и запись одного sysctl, без start_fw и без замка.
+# Тик мог увидеть живой nfqws2, заснуть до конца stop и выключить уже
+# восстановленный FastNAT. Только при необходимости записи берём тот же
+# замок, что и init, и заново проверяем процесс. Занято — ждём новый тик.
 NF_SYSCTL_DIR="${NF_SYSCTL_DIR:-/proc/sys/net/netfilter}"
+fastnat_write() (
+    local lock="${Z2K_CONNTRACK_STATE:-/var/run/z2k-conntrack.original}.lock"
+    mkdir "$lock" 2>/dev/null || exit 0
+    mkdir "$lock/$$" 2>/dev/null || exit 0
+    trap 'rmdir "$lock/$$" "$lock" 2>/dev/null || :' EXIT
+    set -- "$lock"/[0-9]*
+    [ "$#" = 1 ] && [ "$1" = "$lock/$$" ] || exit 0
+    [ "$(cfg_val ENABLED)" = 1 ] && is_nfqws2_running || exit 0
+    echo 0 > "$NF_SYSCTL_DIR/$_k" 2>/dev/null && log "$_k был '$_v' -> 0 (возвращён без регена)"
+)
 fastnat_reassert() {
     local _k _v
     for _k in nf_conntrack_fastnat nf_conntrack_fastnat_xfrm; do
         [ -w "$NF_SYSCTL_DIR/$_k" ] || continue
         _v="$(cat "$NF_SYSCTL_DIR/$_k" 2>/dev/null)"
         [ "$_v" = "0" ] && continue
-        echo 0 > "$NF_SYSCTL_DIR/$_k" 2>/dev/null && log "$_k был '$_v' -> 0 (возвращён без регена)"
+        fastnat_write
     done
     return 0
 }
@@ -343,6 +357,7 @@ fi
 
 # Mutex: atomic mkdir. Busy == the hook (or a prior tick) is already re-applying.
 mkdir "$RESTART_FW_LOCK" 2>/dev/null || exit 0
+is_nfqws2_running || { rmdir "$RESTART_FW_LOCK"; exit 0; }
 [ "$now" -gt 0 ] && echo "$now" > "$RESTART_FW_LAST" 2>/dev/null
 
 # Recover with the ADD-ONLY start_fw, NOT the heavyweight restart_fw.

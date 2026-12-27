@@ -27,8 +27,13 @@ SB=$(mktemp -d) || exit 1
 trap 'rm -rf "$SB"' EXIT INT TERM
 
 mkdir -p "$SB/stub" "$SB/zd" "$SB/log"
-for c in ipset ip iptables ip6tables; do
+cp "$ROOT/files/z2k-warp-list-filter.awk" "$SB/zd/"
+for c in ipset ip; do
     printf '#!/bin/sh\nexit 0\n' > "$SB/stub/$c"; chmod +x "$SB/stub/$c"
+done
+for c in iptables ip6tables; do
+    printf '#!/bin/sh\ncase "$*" in *" -C "*) exit 1 ;; esac\nexit 0\n' > "$SB/stub/$c"
+    chmod +x "$SB/stub/$c"
 done
 printf 'GAME_WARP_ENABLED=1\n' > "$SB/zd/config"
 
@@ -64,6 +69,7 @@ run_selfheal() {
     ZAPRET2_DIR="$SB/zd" CONFIG_FILE="$SB/zd/config" \
     WARP_BIN="$SB/warpd" WARP_INIT="$SB/init" \
     WARP_DEVICE="$SB/device.json" WARP_STATUS="$SB/status.json" \
+    WARP_DOMAINS="$SB/domains.v1" WARP_DOMAINS_EXCL="$SB/domains-excl.v1" \
     WARP_LOG="$SB/log/warpd.log" WARP_REG_STAMP="$SB/reg.stamp" \
     WARP_REG_RETRY="${3:-600}" \
     WARP_LISTS_DIR="$SB/zd/lists/warp" \

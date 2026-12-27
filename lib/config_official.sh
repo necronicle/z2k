@@ -2091,6 +2091,11 @@ z2k_prior_toggle_default() {
 # The .done ledger is also the inventory for subsequent versions. New entries
 # absent from that inventory are OFF, irrespective of their fresh defaults.
 z2k_migrate_toggle_values() {
+    [ -f "$1" ] || return 0
+    _z2k_edit_config "$1" _z2k_migrate_toggle_values "${2:-}"
+}
+
+_z2k_migrate_toggle_values() {
     local cfg="$1" state="${2:-$(dirname "$1")/state}"
     local marker="$state/toggle-values-v1.done" tmp key def off value prior reply_generation=-1 reply_default=1 reply_key tag
     [ -f "$cfg" ] || return 0
@@ -2193,6 +2198,23 @@ Z2K_REGISTRY
 }
 
 create_official_config() {
+    local target="${1:-/opt/zapret2/config}"
+    mkdir -p "$(dirname "$target")" || return 1
+    _z2k_edit_config "$target" _z2k_generate_config
+}
+
+_z2k_edit_config() {
+    local target="$1" edit="$2"
+    shift 2
+    # При обновлении из старой установки генератор может приехать раньше utils.
+    if command -v z2k_with_config_lock >/dev/null 2>&1; then
+        z2k_with_config_lock "$target" "$edit" "$target" "$@"
+    else
+        ( "$edit" "$target" "$@" )
+    fi
+}
+
+_z2k_generate_config() {
     # $1 - путь к config файлу (обычно /opt/zapret2/config)
 
     local config_file="${1:-/opt/zapret2/config}"
@@ -2204,9 +2226,6 @@ create_official_config() {
     fi
 
     print_info "Создание официального config файла: $config_file"
-
-    # Создать директорию если не существует
-    mkdir -p "$(dirname "$config_file")"
 
     # Генерировать NFQWS2_OPT. `$(...)` съедает return-код функции, поэтому
     # проверяем его отдельно: порченый Strategy.txt (0xFF-мусор с мёртвого
@@ -2503,8 +2522,11 @@ create_official_config() {
     local udp_ports=443
     [ "$saved_category_voice" = 0 ] || udp_ports="443,$Z2K_VOICE_PORTS"
     local _cfg_target="$config_file"
+    local _cfg_umask
+    _cfg_umask=$(umask)
+    if [ -f "$_cfg_target" ]; then umask 077; fi
     config_file="${_cfg_target}.new.$$"
-    rm -f "$config_file"
+    rm -f "$config_file" "$config_file.keep" || return 1
 
     cat > "$config_file" <<CONFIG
 # zapret2 configuration for Keenetic
@@ -2935,6 +2957,18 @@ Z2K_REGISTRY
         fi
     fi
 
+    # Сохраняем владельца и режим исходного config, в том числе 0600 на
+    # OpenWrt. Файлы .keep созданы с закрытым режимом независимо от CGI.
+    umask "$_cfg_umask"
+    if [ -f "$_cfg_target" ]; then
+        if ! cp -p "$_cfg_target" "$config_file.keep" ||
+           ! cat "$config_file" > "$config_file.keep" ||
+           ! mv -f "$config_file.keep" "$config_file"; then
+            rm -f "$config_file.keep" "$config_file"
+            return 1
+        fi
+    fi
+
     # Подмена одним rename: на той же ФС это атомарно, и сорсящий init-скрипт
     # видит либо старый конфиг целиком, либо новый целиком, но не половину.
     if ! mv -f "$config_file" "$_cfg_target"; then
@@ -2958,6 +2992,10 @@ Z2K_REGISTRY
 # ==============================================================================
 
 update_nfqws2_opt_in_config() {
+    _z2k_edit_config "${1:-/opt/zapret2/config}" _z2k_update_options
+}
+
+_z2k_update_options() {
     # Обновляет только секцию NFQWS2_OPT в существующем config файле
     # $1 - путь к config файлу
 
@@ -2972,7 +3010,7 @@ update_nfqws2_opt_in_config() {
 
     # Создать backup. Проверяем: страховка, которая молча не создалась, хуже
     # отсутствия страховки — на неё рассчитывают дальше по цепочке.
-    if ! cp "$config_file" "${config_file}.backup.$(date +%Y%m%d_%H%M%S)"; then
+    if ! cp -p "$config_file" "${config_file}.backup.$(date +%Y%m%d_%H%M%S)"; then
         print_error "Не удалось создать резервную копию конфига — правку не делаем"
         return 1
     fi
@@ -2982,8 +3020,10 @@ update_nfqws2_opt_in_config() {
     local nfqws2_opt_section
     nfqws2_opt_section=$(generate_nfqws2_opt_from_strategies) || return 1
 
-    # Создать временный файл
-    local temp_file="${config_file}.tmp"
+    # Сохраняем владельца и режим, пока меняем секцию NFQWS2_OPT.
+    local temp_file
+    temp_file=$(mktemp "${config_file}.tmp.XXXXXX") || return 1
+    cp -p "$config_file" "$temp_file" || { rm -f "$temp_file"; return 1; }
 
     # Удалить старый NFQWS2_OPT и добавить новый
     awk '
@@ -3005,16 +3045,17 @@ update_nfqws2_opt_in_config() {
     # Добавить новый NFQWS2_OPT в конец файла (перед последней секцией)
     # Найти позицию для вставки (перед FIREWALL SETTINGS или в конец)
     #
-    # Каждый шаг проверяется. Раньше ни awk, ни оба mv статус не отдавали, и
+    # Каждый шаг проверяется. Раньше ни awk, ни mv статус не отдавали, и
     # обрыв записи (полный или умирающий NAND — прецедент с 0xFF-мусором в
     # Strategy.txt был) укладывал усечённый конфиг поверх рабочего, а функция
     # печатала «NFQWS2_OPT обновлён» и возвращала 0. Конфиг сорсится root-овым
     # init-скриптом, так что полуфайл — это не косметика.
     if grep -q "# FIREWALL SETTINGS" "$temp_file"; then
         # Вставить перед FIREWALL SETTINGS
-        if ! awk -v opt="$nfqws2_opt_section" '
+        umask 077
+        if ! Z2K_OPT_SECTION="$nfqws2_opt_section" awk '
         /# FIREWALL SETTINGS/ {
-            print opt
+            print ENVIRON["Z2K_OPT_SECTION"]
             print ""
         }
         { print }
@@ -3023,11 +3064,12 @@ update_nfqws2_opt_in_config() {
             rm -f "$temp_file" "${temp_file}.2"
             return 1
         fi
-        if ! mv "${temp_file}.2" "$temp_file"; then
+        if ! cat "${temp_file}.2" > "$temp_file"; then
             print_error "Не удалось подготовить конфиг к замене"
             rm -f "$temp_file" "${temp_file}.2"
             return 1
         fi
+        rm -f "${temp_file}.2"
     else
         # Добавить в конец
         if ! { echo "" >> "$temp_file" && echo "$nfqws2_opt_section" >> "$temp_file"; }; then

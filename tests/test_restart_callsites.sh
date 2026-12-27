@@ -569,7 +569,7 @@ cat > "$TMP/c_restart.sh" <<'EOF'
 LOG="$TMP/order.log"; : > "$LOG"
 : > "$TMP/usleep.log"
 SLEPT=
-stop()  { printf 'stop\n'  >> "$LOG"; }
+stop()  { printf 'stop\n'  >> "$LOG"; return "${STOP_RC:-0}"; }
 start() { printf 'start\n' >> "$LOG"; }
 sleep() { SLEPT="$SLEPT$1,"; }
 t0=$(date +%s); restart; rc=$?; t1=$(date +%s)
@@ -578,6 +578,10 @@ printf 'rc=%s order=%s slept=%s usleep=%s elapsed=%s\n' "$rc" \
     "$(tr '\n' ',' < "$TMP/usleep.log" 2>/dev/null)" "$((t1-t0))"
 EOF
 
+out=$(STOP_RC=1 PATH="$BIN:$PATH" sh "$TMP/c_restart.sh" 2>&1)
+[ "$(val "$out" order)" = "stop," ] && [ "$(val "$out" rc)" = 1 ] \
+    && ok "restart: failed stop does not start a second instance" \
+    || no "restart: stop failure" "stop only and rc=1" "$out"
 out=$(PATH="$BIN:$PATH" sh "$TMP/c_restart.sh" 2>&1)
 [ "$(val "$out" order)" = "stop,start," ] && ok "restart: stop then start, exactly once each" \
     || no "restart: stop then start, exactly once each" "stop,start," "$(val "$out" order)"
@@ -628,6 +632,7 @@ t() { printf '%s\n' "$1" >> "$TRACE"; }
 ENABLED=1; INIT_APPLY_FW=1
 Z2K_GVSUB_IPS="${2-}"
 load_modules()                    { t load_modules; }
+stop()                            { t stop; }
 start_fw()                        { t start_fw; }
 ensure_autohostlist_files()       { t ensure_autohostlist_files; }
 sync_autohostlist_to_rkn()        { t sync_autohostlist_to_rkn; }

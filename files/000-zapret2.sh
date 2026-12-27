@@ -131,6 +131,8 @@ nfq_rules_present() {
 
 run_start_fw() {   # $1 — метка для журнала
     local _t0 _t1 rc=0
+    # За время HOOK_SETTLE служба могла уже вернуть FastNAT и остановиться.
+    grep -q "^ENABLED=1" "$ZAPRET_CONFIG" 2>/dev/null && is_nfqws2_running || return 0
     _t0="$(date +%s 2>/dev/null || echo 0)"
     Z2K_NDM_REPAIR=1 "$INIT_SCRIPT" start_fw >/dev/null 2>&1 || rc=$?
     _t1="$(date +%s 2>/dev/null || echo 0)"

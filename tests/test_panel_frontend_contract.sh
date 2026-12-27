@@ -937,6 +937,33 @@ const SCENARIOS = {
   // готовности (до двух минут), выключить WARP было нечем. Теперь тумблер жив,
   // второе нажатие уходит на сервер сразу, а итог перебитого действия (код 3)
   // панель игнорирует — иначе он откатил бы тумблер обратно во «вкл».
+  warp_saved_not_applied: {
+    hash: "#/warp",
+    setup() {
+      ROUTER = async (p, method) => {
+        if (p === "/warp/status") return { ok: true, enabled: "1", installed: true, ready: true };
+        if (p === "/warp/games") return { ok: true, games: [{ name: "Steam", enabled: CALLS["/warp/games/toggle"] ? 1 : 0 }] };
+        if (p === "/warp/lists") return { ok: true, lists: [{ name: "custom", on: CALLS["/warp/list/toggle"] ? 1 : 0 }] };
+        if (method === "POST") return { __status: 500, ok: false, saved: true, applied: false, error: "Выбор сохранён, но WARP не применил изменения" };
+        return { ok: true };
+      };
+    },
+    async run() {
+      await sleep(80);
+      for (const [id, attr, name, path] of [["warp-games","game","Steam","games"],["warp-own-list","own","custom","lists"]]) {
+        const box = q("#" + id + ">[data-" + attr + "] input");
+        box.closest = () => ({getAttribute: () => name});
+        const before = CALLS["/warp/" + path];
+        box.checked = true;
+        box.fire("change");
+        await sleep(50);
+        check(name + " — после частичного успеха перечитан сохранённый выбор",
+          box.checked && CALLS["/warp/" + path] > before && /checkbox" checked/.test(q("#" + id).innerHTML), q("#" + id).innerHTML);
+      }
+      check("ошибка применения видна", TOASTS.some(t => t.includes("не применил")), TOASTS);
+    },
+  },
+
   warp_edge_status: {
     hash: "#/warp",
     setup() {
@@ -1291,7 +1318,7 @@ for scen in stale_apply poller_gone outage job_refused state_race state_resort_r
             toggles_status_failed toggles_left_page openwrt_toggles openwrt_warp \
             autohostlist_warn autohostlist_accept autohostlist_escape \
             autohostlist_dismiss autohostlist_off other_toggle_no_warn \
-            warp_edge_status warp_wdtt_toggle warp_interrupt_toggle warp_interrupt_transport warp_foreign_job_blocks \
+            warp_saved_not_applied warp_edge_status warp_wdtt_toggle warp_interrupt_toggle warp_interrupt_transport warp_foreign_job_blocks \
             au_hour_pick au_hour_save_failed au_hour_off panel_session_ttl unique_strategy_set; do
     out=$(run_scen "$JS" "$scen")
     printf '%s\n' "$out"

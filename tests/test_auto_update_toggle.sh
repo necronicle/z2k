@@ -248,28 +248,20 @@ ZAPRET2_DIR="$ROOT"; export ZAPRET2_DIR
 # shellcheck disable=SC1090
 . "$ACTIONS" 2>/dev/null
 
-printf 'SOMETHING=1\n' > "$CONFIG_FILE"
+cp "$HERE/lib/utils.sh" "$ROOT/lib/utils.sh" || exit 1
+printf 'SOMETHING=1' > "$CONFIG_FILE"
 toggle_auto_update 0 >/dev/null 2>&1
 [ "$(grep -c '^Z2K_AUTO_UPDATE_ENABLED=0$' "$CONFIG_FILE")" = 1 ] \
     && ok "toggle_auto_update дописывает флаг, когда его не было" \
     || no "toggle_auto_update дописывает флаг" "одна строка =0" "$(grep -c 'Z2K_AUTO_UPDATE_ENABLED' "$CONFIG_FILE")"
 
-# set_flag rewrites an existing line with `sed -i`, which BSD sed (macOS) rejects
-# without a backup suffix while GNU sed and the router's busybox accept it. The
-# assertion is real and runs in CI on Linux; locally on a Mac it would only be
-# measuring the developer's sed, so it is skipped explicitly rather than
-# weakened for everyone.
-if printf 'a\n' > "$TMP/sedprobe" && sed -i 's/a/b/' "$TMP/sedprobe" 2>/dev/null; then
-    toggle_auto_update 1 >/dev/null 2>&1
-    if [ "$(grep -c '^Z2K_AUTO_UPDATE_ENABLED=1$' "$CONFIG_FILE")" = 1 ] \
-       && [ "$(grep -c 'Z2K_AUTO_UPDATE_ENABLED' "$CONFIG_FILE")" = 1 ]; then
-        ok "повторное переключение правит строку, а не плодит дубликаты"
-    else
-        no "повторное переключение не плодит дубликаты" "ровно одна строка =1" \
-           "$(grep 'Z2K_AUTO_UPDATE_ENABLED' "$CONFIG_FILE" | tr '\n' ' ')"
-    fi
+toggle_auto_update 1 >/dev/null 2>&1
+if [ "$(grep -c '^Z2K_AUTO_UPDATE_ENABLED=1$' "$CONFIG_FILE")" = 1 ] \
+   && [ "$(grep -c 'Z2K_AUTO_UPDATE_ENABLED' "$CONFIG_FILE")" = 1 ]; then
+    ok "повторное переключение правит строку, а не плодит дубликаты"
 else
-    printf '[SKIP] повторное переключение правит строку (у этого sed нет -i без суффикса — BSD/macOS; в CI проверяется)\n'
+    no "повторное переключение не плодит дубликаты" "ровно одна строка =1" \
+       "$(grep 'Z2K_AUTO_UPDATE_ENABLED' "$CONFIG_FILE" | tr '\n' ' ')"
 fi
 
 [ "$(read_flag Z2K_AUTO_UPDATE_ENABLED "$TMP/does-not-exist" 1)" = 1 ] \

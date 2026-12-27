@@ -108,7 +108,12 @@ detach() {
     luci_detach
     for svc in "$S-scheduler" "$S-warp" "$S-rt" "$S-telegram" "$S-panel" "$S"; do
         [ -L "$svc" ] || continue
-        "$svc" stop || true
+        if [ "$svc" = "$S" ]; then
+            . "$L/env.sh"
+            ow_service_internal stop || true
+        else
+            "$svc" stop || true
+        fi
         "$svc" disable || true
     done
     links | while read -r path target; do
@@ -245,7 +250,7 @@ case "${1:-menu}" in
         echo '7 — сменить пароль панели'
         read -r action
         case "$action" in
-            1) exec "$0" status ;; 2) exec "$S" start ;; 3) exec "$S" stop ;;
+            1) exec "$0" status ;; 2) exec sh "$0" start ;; 3) exec sh "$0" stop ;;
             4) panel ;; 5) exec "$Z/z2k.sh" update ;; 6) exec "$Z/z2k.sh" uninstall ;;
             7) panel_password ;;
             *) exit 0 ;;

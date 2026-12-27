@@ -50,6 +50,9 @@ PATS=$(grep -oE '/opt/(etc|sbin|bin|var)/[A-Za-z0-9_.*/-]+' "$CLEAN" | sort -u)
 
 _missing=""
 _checked=0
+# На роутере уже есть логи. Не раскрываем /opt/var/log/z2k-* в их
+# имена до case, иначе результат зависит от состояния машины и соседних тестов.
+set -f
 for p in $PATHS; do
     case " $KEEP " in *" $p "*) continue ;; esac
     # Каталоги состояния проверяем по самому каталогу: удаление /opt/etc/z2k
@@ -67,6 +70,7 @@ for p in $PATHS; do
     [ "$_hit" = 1 ] || _missing="$_missing $p"
 done
 
+set +f
 if [ -n "$_missing" ]; then
     no "зачистка покрывает все наши пути вне дерева"
     printf '       не удаляются:\n'

@@ -41,6 +41,7 @@ UTILS="$HERE/lib/utils.sh"
 [ -f "$ACTIONS" ] || { printf '[FAIL] missing %s\n' "$ACTIONS"; exit 1; }
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/wpafix.XXXXXX") || exit 1
+export STRATEGY_CONFIG_LOCK="$TMP/strategy.lock"
 # Мусор в НАСТОЯЩЕМ /tmp: пути job_log и теней зашиты в обработчиках, подменить
 # их нечем, поэтому имена уникальны и снимаются здесь же.
 ORPH="/tmp/z2k-strat-shadow.wpafixold$$"
@@ -117,25 +118,8 @@ exit 0
 ENGINE
 chmod +x "$ZD/nfq2/nfqws2"
 
-# utils.sh-заглушка повторяет ключевое свойство настоящей: присваивание путей
-# УСЛОВНОЕ (${VAR:-умолчание}).
-#
-# Раньше заглушка присваивала безусловно, а тест проверял, что обработчик
-# сохраняет и возвращает пути вокруг сорсинга. Это закрепляло не свойство, а
-# КОСТЫЛЬ: утилиты затирали чужие значения, панель их восстанавливала. Причину
-# устранили в самом lib/utils.sh (2026-08-08), костыль убран, и заглушка обязана
-# отражать новый контракт — иначе тест продолжал бы сторожить исчезнувший код.
-#
-# Проверяемое свойство осталось прежним и проверяется тем же результатом: если
-# env-override не переживёт подключение, генерация уедет на /opt/zapret2, и это
-# сразу видно по тому, ЧТО получил движок.
-cat > "$ZD/lib/utils.sh" <<'STUBU'
-ZAPRET2_DIR="${ZAPRET2_DIR:-/opt/zapret2}"
-CONFIG_DIR="${CONFIG_DIR:-/opt/etc/zapret2}"
-LISTS_DIR="${LISTS_DIR:-${ZAPRET2_DIR}/lists}"
-INIT_SCRIPT="${INIT_SCRIPT:-/opt/etc/init.d/S99zapret2}"
-export ZAPRET2_DIR CONFIG_DIR LISTS_DIR INIT_SCRIPT
-STUBU
+# Используем реальные замки и проверяем, что utils.sh сохраняет пути стенда.
+cp "$UTILS" "$ZD/lib/utils.sh"
 
 # Генератор-заглушка: собирает опции из пользовательской строки пула (или из
 # «штатной», если её нет) И дочитывает флаг из config — так видно, что проверка
@@ -380,6 +364,42 @@ act 'toggle_customd 1' >/dev/null 2>&1 && _rc=0 || _rc=1
 [ "$(act "read_flag DISABLE_CUSTOM '$ZD/config'")" = "0" ] \
     && ok "флаг вернулся в 0" || no "флаг вернулся в 0" "0" "$(act "read_flag DISABLE_CUSTOM '$ZD/config'")"
 
+if act 'is_running() { return 0; }; svc_restart() { return 1; }; toggle_customd 1' >/dev/null 2>&1; then
+    no "ошибка рестарта custom.d" "отказ" "успех"
+else
+    ok "отказ перезапуска виден в результате переключения custom.d"
+fi
+if act 'is_running() { return 1; }; regenerate_config() { return 1; }; toggle_dynamic_ttl 0' >/dev/null 2>&1; then
+    no "ошибка генерации TTL" "отказ" "успех"
+else
+    ok "выключенная служба не маскирует отказ генерации TTL"
+fi
+
+# В p-89.22 rc.common сообщает об отказе nft и о таймауте NFQUEUE.
+# Пропуск рестарта на выключенной службе не должен маскировать отказ живой.
+cat > "$TMP/ow-init" <<'OW'
+#!/bin/sh
+case "$1" in
+    running) [ "$2" = engine ] ;;
+    stop) exit 0 ;;
+    restart|start) echo "queue: kmod-nft-queue" >&2; exit 1 ;;
+    *) exit 2 ;;
+esac
+OW
+chmod +x "$TMP/ow-init"
+for _toggle in 'toggle_dynamic_ttl 1' 'toggle_customd 0'; do
+    _msg=$(act 'Z2K_PLATFORM=openwrt; INIT_SCRIPT="$TMP/ow-init"
+        ow_queue_ready() { return 0; }
+        ow_with_service_lock() ( OW_SERVICE_LOCK_HELD=1; "$@" )
+        ow_service_internal() { "$INIT_SCRIPT" "$@"; }
+        '"$_toggle" 2>&1) && _rc=0 || _rc=$?
+    if [ "$_rc" != 0 ] && printf '%s' "$_msg" | grep -qF 'kmod-nft-queue'; then
+        ok "OpenWrt: $_toggle передаёт ошибку запуска и подсказку про очередь"
+    else
+        no "OpenWrt: $_toggle" "отказ с диагностикой" "rc=$_rc $_msg"
+    fi
+done
+
 # ===========================================================================
 printf '\n--- 5. подмена файла: режим, владелец, конкуренция ---\n'
 # ===========================================================================
@@ -511,7 +531,11 @@ esac
 printf '\n--- 8. имя политики доступа ---\n'
 # ===========================================================================
 POLCFG="$TMP/policy.conf"
-ACT_ENV="CONFIG_FILE='$POLCFG'; ZAPRET2_DIR='$TMP/nolib'"
+# Имя проверяется на стадии записи, генератор для этой фикстуры оставляет
+# корректный файл как есть. Отказ генератора проверяем отдельно ниже.
+mkdir -p "$TMP/policy/lib"
+printf '%s\n' 'create_official_config() { sh -n "$1"; }' > "$TMP/policy/lib/config_official.sh"
+ACT_ENV="CONFIG_FILE='$POLCFG'; ZAPRET2_DIR='$TMP/policy'"
 
 printf 'ENABLED=1\n' > "$POLCFG"
 PNAME="O'Brien"; export PNAME
@@ -545,6 +569,11 @@ PNAME="ааааааааааааааааааааааааааааааааа"; expo
 act 'policy_save "$PNAME" 0' >/dev/null 2>&1 && _rc=0 || _rc=1
 [ "$_rc" = 1 ] && ok "имя из 33 символов по-прежнему отвергается" \
                || no "имя из 33 символов отвергается" "rc=1" "rc=$_rc"
+if act 'regenerate_config() { return 1; }; policy_save "Home" 0' >/dev/null 2>&1; then
+    no "ошибка генерации политики" "отказ" "успех"
+else
+    ok "отказ генерации политики возвращает ошибку"
+fi
 unset PNAME
 ACT_ENV=""
 

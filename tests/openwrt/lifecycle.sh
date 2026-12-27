@@ -265,6 +265,12 @@ rm -f /tmp/z2k-gv-ips.txt
 job service/start
 queued || fail 'panel finished before NFQUEUE was ready'
 [ -s /tmp/z2k-gv-ips.txt ]
+# Проверяем именно применение списков без внешней сети.
+apply_lists() (
+    Z2K_UL_SOURCE_ONLY=1
+    . "$z/z2k-update-lists.sh"
+    restart_for_updated_lists "$1"
+)
 step "panel reports failed nft transaction"
 mv /usr/sbin/nft /usr/sbin/nft.real
 cat >/usr/sbin/nft <<'EOF'
@@ -276,6 +282,24 @@ fi
 exec /usr/sbin/nft.real "$@"
 EOF
 chmod +x /usr/sbin/nft
+pending="$z/.update-lists-restart-pending"
+if apply_lists 1; then fail 'list reload ignored nft failure'; fi
+[ -d "$pending" ] || fail 'missing retry after failed list reload'
+mv /usr/sbin/nft /tmp/nft-reject
+mv /usr/sbin/nft.real /usr/sbin/nft
+z2k start
+queued
+z2k stop
+apply_lists 0
+absent queued
+absent /etc/init.d/z2k running engine
+[ ! -d "$pending" ] || fail 'CLI stop left a pending restart'
+grep -qx ENABLED=0 "$z/config"
+z2k start
+step "published lists, real ETag responses and engine PID"
+sh /fixture/list-reload.sh
+mv /usr/sbin/nft /usr/sbin/nft.real
+mv /tmp/nft-reject /usr/sbin/nft
 reject_job 'queue: Could not process rule' toggle/dynamic-ttl value=0
 wait_for absent queued
 reject_job 'queue: Could not process rule' service/start
@@ -300,6 +324,123 @@ job service/start
 queued
 job service/restart
 status_is active || fail 'panel reported a premature restart'
+step "list reload after panel stop and CLI start"
+job service/stop
+z2k start
+grep -qx ENABLED=1 "$z/config"
+queued
+before_pid=$(pidof nfqws2)
+apply_lists 1
+queued
+[ "$(pidof nfqws2)" != "$before_pid" ] || fail 'list reload skipped after CLI start'
+step "interrupted list update before restart"
+publish_test_list() (
+    Z2K_UL_SOURCE_ONLY=1
+    . "$z/z2k-update-lists.sh"
+    candidate=$(mktemp "$z/lists/.test-list.XXXXXX")
+    printf '%s\n' "$1" > "$candidate"
+    publish_updated_list "$candidate" "$z/lists/.test-list"
+)
+before_pid=$(pidof nfqws2)
+publish_test_list first
+apply_lists 0
+queued || fail 'queue unavailable after publishing lists'
+[ "$(pidof nfqws2)" != "$before_pid" ] || fail 'no restart after interrupted publication'
+publish_test_list second
+z2k stop
+apply_lists 0
+wait_for absent queued
+absent /etc/init.d/z2k running engine
+absent nft list table inet z2k
+rm "$z/lists/.test-list"
+z2k start
+queued
+step "TCP16 killed during config validation, stop while the validator is still alive"
+# Пустая проба отключает механизм. Комментарий заставляет пройти пересборку
+# независимо от исходного состояния тестового роутера.
+echo '# --lua-desync=z2k_sni_fake' >> "$z/config"
+mv "$z/z2k-config-validator.sh" /tmp/validator.orig
+cat > "$z/z2k-config-validator.sh" <<'VALIDATOR'
+echo "$$" > /tmp/validating
+while [ ! -f /tmp/release-validator ]; do sleep 1; done
+VALIDATOR
+DETECT=/bin/true sh "$z/z2k-tcp16-probe.sh" >/tmp/probe.log 2>&1 &
+probe_pid=$!
+wait_for test -s /tmp/validating
+[ -d "$z/config.z2k-flaglock" ] || fail 'TCP16 validated outside config lock'
+kill -KILL "$probe_pid"
+wait "$probe_pid" 2>/dev/null || :
+(z2k stop && touch /tmp/stop-complete) &
+stop_pid=$!
+wait_for test -f /tmp/stop-complete
+wait "$stop_pid"
+kill -0 "$(cat /tmp/validating)" || fail 'stop waited for validator exit'
+grep -qx ENABLED=0 "$z/config"
+wait_for absent queued
+touch /tmp/release-validator
+mv /tmp/validator.orig "$z/z2k-config-validator.sh"
+wait_for absent kill -0 "$(cat /tmp/validating)"
+grep -qx ENABLED=0 "$z/config"
+absent /etc/init.d/z2k running engine
+z2k start
+step "recover abandoned locks, save and reset a strategy through CGI"
+mkdir -p "$z/config.z2k-flaglock/99999999" /tmp/z2k-strategy-config.lock
+echo 99999999 > /tmp/z2k-strategy-config.lock/pid
+before_pid=$(pidof nfqws2)
+api 'strategy/pool/save?pool=rkn_tcp' --data-binary "@$z/extra_strats/TCP/RKN/Strategy.txt" | grep -q '"restarted":true'
+queued
+[ "$(pidof nfqws2)" != "$before_pid" ] || fail 'strategy not loaded'
+pool_dir="$z/lists/custom-strategies"
+[ -s "$pool_dir/rkn_tcp.txt" ]
+mkdir -p "$pool_dir/.strategy.abandoned"
+echo old > "$pool_dir/.strategy.abandoned/original"
+z2k snapshot
+cmp "$pool_dir/rkn_tcp.txt" "$z/state/snapshot/lists/custom-strategies/rkn_tcp.txt"
+[ ! -e "$z/state/snapshot/lists/custom-strategies/.strategy.abandoned" ] || fail 'snapshot included temporary pool'
+rm -rf "$pool_dir/.strategy.abandoned"
+step "CLI snapshot while the panel is resetting a pool"
+# Останавливаем настоящий CGI после удаления пула, пока рядом с ним лежит
+# резервная копия и на диске ещё старый config. Меняется только момент записи.
+echo '# before pool reset' >> "$z/config"
+cat > "$z/bin/rm" <<'HOLD'
+#!/bin/sh
+/bin/rm "$@" || exit 1
+if [ "$*" = "-f /opt/zapret2/lists/custom-strategies/rkn_tcp.txt" ]; then
+    touch /tmp/pool-removed
+    i=0
+    until [ -f /tmp/allow-publish ]; do
+        i=$((i+1))
+        [ "$i" -lt 12 ] || exit 1
+        sleep 1
+    done
+fi
+HOLD
+chmod +x "$z/bin/rm"
+api strategy/pool/reset -d pool=rkn_tcp >/tmp/reset-status &
+reset_pid=$!
+wait_for test -f /tmp/pool-removed
+[ ! -e "$pool_dir/rkn_tcp.txt" ]
+[ -n "$(find "$pool_dir" -name original)" ]
+(z2k snapshot && touch /tmp/snapped) &
+snapshot_pid=$!
+sleep 1
+[ ! -f /tmp/snapped ] || fail 'snapshot published an incomplete strategy'
+touch /tmp/allow-publish
+wait "$reset_pid"
+wait "$snapshot_pid"
+/bin/rm -f "$z/bin/rm"
+grep -q '"restarted":true' /tmp/reset-status
+cmp "$z/config" "$z/state/snapshot/config"
+absent grep -qx '# before pool reset' "$z/state/snapshot/config"
+[ ! -e "$z/state/snapshot/lists/custom-strategies/rkn_tcp.txt" ]
+[ -z "$(find "$z/state/snapshot" -name '.strategy.*')" ]
+z2k stop
+wait_for absent queued
+grep -qx ENABLED=0 "$z/config"
+rm -f /tmp/z2k-strategy-config.lock/pid
+rmdir /tmp/z2k-strategy-config.lock 2>/dev/null || :
+z2k start
+queued
 step "regenerate shared profiles"
 job toggle/category-discord-voice value=0
 wait_for status_is active
@@ -348,6 +489,50 @@ nft list set inet z2k wan4 | grep -q '"lo"'
 ip link del wan0
 [ "$(nft list table inet z2k | grep -c 'queue .*200')" = 8 ]
 nft list chain inet fixture preserved >/dev/null
+step "WAN hotplug concurrent with CLI stop"
+mv /bin/ubus /bin/ubus.real
+cat >/bin/ubus <<'EOF'
+#!/bin/sh
+if [ "${Z2K_TEST_PAUSE_HOTPLUG:-0}" = 1 ] && [ "$1 $2 $3" = 'call service list' ]; then
+    /bin/ubus.real "$@" || exit 1
+    touch /tmp/z2k-hotplug-checked
+    seconds=0
+    while [ ! -f /tmp/z2k-hotplug-continue ]; do
+        seconds=$((seconds + 1))
+        [ "$seconds" -lt 20 ] || exit 1
+        sleep 1
+    done
+    exit 0
+fi
+exec /bin/ubus.real "$@"
+EOF
+chmod +x /bin/ubus
+for action in ifup ifdown ifupdate; do
+    rm -f /tmp/z2k-hotplug-checked /tmp/z2k-hotplug-continue
+    ACTION="$action" INTERFACE=wan Z2K_TEST_PAUSE_HOTPLUG=1 sh /etc/hotplug.d/iface/97-z2k &
+    hotplug_pid=$!
+    wait_for test -f /tmp/z2k-hotplug-checked
+    # If hotplug did not take the service lock, force stop to finish before
+    # the hotplug handler consumes a successful procd running response.
+    if (exec 7>"$z/.service.lock"; busybox flock -n 7); then
+        z2k stop
+        touch /tmp/z2k-hotplug-continue
+    else
+        z2k stop &
+        stop_pid=$!
+        touch /tmp/z2k-hotplug-continue
+        wait "$stop_pid"
+    fi
+    wait "$hotplug_pid"
+    absent nft list table inet z2k || fail "hotplug $action restored nft rules after stop"
+    wait_for absent queued
+    absent /etc/init.d/z2k running engine
+    z2k start
+    queued || fail "queue missing on start after $action"
+    nft list set inet z2k wan4 | grep -q '"lo"'
+done
+mv /bin/ubus.real /bin/ubus
+rm -f /tmp/z2k-hotplug-checked /tmp/z2k-hotplug-continue
 step "netifd LAN and Telegram"
 ip link add lan0 type dummy
 ip link set lan0 up

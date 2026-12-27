@@ -5,7 +5,7 @@
 # движок. Контракт, который держат тесты:
 #   install  — бинарь на место + register; ничего не запускает;
 #   enable   — флаг=1, ipset'ы, S51 start, ждёт ready, маршрут; rc 0/2/1;
-#   disable  — маршрут снять, S51 stop, флаг=0;
+#   disable  — флаг=0, маршрут снять, S51 stop;
 #   remove   — disable + бинарь удалён, device.json остаётся;
 #   selfheal — маршрут ставится/снимается по status.json;
 #   status   — одна строка key=value;
@@ -22,8 +22,11 @@ assert_eq() {
 }
 SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 SB="$(mktemp -d)"
+export STRATEGY_CONFIG_LOCK="$SB/strategy.lock"
 trap 'rm -rf "$SB"' EXIT
 mkdir -p "$SB/bin" "$SB/z2k/lists/warp/games" "$SB/etc" "$SB/sbin" "$SB/tmp"
+mkdir -p "$SB/z2k/lib"
+cp "$SCRIPT_DIR/lib/utils.sh" "$SB/z2k/lib/"
 cp "$SCRIPT_DIR/files/z2k-warp.sh" "$SB/z2k/z2k-warp.sh"
 cp "$SCRIPT_DIR/files/z2k-warp-list-filter.awk" "$SB/z2k/z2k-warp-list-filter.awk"
 
@@ -51,14 +54,17 @@ cat > "$SB/bin/ip6tables" <<EOF
 [ -f "$SB/no6" ] && exit 1
 echo "\$*" >> "$SB/ipt6.log"
 rule=\$(echo "\$*" | sed 's/ -[ACDI] / /')
-case "\$*" in *NFQUEUE*) [ -f "$SB/noqueue" ] && exit 1 ;; esac
+case "\$*" in
+    *NFQUEUE*) [ -f "$SB/noqueue" ] && exit 1 ;;
+    *" -D PREROUTING "*"-j Z2K_WARP") [ -f "$SB/ip6.delete.fail" ] && exit 1 ;;
+esac
 case "\$*" in
     *" -C "*) grep -qxF -- "\$rule" "$SB/ipt6.rules" 2>/dev/null; exit \$? ;;
     *" -A "*|*" -I "*) echo "\$rule" >> "$SB/ipt6.rules" ;;
     *" -D "*) grep -vxF -- "\$rule" "$SB/ipt6.rules" > "$SB/ipt6.rules.n" 2>/dev/null; mv -f "$SB/ipt6.rules.n" "$SB/ipt6.rules" ;;
     *" -F "*) set -- \$*; grep -v "^-w -t \$3 \$5 " "$SB/ipt6.rules" > "$SB/ipt6.rules.n" 2>/dev/null; mv -f "$SB/ipt6.rules.n" "$SB/ipt6.rules" ;;
     # Как ip6tables 1.4.21: --ctrepldst печатается без маски.
-    "-w -t "*" -S "*) set -- \$*; [ "\$5" = Z2K_WARP ] && echo "-N Z2K_WARP"; sed -n "s/^-w -t \$3 \$5 /-A \$5 /p" "$SB/ipt6.rules" 2>/dev/null | sed 's#--ctrepldst \([0-9a-f:]*\)/128 #--ctrepldst \1 #' ;;
+    "-w -t "*" -S "*) set -- \$*; [ "\$5" = Z2K_WARP ] && echo "-N Z2K_WARP"; sed -n "s/^-w -t \$3 \$5 /-A \$5 /p" "$SB/ipt6.rules" 2>/dev/null | sed 's#--ctrepldst \([0-9a-f:]*\)/128 #--ctrepldst \1 #; s/ --nflog-range 4096$//' ;;
 esac
 exit 0
 EOF
@@ -66,6 +72,9 @@ cat > "$SB/bin/ip" <<EOF
 #!/bin/sh
 echo "\$*" >> "$SB/ip.log"
 case "\$*" in
+    "-6 route replace default dev z2ktun0 table 989") touch "$SB/route6" ;;
+    "-6 route flush table 989") [ -f "$SB/ip6.flush.fail" ] && exit 1; rm -f "$SB/route6" ;;
+    "-6 route show table 989") [ ! -f "$SB/route6" ] || echo 'default dev z2ktun0' ;;
     "rule show"*) cat "$SB/rules" 2>/dev/null ;;
     "rule add"*) echo "\$*" >> "$SB/rules" ;;
     "rule del"*) : > "$SB/rules" ;;
@@ -77,7 +86,22 @@ cat > "$SB/bin/ipset" <<EOF
 #!/bin/sh
 echo "\$*" >> "$SB/ipset.log"
 case "\$1" in
-    restore) cat >> "$SB/ipset.log" ;;
+    restore)
+        cat > "$SB/ipset.restore"
+        cat "$SB/ipset.restore" >> "$SB/ipset.log"
+        [ -f "$SB/ipset.fail" ] && exit 1
+        ;;
+    swap)
+        if [ "\$2" = z2k_warp_new ] && [ -f "$SB/hold" ]; then
+            touch "$SB/paused"
+            n=0
+            while [ -f "$SB/hold" ]; do
+                [ "\$n" -lt 12 ] || exit 1
+                sleep 1; n=\$((n+1))
+            done
+        fi
+        [ "\$2" = z2k_warp_new ] && cp "$SB/ipset.restore" "$SB/ipset.destinations"
+        ;;
     list)
         [ "\$2" = -n ] && [ -z "\$3" ] && { [ -f "$SB/client-set" ] && echo z2kd_192.168.1.10; [ -f "$SB/client-set6" ] && echo z2kd6_192.168.1.10; exit 0; }
         case "\$*" in *z2k_warp*|*nozapret*) echo "Members:"; exit 0 ;; esac
@@ -115,6 +139,11 @@ EOF
 cat > "$SB/bin/warp-hook" <<EOF
 #!/bin/sh
 echo "\$type \$table" >> "$SB/warp-hook.log"
+[ ! -f "$SB/hook.fail" ]
+EOF
+cat > "$SB/bin/logger" <<EOF
+#!/bin/sh
+printf '%s\n' "\$*" >> "$SB/logger.log"
 EOF
 chmod +x "$SB"/bin/*
 printf 'GAME_WARP_ENABLED=0\n' > "$SB/z2k/config"
@@ -124,8 +153,8 @@ printf '1.2.3.0/24\n' > "$SB/z2k/lists/warp/my.txt"
 W() { # запуск скрипта с окружением песочницы
     Z2K_STUB_PATH="$SB/bin" ZAPRET2_DIR="$SB/z2k" CONFIG_FILE="$SB/z2k/config" \
     WARP_BIN="$SB/sbin/z2k-warpd" WARP_INIT="$SB/bin/S51" WARP_DEVICE="$SB/etc/device.json" \
-    WARP_DOMAINS="$SB/tmp/domains.v1" WARP_STATUS="$SB/tmp/status.json" WARP_LISTS_DIR="$SB/z2k/lists/warp" WARP_READY_WAIT="${RW:-1}" \
-    WARP_NDM_HOOK="$SB/bin/warp-hook" \
+    WARP_DOMAINS="$SB/tmp/domains.v1" WARP_DOMAINS_EXCL="$SB/tmp/domains-excl.v1" WARP_STATUS="$SB/tmp/status.json" WARP_LISTS_DIR="$SB/z2k/lists/warp" WARP_READY_WAIT="${RW:-1}" \
+    WARP_NDM_HOOK="$SB/bin/warp-hook" WARP_DOMAIN_STATUS="$SB/tmp/domain-status.json" \
     WARP_OP_LOCK_WAIT="${LW:-5}" \
     WARP_LOG="$SB/tmp/engine.log" \
     WARP_FETCH_STUB="$SB/bin/z2k-warpd-stub" \
@@ -270,6 +299,68 @@ assert_eq "enable no-binary: rc 1" "1" "$rc"
 assert_eq "enable no-binary: flag reverted" "0" "$(flag)"
 mv "$SB/sbin/z2k-warpd.off" "$SB/sbin/z2k-warpd"
 
+# ---------- automatic recovery ----------
+clearlogs
+rc=0; W enable --if-idle >/dev/null 2>&1 || rc=$?
+assert_eq "automatic recovery: disabled WARP is skipped" "0" "$rc"
+assert_eq "automatic recovery: disabled flag stays 0" "0" "$(flag)"
+assert_eq "automatic recovery: disabled WARP does not touch ipset" "no" "$([ -e "$SB/ipset.log" ] && echo yes || echo no)"
+printf 'GAME_WARP_ENABLED=1\n' > "$SB/z2k/config"
+touch "$SB/ipset.fail"
+: > "$SB/ipset.destinations"
+rc=0; W enable --if-idle >/dev/null 2>&1 || rc=$?
+assert_eq "automatic recovery: ipset failure returns 1" "1" "$rc"
+assert_eq "automatic recovery: ipset failure preserves enabled flag" "1" "$(flag)"
+assert_eq "automatic recovery: ipset failure is logged" "yes" \
+    "$(grep -q 'Automatic restore failed' "$SB/logger.log" 2>/dev/null && echo yes || echo no)"
+assert_eq "automatic recovery: failed restore leaves destination set empty" "no" "$([ -s "$SB/ipset.destinations" ] && echo yes || echo no)"
+ready true ""
+touch "$SB/s51.running"
+rc=0; W selfheal >/dev/null 2>&1 || rc=$?
+assert_eq "automatic recovery: selfheal reports repeated failure" "1" "$rc"
+rm -f "$SB/ipset.fail"
+rc=0; W selfheal >/dev/null 2>&1 || rc=$?
+assert_eq "automatic recovery: selfheal succeeds once failure clears" "0" "$rc"
+assert_eq "automatic recovery: selfheal restores the selected subnet" "yes" \
+    "$(grep -qx 'add z2k_warp_new 1.2.3.0/24 -exist' "$SB/ipset.destinations" && echo yes || echo no)"
+: > "$SB/z2k/lists/warp/my.txt"
+rc=0; W ipset >/dev/null 2>&1 || rc=$?
+assert_eq "automatic recovery: valid empty list is applied successfully" "0" "$rc"
+clearlogs
+W selfheal >/dev/null 2>&1
+assert_eq "automatic recovery: valid empty list stays empty" "no" "$([ -s "$SB/ipset.destinations" ] && echo yes || echo no)"
+assert_eq "automatic recovery: valid empty list is not reloaded" "0" "$(grep -c '^create z2k_warp_new ' "$SB/ipset.log")"
+printf '1.2.3.0/24\n' > "$SB/z2k/lists/warp/my.txt"
+
+# Замораживаем первый процесс после restore. Пока он не закончит swap,
+# ни ручной вызов, ни фон не должны даже создавать второй временный набор.
+clearlogs
+touch "$SB/hold"
+W enable --if-idle >/dev/null 2>&1 & first=$!
+n=0
+while [ ! -f "$SB/paused" ] && [ "$n" -lt 6 ]; do sleep 1; n=$((n+1)); done
+assert_eq "дошли до swap" yes "$([ -f "$SB/paused" ] && echo yes)"
+printf '5.6.7.0/24\n' > "$SB/z2k/lists/warp/my.txt"
+for cmd in selfheal ipset; do
+    rc=0; LW=0 W "$cmd" >/dev/null 2>&1 || rc=$?
+    assert_eq "$cmd: занятый набор не объявлен обновлённым" 1 "$rc"
+done
+assert_eq "только один писатель до swap" 1 "$(grep -c '^create z2k_warp_new ' "$SB/ipset.log")"
+rm -f "$SB/hold"
+rc=0; wait "$first" || rc=$?
+assert_eq "первый процесс завершился" 0 "$rc"
+W selfheal >/dev/null 2>&1
+assert_eq "просроченный запрос не затёрт завершением старой операции" yes \
+    "$(grep -qx 'add z2k_warp_new 5.6.7.0/24 -exist' "$SB/ipset.destinations" && echo yes)"
+printf '1.2.3.0/24\n' > "$SB/z2k/lists/warp/my.txt"
+touch "$SB/ipset.fail"
+rc=0; W ipset >/dev/null 2>&1 || rc=$?
+assert_eq "последующий сбой виден" 1 "$rc"
+rm -f "$SB/ipset.fail" "$SB/ipset.destinations"
+W selfheal >/dev/null 2>&1
+assert_eq "после гонки и отказа selfheal вернул подсеть" yes \
+    "$(grep -qx 'add z2k_warp_new 1.2.3.0/24 -exist' "$SB/ipset.destinations" && echo yes)"
+
 # ---------- disable ----------
 ready true ""; W enable >/dev/null 2>&1; clearlogs
 W disable >/dev/null 2>&1
@@ -306,8 +397,37 @@ rm -f "$SB/noqueue"
 clearlogs; W enable >/dev/null 2>&1
 assert_eq "upgrade: old NFLOG copies removed" "0" "$(grep -c -- 'NFLOG' "$SB/ipt.rules")"
 assert_eq "upgrade: queue placed instead" "16" "$(grep -c -- '--sport 53.*-j NFQUEUE --queue-num 189 --queue-bypass' "$SB/ipt.rules")"
+clearlogs; W selfheal >/dev/null 2>&1
+for family in ipt ipt6; do
+    assert_eq "$family: полный снимок обходится без поштучных проверок" 0 \
+        "$(grep -c -- '-t filter -C .*--sport 53' "$SB/$family.log")"
+done
+# Посторонний NFLOG в обеих таблицах не переводит проверку на поштучный
+# обход. Когда рядом появляется собственная старая копия, удаляем только её.
+FOREIGN_NFLOG='-w -t filter OUTPUT -p tcp --dport 22 -j NFLOG --nflog-group 200'
+OLD_NFLOG='-w -t filter OUTPUT -o br+ -p udp --sport 53 -j NFLOG --nflog-group 189 --nflog-range 4096'
+for family in ipt ipt6; do printf '%s\n' "$FOREIGN_NFLOG" >> "$SB/$family.rules"; done
+clearlogs; W selfheal >/dev/null 2>&1
+for family in ipt ipt6; do
+    assert_eq "$family: посторонний NFLOG сохраняет проверку снимком" 0 \
+        "$(grep -c -- '-t filter -C .*--sport 53' "$SB/$family.log")"
+    printf '%s\n' "$OLD_NFLOG" >> "$SB/$family.rules"
+done
+clearlogs; W selfheal >/dev/null 2>&1
+for family in ipt ipt6; do
+    assert_eq "$family: собственная старая копия удалена" 0 \
+        "$(grep -cxF -- "$OLD_NFLOG" "$SB/$family.rules")"
+    assert_eq "$family: посторонняя копия сохранена" 1 \
+        "$(grep -cxF -- "$FOREIGN_NFLOG" "$SB/$family.rules")"
+done
+grep -v 'OUTPUT -o br+ -p udp --sport 53' "$SB/ipt.rules" > "$SB/ipt.trim"
+mv "$SB/ipt.trim" "$SB/ipt.rules"
+clearlogs; W selfheal >/dev/null 2>&1
+assert_eq "самолечение возвращает пропавшее правило" 1 \
+    "$(grep -c -- '-I OUTPUT -o br+ -p udp --sport 53 .*NFQUEUE' "$SB/ipt.log")"
 W disable >/dev/null 2>&1
-assert_eq "disable: DNS queue removed" "0" "$(grep -c -- 'NFQUEUE\|NFLOG' "$SB/ipt.rules")"
+assert_eq "disable: WARP DNS queue removed" "0" "$(grep -c -- '--sport 53.*NFQUEUE\|--sport 53.*NFLOG' "$SB/ipt.rules")"
+assert_eq "disable: foreign NFLOG stays" "1" "$(grep -cxF -- "$FOREIGN_NFLOG" "$SB/ipt.rules")"
 
 # ---------- соединение держит маршрут ----------
 # Путь решает первый пакет: пакеты соединения через WARP (ответный адрес —
@@ -380,7 +500,24 @@ assert_eq "ipv6 lists: not in IPv4 set" "0" "$(grep -c 'add z2k_warp_new 2a00' "
 assert_eq "ipv6 lists: whole-network entry gone" "0" "$(grep -c -- 'PREROUTING -i br+ -j Z2K_WARP' "$SB/ipt6.rules")"
 # Выключение: и правила устройств от warpd, и цепочка, и наборы z2kd6_.
 echo '-w -t mangle PREROUTING -m mac --mac-source AA:BB:CC:DD:EE:01 -m set --match-set z2kd6_192.168.1.10 dst -j Z2K_WARP' >> "$SB/ipt6.rules"
-touch "$SB/client-set6"; clearlogs; W disable >/dev/null 2>&1
+touch "$SB/client-set6" "$SB/ip6.delete.fail" "$SB/ip6.flush.fail"
+clearlogs
+rc=0; W disable >/dev/null 2>&1 || rc=$?
+assert_eq "ipv6 disable: cleanup failure reported" "1" "$rc"
+assert_eq "ipv6 disable: preference remains off" "0" "$(flag)"
+assert_eq "ipv6 disable: pending cleanup kept" "yes" "$([ -f "$SB/tmp/disable-pending" ] && echo yes)"
+assert_eq "ipv6 disable: injected deletion failure leaves the jump" "1" "$(grep -c -- 'z2kd6_.* -j Z2K_WARP' "$SB/ipt6.rules")"
+rm -f "$SB/ip6.delete.fail"
+rc=0; W selfheal >/dev/null 2>&1 || rc=$?
+assert_eq "ipv6 disable: isolated route flush failure reported" "1" "$rc"
+assert_eq "ipv6 disable: failed route flush leaves the route" "yes" "$([ -f "$SB/route6" ] && echo yes)"
+rm -f "$SB/ip6.flush.fail"
+clearlogs
+rc=0; W selfheal >/dev/null 2>&1 || rc=$?
+assert_eq "ipv6 disable: retry succeeds" "0" "$rc"
+assert_eq "ipv6 disable: retry clears pending" "no" "$([ -f "$SB/tmp/disable-pending" ] && echo yes || echo no)"
+assert_eq "ipv6 disable: retry removes the route" "no" "$([ -f "$SB/route6" ] && echo yes || echo no)"
+assert_eq "ipv6 disable: retry does not start the daemon" "0" "$(grep -c '^start' "$SB/s51.log")"
 assert_eq "ipv6 disable: every jump removed" "0" "$(grep -c -- '-j Z2K_WARP' "$SB/ipt6.rules")"
 assert_eq "ipv6 disable: chain deleted" "1" "$(grep -c -- '-t mangle -X Z2K_WARP' "$SB/ipt6.log")"
 assert_eq "ipv6 disable: warpd IPv6 set destroyed" "1" "$(grep -c '^destroy z2kd6_192.168.1.10' "$SB/ipset.log")"
@@ -393,6 +530,10 @@ printf 'GAME_WARP_ENABLED=1\n' > "$SB/z2k/config"; touch "$SB/s51.running"; clea
 ready true ""; W selfheal >/dev/null 2>&1
 assert_eq "selfheal ready: route asserted" "1" "$(grep -c 'route replace default dev z2ktun0 table 989' "$SB/ip.log")"
 assert_eq "selfheal ready: missing return FORWARD rule triggers live hook" "1" "$(grep -c '^iptables filter$' "$SB/warp-hook.log")"
+touch "$SB/hook.fail"
+rc=0; W selfheal >/dev/null 2>&1 || rc=$?
+assert_eq "selfheal сообщает об отказе восстановления FORWARD" 1 "$rc"
+rm -f "$SB/hook.fail"
 clearlogs; ready false no_endpoint; W selfheal >/dev/null 2>&1
 assert_eq "selfheal dead: MARK removed (fail open)" "1" "$(grep -c -- '-D PREROUTING -m set --match-set z2k_warp dst' "$SB/ipt.log")"
 clearlogs; rm -f "$SB/s51.running"; ready true ""; W selfheal >/dev/null 2>&1

@@ -47,7 +47,7 @@
 # asset_marker ниже), поэтому путь на понижение открыт.
 #
 # Usage:
-#   z2k-geosite.sh fetch                fetch all, replace production lists
+#   z2k-geosite.sh fetch [--report]     fetch all, optionally print changed=0/1
 #   z2k-geosite.sh show <asset>         fetch one asset to stdout (no write)
 #   z2k-geosite.sh clean-google        clean existing inclusion lists offline
 #   z2k-geosite.sh status               show current production line counts
@@ -55,8 +55,8 @@
 #
 # Exit codes:
 #   0   all targets fetched and applied (or unchanged via ETag)
-#   1   fatal: missing dep, unwritable dir, no previous file AND fetch failed
-#   2   partial: some targets updated, others kept previous version
+#   1   fatal: missing dependency or all targets failed
+#   2   partial: a target or list postprocessing failed
 
 set -u
 
@@ -143,7 +143,9 @@ TMP_DIR="/tmp/z2k-geosite.$$"
 cleanup() {
     [ -n "${TMP_DIR:-}" ] && [ -d "$TMP_DIR" ] && rm -rf "$TMP_DIR"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 die() {
     echo "z2k-geosite: $1" >&2
@@ -512,6 +514,11 @@ fetch_asset() {
         local prev_asset_304=""
         [ -f "${target}.asset" ] && prev_asset_304=$(cat "${target}.asset" 2>/dev/null)
         if [ -s "$target" ] && [ "$prev_asset_304" = "$asset" ]; then
+            if [ -s "$ETAG_DIR/${asset}.rejected" ] && \
+               cmp -s "$ETAG_DIR/${asset}.rejected" "$ETAG_DIR/${asset}.etag"; then
+                log "  $asset: unchanged upstream version was rejected, keeping existing lists"
+                return 1
+            fi
             log "  $asset → $target: unchanged, keep existing"
             return 0
         fi
@@ -533,9 +540,9 @@ fetch_asset() {
     # rc=1 fetch failed, keep previous file if any
     if [ -s "$target" ]; then
         log "  $asset → $target: fetch failed, keeping existing"
-        return 0
+    else
+        log "  $asset → $target: fetch failed, target empty/missing"
     fi
-    log "  $asset → $target: fetch failed, target empty/missing"
     return 1
 }
 
@@ -598,6 +605,35 @@ filter_google_domains() {
     ' "$1"
 }
 
+# For night-time fetches, record each publication before moving the candidate.
+# The source link in the record stays live until the publication rename.
+# See restart_for_updated_lists in z2k-update-lists.sh for acknowledgement.
+geosite_publish_list() {
+    local candidate="$2" target="$3" change staged=""
+    # Postprocessing runs in /tmp. Stage it on the target filesystem so
+    # disappearance of the candidate and publication are one rename.
+    if [ "${candidate%/*}" != "${target%/*}" ]; then
+        staged=$(mktemp "${target}.new.XXXXXX") || return 1
+        if ! mv -f "$candidate" "$staged"; then
+            rm -f "$staged"
+            return 1
+        fi
+        candidate="$staged"
+    fi
+    case "$candidate" in /*) ;; *) candidate="$PWD/$candidate" ;; esac
+    change=$(mktemp -d "$ZAPRET2_DIR/.update-lists-changed.XXXXXXXXXX") || {
+        [ -z "$staged" ] || rm -f "$staged"
+        return 1
+    }
+    if ln -s "$candidate" "$change/source" && mv -f "$candidate" "$target"; then
+        return 0
+    fi
+    rm -f "$change/source"
+    rmdir "$change"
+    [ -z "$staged" ] || rm -f "$staged"
+    return 1
+}
+
 # Also run offline, before daemon startup: a 304 or failed download must not
 # preserve bad entries from an older installation. Only inclusion lists belong
 # here, never user extra-domains, exclusions, fake SNI candidates or strategies.
@@ -613,7 +649,8 @@ clean_google_domains() {
         fi
         if cmp -s "$list" "$tmp"; then
             rm -f "$tmp"
-        elif chmod 644 "$tmp" && mv -f "$tmp" "$list"; then
+        elif chmod 644 "$tmp" && "${geosite_publish:-mv}" -f "$tmp" "$list"; then
+            geosite_changed=1
             log "Removed Google domains (except Meet) from $list"
         else
             rm -f "$tmp"; failed=1
@@ -768,25 +805,42 @@ apply_new_list() {
     # nfqws2 re-reads the file only on restart, so no concurrent
     # reader to worry about — but we still want to avoid torn writes
     # if the install script is killed mid-copy.
-    local target_tmp="${target}.probe"
-    filter_google_domains "$final" > "$target_tmp" && mv "$target_tmp" "$target" \
-        || { log "  $asset: failed to write $target"
-             _z2k_geosite_reject "$asset"
-             return 1; }
+    local target_tmp marker_tmp
+    target_tmp=$(mktemp "${target}.new.XXXXXX") || { _z2k_geosite_reject "$asset"; return 1; }
+    if ! filter_google_domains "$final" > "$target_tmp"; then
+        rm -f "$target_tmp"
+        _z2k_geosite_reject "$asset"
+        return 1
+    fi
+    if cmp -s "$target_tmp" "$target"; then
+        rm -f "$target_tmp"
+    elif [ -d "$target" ] || ! chmod 644 "$target_tmp" || ! "${geosite_publish:-mv}" -f "$target_tmp" "$target"; then
+        log "  $asset: failed to write $target"
+        rm -f "$target_tmp"
+        _z2k_geosite_reject "$asset"
+        return 1
+    else
+        geosite_changed=1
+        log "  $asset: applied, $(wc -l < "$target") lines"
+    fi
 
     # Record which asset produced this target so the shrink guard above can
     # tell an intentional big↔small class switch (bypass guard) from a genuine
     # truncation regression (enforce guard).
-    printf '%s\n' "$asset" > "$asset_marker" 2>/dev/null || true
+    if [ "$prev_asset" != "$asset" ]; then
+        marker_tmp=$(mktemp "${asset_marker}.new.XXXXXX") || { _z2k_geosite_reject "$asset"; return 1; }
+        if [ -d "$asset_marker" ] || ! printf '%s\n' "$asset" > "$marker_tmp" || ! mv -f "$marker_tmp" "$asset_marker"; then
+            rm -f "$marker_tmp"
+            _z2k_geosite_reject "$asset"
+            return 1
+        fi
+    fi
     # Применилось — но карантин здесь НЕ снимаем: он ключуется ассетом, а целей
     # у ассета бывает несколько (youtube.txt → TCP/YT и UDP/YT). Отмечаем
     # только факт успеха этой цели; снимет карантин уборка в конце fetch_all,
     # и только если у ассета не отвалилась ни одна цель.
     : > "$TMP_DIR/${asset}.applied" 2>/dev/null
 
-    local lines
-    lines=$(wc -l < "$target" 2>/dev/null || echo 0)
-    log "  $asset: applied, $lines lines"
     return 0
 }
 
@@ -815,7 +869,8 @@ subtract_googlevideo_from_yt() {
     grep -qixF googlevideo.com "$gv_filtered" || echo googlevideo.com >> "$gv_filtered" || return 1
     sed '/^$/d' "$gv_filtered" > "$TMP_DIR/gv.ready" || return 1
     if [ ! -f "$gv_target" ] || ! cmp -s "$gv_target" "$TMP_DIR/gv.ready"; then
-        mv "$TMP_DIR/gv.ready" "$gv_target" || return 1
+        [ ! -d "$gv_target" ] && "${geosite_publish:-mv}" -f "$TMP_DIR/gv.ready" "$gv_target" || return 1
+        geosite_changed=1
         log "YT_GV: applied, ensured video cache suffixes"
     fi
     rm -f "$gv_filtered" "$TMP_DIR/gv.ready"
@@ -848,10 +903,11 @@ subtract_googlevideo_from_yt() {
     fi
     removed=$((before - after))
     if [ "$removed" -gt 0 ]; then
-        mv "$filtered" "$yt_target" || {
+        "${geosite_publish:-mv}" -f "$filtered" "$yt_target" || {
             log "YT subtract: rename failed"
             return 1
         }
+        geosite_changed=1
         log "YT: applied, removed $removed googlevideo overlap(s) ($before → $after lines) — gv_tcp profile gets these via YT_GV/List.txt"
     else
         rm -f "$filtered"
@@ -867,16 +923,25 @@ subtract_googlevideo_from_yt() {
 YT_LOGIN_DOMAINS="accounts.youtube.com oauth2.googleapis.com"
 
 inject_yt_login_domains() {
-    local list d added
+    local list d missing tmp failed=0
     for list in "$EXTRA/TCP/YT/List.txt" "$EXTRA/UDP/YT/List.txt"; do
         [ -f "$list" ] || continue
-        added=0
+        missing=""
         for d in $YT_LOGIN_DOMAINS; do
-            grep -qxF "$d" "$list" 2>/dev/null || { printf '%s\n' "$d" >> "$list"; added=$((added+1)); }
+            grep -qxF "$d" "$list" 2>/dev/null || missing="$missing $d"
         done
-        [ "$added" -gt 0 ] && log "YT login: injected $added sign-in domain(s) into ${list#"$EXTRA"/}"
+        [ -n "$missing" ] || continue
+        tmp=$(mktemp "${list}.new.XXXXXX") || { failed=1; continue; }
+        # shellcheck disable=SC2086 # fixed list of domains separated by spaces
+        if cp -p "$list" "$tmp" && printf '%s\n' $missing >> "$tmp" && "${geosite_publish:-mv}" -f "$tmp" "$list"; then
+            geosite_changed=1
+            log "YT login: injected sign-in domains into ${list#"$EXTRA"/}"
+        else
+            rm -f "$tmp"
+            failed=1
+        fi
     done
-    return 0
+    return "$failed"
 }
 
 # --- Subtract YT + googlevideo from RKN list -------------------------------
@@ -953,10 +1018,11 @@ subtract_yt_from_rkn() {
 
     removed=$((before - after))
     if [ "$removed" -gt 0 ]; then
-        mv "$filtered" "$rkn_target" || {
+        "${geosite_publish:-mv}" -f "$filtered" "$rkn_target" || {
             log "RKN subtract: rename failed"
             return 1
         }
+        geosite_changed=1
         log "RKN: removed $removed YT/googlevideo/c.youtube.com overlaps ($before → $after lines)"
     else
         rm -f "$filtered"
@@ -983,13 +1049,12 @@ subtract_false_positive_from_rkn() {
     [ -s "$fp_list" ] || return 0
 
     local exclude="$TMP_DIR/rkn.false-positive.exclude"
-    : > "$exclude"
     # Strip comments / empty / CRLF, normalize lowercase.
     awk '
         { sub(/\r$/, ""); sub(/[[:space:]]+$/, "") }
         /^[[:space:]]*$/ || /^[[:space:]]*#/ { next }
         { print tolower($0) }
-    ' "$fp_list" > "$exclude"
+    ' "$fp_list" > "$exclude" || { rm -f "$exclude"; return 1; }
     [ -s "$exclude" ] || { rm -f "$exclude"; return 0; }
 
     local before after removed filtered
@@ -1026,11 +1091,12 @@ subtract_false_positive_from_rkn() {
     fi
     removed=$((before - after))
     if [ "$removed" -gt 0 ]; then
-        mv "$filtered" "$rkn_target" || {
+        "${geosite_publish:-mv}" -f "$filtered" "$rkn_target" || {
             log "RKN false-positive subtract: rename failed"
             rm -f "$exclude"
             return 1
         }
+        geosite_changed=1
         log "RKN: removed $removed hand-curated false positives ($before → $after lines)"
     else
         rm -f "$filtered"
@@ -1200,7 +1266,7 @@ fetch_all() {
 
     local ok_count=0
     local fail_count=0
-    local step_rc
+    local post_failed=0
 
     fetch_asset "$rkn_asset"   "$EXTRA/TCP/RKN/List.txt" && ok_count=$((ok_count+1)) || fail_count=$((fail_count+1))
     fetch_asset "youtube.txt"  "$EXTRA/TCP/YT/List.txt"  && ok_count=$((ok_count+1)) || fail_count=$((fail_count+1))
@@ -1235,25 +1301,25 @@ fetch_all() {
     # Strip googlevideo entries from YT list FIRST (so RKN subtract below
     # uses the cleaned YT list, not the upstream version that carries
     # googlevideo entries).
-    subtract_googlevideo_from_yt || log "YT subtract: non-fatal failure, continuing"
+    subtract_googlevideo_from_yt || { log "YT subtract: failed"; post_failed=1; }
 
     # Re-add the sign-in endpoints upstream youtube.txt omits (set-top login
     # over TLS + QUIC). Before the RKN subtract so they reach the YT profile,
     # not RKN. Idempotent.
-    inject_yt_login_domains || log "YT login inject: non-fatal failure, continuing"
+    inject_yt_login_domains || { log "YT login inject: failed"; post_failed=1; }
 
     # Includes 304/offline runs and old static or learned inclusion lists.
-    clean_google_domains || return 1
+    clean_google_domains || { log "Google domains cleanup: failed"; post_failed=1; }
 
     # Strip YT + googlevideo/c.youtube.com overlaps from RKN list (enhanced branch only).
     # Runs unconditionally — even on all-304 runs an older on-disk RKN list
     # may still carry overlaps from a time before this step existed, or from
     # newly-added entries in the YT list.
-    subtract_yt_from_rkn || log "RKN subtract: non-fatal failure, continuing"
+    subtract_yt_from_rkn || { log "RKN subtract: failed"; post_failed=1; }
 
     # Strip hand-curated false positives (domains в upstream RKN, но НЕ
     # заблокированные по факту). Перепроверено через web search 2026-05-24.
-    subtract_false_positive_from_rkn || log "RKN false-positive subtract: non-fatal failure, continuing"
+    subtract_false_positive_from_rkn || { log "RKN false-positive subtract: failed"; post_failed=1; }
 
     # One-shot cleanup: убрать stale `rkn_tcp google.com` запись из state.tsv.
     # autocircular использует nld=2 SLD ключ, поэтому play.google.com / snap-
@@ -1271,7 +1337,7 @@ fetch_all() {
         log "all targets failed"
         return 1
     fi
-    if [ "$fail_count" != "0" ]; then
+    if [ "$fail_count" != "0" ] || [ "$post_failed" = "1" ]; then
         return 2
     fi
     return 0
@@ -1321,15 +1387,24 @@ usage() {
 
 cmd="${1:-fetch}"
 [ $# -gt 0 ] && shift
+geosite_publish='mv'
 case "$cmd" in
     fetch)
+        geosite_report=0
+        geosite_changed=0
         for arg in "$@"; do
             case "$arg" in
                 --force|-f) FORCE_REFETCH=1 ;;
+                --report) geosite_report=1; geosite_publish=geosite_publish_list ;;
                 *) die "unknown fetch arg: $arg" ;;
             esac
         done
         fetch_all
+        geosite_rc=$?
+        if [ "$geosite_report" = "1" ]; then
+            printf 'changed=%s\n' "$geosite_changed" || exit 1
+        fi
+        exit "$geosite_rc"
         ;;
     show)                    show_asset "$@" ;;
     status)                  status_report ;;
