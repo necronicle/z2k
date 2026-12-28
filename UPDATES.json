@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "branch": "z2k-enhanced",
-  "seq": 244,
-  "current": "p-89.28",
+  "seq": 245,
+  "current": "p-89.29",
   "install_map": {
   "common/ipt.sh": ["/opt/zapret2/common/ipt.sh"],
   "files/000-zapret2.sh": ["/opt/etc/ndm/netfilter.d/000-zapret2.sh"],
@@ -255,7 +255,7 @@
   "lib/config.sh": "48ce8a12848dc893ff8b102dc607f9079369b17132a440971dd29870ae852614",
   "lib/config_official.sh": "c64668cd7fc78d2ceea63e4c83d6002f95097978ce22499c5715e1e5235cee4e",
   "lib/install.sh": "488449895cb9c54f25da4ece35c6d7c34ab58299ce55b73043669e3be7f13db4",
-  "lib/menu.sh": "46cde559d2cce649027dd0127745eb0b65c3a1f6115a2385e4c5a373cf30a458",
+  "lib/menu.sh": "bc3be666b2cd118d22c07c3d6f3abf4243e01bfe3ddd0418fa1cfd58446cd8b0",
   "lib/openwrt/control.sh": "b24f68a60ea74c80b5a79dedfdca66853ffd4a6ef7804eec6755bb7b2534e2c3",
   "lib/openwrt/daemon.sh": "41d23c2d2bb9e5bf1d98d6287e6c4df0503b9053eaf93d94007362cbab7463f3",
   "lib/openwrt/diag.sh": "2405c9b81543af501e56c735fe0042ff839504d85ec2baa63c4a70123af6790d",
@@ -318,7 +318,7 @@
   "webpanel/www/fonts/FiraSans-600-latin.woff2": "f3cc7b2756c566cf8172bfd269d805c4a1eb953f6b6ce8bf2b2ddf49c5422189",
   "webpanel/www/fonts/FiraSans-700-cyrillic.woff2": "42a8013e902099b563e434d3ccb3bed87ff6d6af8d80fe51ff203f2ac487673b",
   "webpanel/www/fonts/FiraSans-700-latin.woff2": "811e73619cc2909792e8fa134c8d1ed714b898310dd4cc218fc29e40a5dc2890",
-  "webpanel/www/index.html": "2f6389a57280bba005f395ec70b5d0947a9f624b0b96274b01f5ef8b58fa881b",
+  "webpanel/www/index.html": "960ce5ccf27b8bbbe393ce4c5cef12f81c0076952b862108a79f80820262fdad",
   "webpanel/www/js/chrome.js": "00d1b0d172e719d57a54691866cfb5f59c97d6d12336850c93d8f10bcfa094be",
   "webpanel/www/js/core/api.js": "cafb8052f35f6991929c0f76d657d3569b74e544aa3cba84a1449f9818d8e3d4",
   "webpanel/www/js/core/auth.js": "7afe5b139737783402f45fb654b9383b24d68779aae93a0f5f1847608252ad8c",
@@ -329,7 +329,7 @@
   "webpanel/www/js/core/toast.js": "21b8373e69aeff39e6fa2ac5f2427899786506a50ba1937da60d9ec16c6e3bf0",
   "webpanel/www/js/core/whitelist.js": "f05e2250c94649848185f6b12e45d5fb382b3ca106a773550db1675d0e830318",
   "webpanel/www/js/job.js": "b56b81ae5415563cd4789923849a480b99cfd3dfcf9cb21c3447f258c30330be",
-  "webpanel/www/js/pages/credits.js": "101e7cf6089f573c41d42f95ab05af19e3d30b13de8926344f8d2b90457d154a",
+  "webpanel/www/js/pages/credits.js": "7377c2fcfa18686415be7894b7dfcb2730a7037c72efdc3ed7581dfcef327147",
   "webpanel/www/js/pages/dashboard.js": "f3f8edae1e5652d869decf04666aed5a4fde41e8b47150e52beb215a640c8b33",
   "webpanel/www/js/pages/diag.js": "21dccdf02d86bdf131dfcbff0125fd81b98330b50e2bca3ef5926c698edfa5e7",
   "webpanel/www/js/pages/exclude.js": "aea5eb43aa4e3759fcdd7356b88dd016a2e8bf1160de2c624555147ca412fadd",
@@ -760,6 +760,7 @@
 {"v": "p-89.25", "type": "patch", "ts": "2026-12-28T06:43:09Z", "ref": "p-89.25", "desc": "Если RuTracker недоступен и через прокси, и напрямую, после трёх неудачных проверок Z2K сам снимает подмену адреса и подключает обычные стратегии. После трёх успешных проверок мост включается снова. В панели видно, как сейчас открывается RuTracker, а при остановке Z2K подмена тоже снимается.", "changed_files": ["webpanel/www/index.html", "files/S99zapret2.new", "files/init.d/S96z2k-rt-proxy", "files/lists/rkn-false-positive.txt", "files/lists/rt-domains.txt", "files/z2k-rt-route.sh", "lib/config_official.sh", "lib/install.sh", "lib/openwrt/env.sh", "lib/openwrt/install.sh", "lib/openwrt/proxy-service.sh", "lib/openwrt/proxy.sh", "mtproxy-client/builds/z2k-rt-proxy-linux-amd64", "mtproxy-client/builds/z2k-rt-proxy-linux-arm", "mtproxy-client/builds/z2k-rt-proxy-linux-arm64", "mtproxy-client/builds/z2k-rt-proxy-linux-mips", "mtproxy-client/builds/z2k-rt-proxy-linux-mipsel", "mtproxy-client/builds/z2k-rt-proxy-linux-mipsle", "webpanel/cgi/actions.sh", "webpanel/cgi/api.sh", "webpanel/www/js/core/loadorder.js", "webpanel/www/style.css", "z2k.sh", "UPDATES.json"], "steps": ["regen-config", "validate-config", "refresh-binaries", "restart-service"], "full_install": false},
 {"v": "p-89.26", "type": "patch", "ts": "2026-12-28T12:47:26Z", "ref": "p-89.26", "desc": "На Keenetic исправили ошибку переключения моста RuTracker при работающих прокси. Роутер больше не пытается удалить отсутствующие записи и повторно сохранить те же настройки.", "changed_files": ["webpanel/www/index.html", "files/init.d/S96z2k-rt-proxy", "UPDATES.json"], "steps": [], "full_install": false},
 {"v": "p-89.27", "type": "patch", "ts": "2026-12-28T16:04:30Z", "ref": "p-89.27", "desc": "На OpenWrt Telegram теперь работает и через Tailscale, когда домашний роутер выбран как Exit Node. Подключаться напрямую к портам туннеля по-прежнему нельзя.", "changed_files": ["webpanel/www/index.html", "lib/openwrt/proxy.sh", "UPDATES.json"], "steps": [], "full_install": false},
-{"v": "p-89.28", "type": "patch", "ts": "2026-12-28T18:11:28Z", "ref": "p-89.28", "desc": "Исправили автозапуск туннеля Telegram и моста RuTracker после перезагрузки OpenWrt. Если вы выключили туннель в панели, он останется выключенным.", "changed_files": ["webpanel/www/index.html", "lib/openwrt/proxy-service.sh", "UPDATES.json"], "steps": [], "full_install": false}
+{"v": "p-89.28", "type": "patch", "ts": "2026-12-28T18:11:28Z", "ref": "p-89.28", "desc": "Исправили автозапуск туннеля Telegram и моста RuTracker после перезагрузки OpenWrt. Если вы выключили туннель в панели, он останется выключенным.", "changed_files": ["webpanel/www/index.html", "lib/openwrt/proxy-service.sh", "UPDATES.json"], "steps": [], "full_install": false},
+{"v": "p-89.29", "type": "patch", "ts": "2026-12-28T19:47:36Z", "ref": "p-89.29", "desc": "Новые спонсоры проекта — Phenomenon и Татарин. Спасибо за поддержку z2k! ❤️", "changed_files": ["webpanel/www/index.html", "lib/menu.sh", "webpanel/www/js/pages/credits.js", "UPDATES.json"], "steps": [], "full_install": false}
   ]
 }
