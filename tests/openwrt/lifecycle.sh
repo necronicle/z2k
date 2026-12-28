@@ -570,13 +570,18 @@ echo 1987 > "$z/webpanel/port"
 /etc/init.d/z2k-panel reload
 wait_for protected /
 check_luci
+# procd reports a running process before its ports are ready for redirect.
+tg_rule() { nft list chain inet z2k_tg lan 2>/dev/null | grep -q "iifname \"$1\".*redirect to :1443"; }
 wait_for tunnel true
-nft list chain inet z2k_tg lan | grep -q 'iifname "lan0".*redirect to :1443'
+wait_for tg_rule lan0
+step "Telegram from a late Tailscale interface"
+sh /fixture/telegram.sh
 job tunnel/disable
 wait_for tunnel false
 wait_for absent nft list table inet z2k_tg
 job tunnel/enable
 wait_for tunnel true
+wait_for tg_rule tailscale0
 ubus call network.interface.lan down
 ACTION=ifdown INTERFACE=lan sh /etc/hotplug.d/iface/97-z2k
 addr=127.0.0.1
@@ -586,6 +591,7 @@ wait_for lan_ready
 ACTION=ifup INTERFACE=lan sh /etc/hotplug.d/iface/97-z2k
 addr=192.168.77.1
 wait_for protected /
+wait_for tg_rule tailscale0
 step "diagnostics and media helper"
 api diag/download > /tmp/report
 grep -q 'NFQUEUE 200' /tmp/report
@@ -613,6 +619,7 @@ rt_report bridge proxy 4 5
 wait_for dns_has rutracker.org 10.171.171.171
 api status | jsonfilter -e '@.rutracker.mode' | grep -qx proxy
 nft list chain inet z2k_rt lan | grep -q 'iifname "lan0".*redirect to :1445'
+if nft list table inet z2k_rt | grep -q tailscale0; then fail 'RT captured Tailscale'; fi
 rt_report fallback down 0 5
 wait_for absent dns_has rutracker.org 10.171.171.171
 api status | jsonfilter -e '@.rutracker.mode' | grep -qx fallback

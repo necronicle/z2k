@@ -23,6 +23,7 @@ docker build --platform "$platform" --build-arg "ROOTFS=openwrt/rootfs:$target-$
     -f tests/openwrt/Dockerfile -t "$image" lib/openwrt
 python3 tests/openwrt/fixture.py "$work/fixture" "$arch"
 cp tests/openwrt/start.sh tests/openwrt/transport.sh tests/openwrt/lifecycle.sh tests/openwrt/list-reload.sh tests/openwrt/warp.sh "$work/fixture"
+cp tests/openwrt/telegram.sh "$work/fixture"
 if [ -n "${OPENWRT_ENGINE_ARCHIVE:-}" ]; then
     cp "$OPENWRT_ENGINE_ARCHIVE" "$work/fixture/engine.tar.gz"
 else

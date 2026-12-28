@@ -1,6 +1,6 @@
 #!/bin/sh
-# procd следит за одним клиентом. Перенаправление действует только на LAN
-# и только пока все его порты открыты. При смене LAN соединения не рвём.
+# procd следит за одним клиентом. Перенаправление действует на LAN, для
+# Telegram ещё и на tailscale0, только пока все порты клиента открыты.
 Z=/opt/zapret2
 export ZAPRET2_DIR=$Z
 . "$Z/config"
@@ -76,6 +76,22 @@ rt_dns() {
     esac
 }
 
+# iifname работает и при запуске Tailscale после Z2K. Вход от устройства
+# tailnet ограничен теми же адресатами Telegram, что и в LAN. Проверяем
+# исходное назначение в input, чтобы чужой DNAT не открыл порты туннеля.
+tg_redirect() {
+    local family=$1 dst=$2 dports=$3 port=$4 src peer redirect
+    case "$family" in
+        ip) src=100.64.0.0/10 ;;
+        ip6) src=fd7a:115c:a1e0::/48 ;;
+    esac
+    peer="iifname \"tailscale0\" $family saddr $src"
+    redirect="$family daddr $dst tcp dport $dports redirect to :$port"
+    echo "$prefix $redirect"
+    echo "add rule inet $tbl lan $peer $redirect"
+    echo "add rule inet $tbl input $peer ct status dnat tcp dport $port ct original $family daddr $dst ct original proto-dst $dports return"
+}
+
 rules() (
     local mode=$1 lan prefix cidr listeners pid
     exec 9>"/var/run/$tbl.lock"
@@ -123,12 +139,12 @@ rules() (
             if [ "$kind" = rt ]; then
                 echo "$prefix ip daddr $sentinel tcp dport 443 redirect to :1445"
             else
-                echo "$prefix ip daddr { $(echo "$Z2K_TG_CIDRS" | sed 's/ /, /g') } tcp dport { 443, 5222 } redirect to :1443"
+                tg_redirect ip "{ $(echo "$Z2K_TG_CIDRS" | sed 's/ /, /g') }" '{ 443, 5222 }' 1443
                 while read -r cidr; do
-                    echo "$prefix ip daddr $cidr tcp dport 80 redirect to :1444"
+                    tg_redirect ip "$cidr" 80 1444
                 done < "$Z/etc/tg-cdn"
                 if [ "${DISABLE_IPV6:-1}" = 0 ] && _z2k_tg_listening6; then
-                    echo "$prefix ip6 daddr { $(echo "$Z2K_TG_CIDRS6" | sed 's/ /, /g') } tcp dport { 443, 5222 } redirect to :1443"
+                    tg_redirect ip6 "{ $(echo "$Z2K_TG_CIDRS6" | sed 's/ /, /g') }" '{ 443, 5222 }' 1443
                 fi
             fi
         fi
