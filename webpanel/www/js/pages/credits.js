@@ -548,6 +548,15 @@ export function renderCredits() {
           Phenomenon, спасибо за поддержку z2k! ❤️
         </p>
       </div>
+      <div class="card credits-card sponsor-card">
+        <div class="credits-badge sponsor-badge">${_icons.heart} Спонсор проекта</div>
+        <div class="credits-name">Татарин</div>
+        <p class="desc">
+          Звонок в дверь. «Кто там?» — «От Татарина». Пока мы шли открывать,
+          роутер уже открыл YouTube, Instagram и ещё пол-интернета.
+          Татарин, спасибо за поддержку z2k! ❤️
+        </p>
+      </div>
     </div>
   `;
 }
