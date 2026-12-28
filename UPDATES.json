@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "branch": "z2k-enhanced",
-  "seq": 243,
-  "current": "p-89.27",
+  "seq": 244,
+  "current": "p-89.28",
   "install_map": {
   "common/ipt.sh": ["/opt/zapret2/common/ipt.sh"],
   "files/000-zapret2.sh": ["/opt/etc/ndm/netfilter.d/000-zapret2.sh"],
@@ -266,7 +266,7 @@
   "lib/openwrt/network.sh": "de1580048a9df02f4c66e6ba6030d86963fd807a826c17ea313a7117d84544b7",
   "lib/openwrt/packages.sh": "4bdc5122d43dd50220b2d133c565163bd676339877f8e272ee5a9960d1ed5888",
   "lib/openwrt/panel.sh": "672f7612c787aecc7328f887f8152fece16016536f45f5dcf8d407fecea4b2bd",
-  "lib/openwrt/proxy-service.sh": "a51a24ecb8cb779800f793cb640d023424975f37d916bbcb9f712f3e13247e36",
+  "lib/openwrt/proxy-service.sh": "a15b34c315efcf8af90785cc170161022647a99212dafca50966b0026d517510",
   "lib/openwrt/proxy.sh": "9882633a0be4977f0b3376491796e84c549852624319a43eba2eb83fe8616eb1",
   "lib/openwrt/scheduler-service.sh": "1fd243f75ef2ca53d5e4ede7d53a447c140f725eed8548b2e69e3524156d9de5",
   "lib/openwrt/service.sh": "dc9b05a064ae8d833ded99e046604859bca94b98ad259861bd4ac1e7e55eadac",
@@ -318,7 +318,7 @@
   "webpanel/www/fonts/FiraSans-600-latin.woff2": "f3cc7b2756c566cf8172bfd269d805c4a1eb953f6b6ce8bf2b2ddf49c5422189",
   "webpanel/www/fonts/FiraSans-700-cyrillic.woff2": "42a8013e902099b563e434d3ccb3bed87ff6d6af8d80fe51ff203f2ac487673b",
   "webpanel/www/fonts/FiraSans-700-latin.woff2": "811e73619cc2909792e8fa134c8d1ed714b898310dd4cc218fc29e40a5dc2890",
-  "webpanel/www/index.html": "8207d022ff45e2772cc8537a76c9276b225ccbedc281425ebeaff1b7376dfbf5",
+  "webpanel/www/index.html": "2f6389a57280bba005f395ec70b5d0947a9f624b0b96274b01f5ef8b58fa881b",
   "webpanel/www/js/chrome.js": "00d1b0d172e719d57a54691866cfb5f59c97d6d12336850c93d8f10bcfa094be",
   "webpanel/www/js/core/api.js": "cafb8052f35f6991929c0f76d657d3569b74e544aa3cba84a1449f9818d8e3d4",
   "webpanel/www/js/core/auth.js": "7afe5b139737783402f45fb654b9383b24d68779aae93a0f5f1847608252ad8c",
@@ -759,6 +759,7 @@
 {"v": "p-89.24", "type": "patch", "ts": "2026-12-27T22:25:44Z", "ref": "p-89.24", "desc": "WARP быстрее обрабатывает ответы DNS и сохраняет свежие маршруты при фоновой проверке. Панель меньше нагружает роутер и при быстрой смене транспорта WARP сохраняет последний выбор. После обрыва связи панель снова показывает ход проверки мультимедиа.", "changed_files": ["webpanel/www/index.html", "files/z2k-warp.sh", "webpanel/cgi/actions.sh", "webpanel/cgi/api.sh", "webpanel/www/js/pages/diag.js", "webpanel/www/js/pages/warp.js", "webpanel/www/js/router.js", "z2k-warpd/builds/z2k-warpd-linux-amd64", "z2k-warpd/builds/z2k-warpd-linux-arm", "z2k-warpd/builds/z2k-warpd-linux-arm64", "z2k-warpd/builds/z2k-warpd-linux-mips", "z2k-warpd/builds/z2k-warpd-linux-mips64el", "z2k-warpd/builds/z2k-warpd-linux-mipsel", "z2k-warpd/builds/z2k-warpd-linux-mipsle", "z2k-warpd/builds/z2k-warpd-linux-ppc64", "z2k-warpd/builds/z2k-warpd-linux-riscv64", "z2k-warpd/builds/z2k-warpd-linux-x86", "UPDATES.json"], "steps": ["refresh-binaries"], "full_install": false},
 {"v": "p-89.25", "type": "patch", "ts": "2026-12-28T06:43:09Z", "ref": "p-89.25", "desc": "Если RuTracker недоступен и через прокси, и напрямую, после трёх неудачных проверок Z2K сам снимает подмену адреса и подключает обычные стратегии. После трёх успешных проверок мост включается снова. В панели видно, как сейчас открывается RuTracker, а при остановке Z2K подмена тоже снимается.", "changed_files": ["webpanel/www/index.html", "files/S99zapret2.new", "files/init.d/S96z2k-rt-proxy", "files/lists/rkn-false-positive.txt", "files/lists/rt-domains.txt", "files/z2k-rt-route.sh", "lib/config_official.sh", "lib/install.sh", "lib/openwrt/env.sh", "lib/openwrt/install.sh", "lib/openwrt/proxy-service.sh", "lib/openwrt/proxy.sh", "mtproxy-client/builds/z2k-rt-proxy-linux-amd64", "mtproxy-client/builds/z2k-rt-proxy-linux-arm", "mtproxy-client/builds/z2k-rt-proxy-linux-arm64", "mtproxy-client/builds/z2k-rt-proxy-linux-mips", "mtproxy-client/builds/z2k-rt-proxy-linux-mipsel", "mtproxy-client/builds/z2k-rt-proxy-linux-mipsle", "webpanel/cgi/actions.sh", "webpanel/cgi/api.sh", "webpanel/www/js/core/loadorder.js", "webpanel/www/style.css", "z2k.sh", "UPDATES.json"], "steps": ["regen-config", "validate-config", "refresh-binaries", "restart-service"], "full_install": false},
 {"v": "p-89.26", "type": "patch", "ts": "2026-12-28T12:47:26Z", "ref": "p-89.26", "desc": "На Keenetic исправили ошибку переключения моста RuTracker при работающих прокси. Роутер больше не пытается удалить отсутствующие записи и повторно сохранить те же настройки.", "changed_files": ["webpanel/www/index.html", "files/init.d/S96z2k-rt-proxy", "UPDATES.json"], "steps": [], "full_install": false},
-{"v": "p-89.27", "type": "patch", "ts": "2026-12-28T16:04:30Z", "ref": "p-89.27", "desc": "На OpenWrt Telegram теперь работает и через Tailscale, когда домашний роутер выбран как Exit Node. Подключаться напрямую к портам туннеля по-прежнему нельзя.", "changed_files": ["webpanel/www/index.html", "lib/openwrt/proxy.sh", "UPDATES.json"], "steps": [], "full_install": false}
+{"v": "p-89.27", "type": "patch", "ts": "2026-12-28T16:04:30Z", "ref": "p-89.27", "desc": "На OpenWrt Telegram теперь работает и через Tailscale, когда домашний роутер выбран как Exit Node. Подключаться напрямую к портам туннеля по-прежнему нельзя.", "changed_files": ["webpanel/www/index.html", "lib/openwrt/proxy.sh", "UPDATES.json"], "steps": [], "full_install": false},
+{"v": "p-89.28", "type": "patch", "ts": "2026-12-28T18:11:28Z", "ref": "p-89.28", "desc": "Исправили автозапуск туннеля Telegram и моста RuTracker после перезагрузки OpenWrt. Если вы выключили туннель в панели, он останется выключенным.", "changed_files": ["webpanel/www/index.html", "lib/openwrt/proxy-service.sh", "UPDATES.json"], "steps": [], "full_install": false}
   ]
 }
