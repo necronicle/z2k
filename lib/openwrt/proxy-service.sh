@@ -3,7 +3,13 @@ USE_PROCD=1
 START=98
 STOP=09
 proxy_kind() {
-    case "${initscript##*/}" in z2k-rt) echo rt ;; z2k-telegram) echo telegram ;; *) return 1 ;; esac
+    # В /etc/rc.d к имени службы добавляется приоритет запуска или остановки.
+    local name="${initscript##*/}"
+    case "${name#[SK][0-9][0-9]}" in
+        z2k-rt) echo rt ;;
+        z2k-telegram) echo telegram ;;
+        *) return 1 ;;
+    esac
 }
 start_service() {
     local root=/opt/zapret2 kind

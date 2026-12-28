@@ -24,6 +24,10 @@ wait_for() {
 }
 queued() { awk '$1 == 200 {ok=1} END {exit !ok}' /proc/net/netfilter/nfnetlink_queue; }
 absent() { ! "$@" >/dev/null 2>&1; }
+boot_service() {
+    local link
+    for link in /etc/rc.d/S??"$1"; do "$link" boot; done
+}
 api() {
     local request=$1
     shift
@@ -262,7 +266,7 @@ wait_for absent queued
 wait_for absent /etc/init.d/z2k-rt running tunnel
 wait_for absent test -e /tmp/hosts/z2k-rt
 # Restarting the auxiliary service alone cannot undo a manual stop.
-/etc/init.d/z2k-rt boot
+boot_service z2k-rt
 absent queued
 absent /etc/init.d/z2k-rt running tunnel
 absent nft list table inet z2k
@@ -579,6 +583,8 @@ sh /fixture/telegram.sh
 job tunnel/disable
 wait_for tunnel false
 wait_for absent nft list table inet z2k_tg
+boot_service z2k-telegram
+absent /etc/init.d/z2k-telegram running tunnel || fail 'boot enabled a disabled Telegram tunnel'
 job tunnel/enable
 wait_for tunnel true
 wait_for tg_rule tailscale0
@@ -650,17 +656,27 @@ dns_has kept.test 192.0.2.20
 step "service boot with empty runtime directories"
 sh "$z/z2k-ytimg-refresh.sh" apply - 192.0.2.22
 wait_for dns_has i.ytimg.com 192.0.2.22
-for svc in z2k-scheduler z2k-panel z2k; do /etc/init.d/"$svc" stop; done
+for svc in z2k-scheduler z2k-telegram z2k-panel z2k; do /etc/init.d/"$svc" stop; done
 wait_for absent queued
 wait_for absent protected /
+# procd can remove a service while its child is still closing the sockets.
+wait_for absent pidof tg-mtproxy-client
+wait_for absent pidof z2k-rt-proxy
+wait_for absent nft list table inet z2k_tg
+wait_for absent nft list table inet z2k_rt
 rm -rf /tmp/z2k-media /tmp/z2k-meta-observe /tmp/z2k-meta-dns-observe
 rm -f /tmp/z2k-gv-ips.txt /tmp/hosts/z2k
-for svc in z2k z2k-panel z2k-scheduler; do
-    for link in /etc/rc.d/S??"$svc"; do "$link" boot; done
+for svc in z2k z2k-panel z2k-rt z2k-telegram z2k-scheduler; do
+    boot_service "$svc"
 done
 wait_for queued
 wait_for protected /
 wait_for status_is active
+step "Telegram and RuTracker after boot through /etc/rc.d"
+wait_for tunnel true
+wait_for tg_rule lan0
+wait_for /etc/init.d/z2k-rt running tunnel
+wait_for test -s /var/run/z2k-rt.child
 wait_for dns_has i.ytimg.com 192.0.2.22
 [ -f /tmp/z2k-media/receipt ]
 [ -s /tmp/z2k-gv-ips.txt ]
