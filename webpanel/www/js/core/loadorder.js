@@ -81,9 +81,29 @@ function renderStatusGrid(s) {
     // поэтому «выкл» остаётся нейтральным, без warn.
     { label: "custom.d", value: bool(s.toggles.customd), kind: s.toggles.customd === "1" ? "good" : "" },
   ];
+  if (s.rutracker) {
+    const { mode, live, total } = s.rutracker;
+    const states = {
+      proxy: ["Прокси", "good"],
+      direct: ["Напрямую", "good"],
+      traffic: ["Через мост", "good"],
+      fallback: [s.toggles.category_rkn === "0" ? "Без подмены DNS" : "Стратегии", "warn"],
+      checking: ["Проверка", ""],
+      legacy: ["Нужно обновить мост", "warn"],
+      down: ["Проверка связи", "warn"],
+      off: ["Отключён", ""],
+      error: ["Ошибка переключения", "bad"],
+    };
+    const [route, kind] = states[mode] || ["Нет данных", "warn"];
+    const count = Number.isInteger(total) && Number.isInteger(live)
+      ? " · " + (mode === "proxy" ? "" : "прокси ") + live + "/" + total
+      : "";
+    cells.push({ label: "RuTracker", value: route + count, kind, row: "status-rt" });
+  }
   grid.innerHTML = cells.map(c => {
     const icon = statusIcon(c.kind);
-    return `<div class="status-cell ${c.kind}"><div class="label">${c.label}</div><div class="value">${icon ? `<span class="status-ico">${icon}</span>` : ""}${escapeHtml(c.value)}</div></div>`;
+    const classes = ["status-cell", c.kind, c.row].filter(Boolean).join(" ");
+    return `<div class="${classes}"><div class="label">${c.label}</div><div class="value">${icon ? `<span class="status-ico">${icon}</span>` : ""}${escapeHtml(c.value)}</div></div>`;
   }).join("");
   syncServiceButtons(s.service);
 }

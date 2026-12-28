@@ -4,6 +4,7 @@
 Z=/opt/zapret2
 export ZAPRET2_DIR=$Z
 . "$Z/config"
+[ "$1" != route ] || set -- rt "$@"
 kind=$1
 case "$kind" in
     telegram)
@@ -13,6 +14,7 @@ case "$kind" in
         binary=tg-mtproxy-client ;;
     rt)
         . "$Z/lib/openwrt/dns.sh"
+        . "$Z/z2k-rt-route.sh" || exit 1
         tbl=z2k_rt
         ports=1445
         binary=z2k-rt-proxy
@@ -34,7 +36,7 @@ ports_ready() {
 }
 
 rt_records() {
-    local dst=/tmp/hosts/z2k-rt tmp domain
+    local dst=/tmp/hosts/z2k-rt tmp domain pending="$RT_RUN/z2k-rt.dns-pending"
     [ "$kind" = rt ] || return 0
     if [ -e "$dst" ] || [ -L "$dst" ]; then
         [ ! -L "$dst" ] && grep -qxF '# managed by z2k-rt' "$dst" || return 1
@@ -48,24 +50,63 @@ rt_records() {
             if ow_dns_records | awk -v d="$domain" '$3==d {found=1} END{exit !found}'; then continue; fi
             echo "$sentinel $domain" >> "$tmp"
         done < "$Z/etc/rt-domains"
-        if cmp -s "$tmp" "$dst"; then rm -f "$tmp"; return 0; fi
-        chmod 644 "$tmp" && mv -f "$tmp" "$dst" || { rm -f "$tmp"; return 1; }
+        if cmp -s "$tmp" "$dst"; then
+            rm -f "$tmp"
+            [ -f "$pending" ] || return 0
+        else
+            chmod 644 "$tmp" && mv -f "$tmp" "$dst" || { rm -f "$tmp"; return 1; }
+        fi
     else
-        [ -e "$dst" ] || return 0
+        [ -e "$dst" ] || [ -f "$pending" ] || return 0
         rm -f "$dst" || return 1
     fi
-    ubus call service signal '{"name":"dnsmasq","signal":1}' >/dev/null 2>&1 || :
+    # The changed file alone doesn't mean a running dnsmasq reloaded it.
+    if ubus call service signal '{"name":"dnsmasq","signal":1}' >/dev/null 2>&1 || ! pidof dnsmasq >/dev/null 2>&1; then
+        rm -f "$pending"
+    else
+        : > "$pending"
+        return 1
+    fi
+}
+
+rt_dns() {
+    case "$1" in
+        bridge) rt_records live ;;
+        fallback) rt_records stop ;;
+    esac
 }
 
 rules() (
-    local mode=$1 lan prefix cidr listeners
+    local mode=$1 lan prefix cidr listeners pid
     exec 9>"/var/run/$tbl.lock"
     busybox flock 9 || exit 1
+    if [ "$mode" = route ]; then
+        # The worker may have finished a probe while LAN was down. Never
+        # publish the sentinel without a working LAN redirect.
+        [ "$kind" = rt ] && nft list chain inet "$tbl" lan 2>/dev/null | grep -q 'redirect to :1445' || exit 1
+        shift
+        rt_sample "$@"
+        exit $?
+    fi
     if nft list table inet "$tbl" >/dev/null 2>&1; then
         nft list chain inet "$tbl" owned_by_z2k >/dev/null 2>&1 || exit 1
         if [ "$mode" = stop ]; then nft delete table inet "$tbl" || exit 1; fi
     fi
-    if [ "$mode" = stop ]; then rt_records stop; exit $?; fi
+    if [ "$mode" = stop ]; then
+        [ "$kind" = rt ] || exit 0
+        rm -f "$RT_RUN/z2k-rt.child" "$RT_RUN/z2k-rt.status"
+        rt_release
+        exit $?
+    fi
+    # procd often starts the listener before netifd has brought LAN up.
+    # Register the child on readiness. A later reload has no $child of its own.
+    if [ "$kind" = rt ]; then
+        if [ "$mode" = guard ]; then
+            rm -f "$RT_RUN/z2k-rt.child" "$RT_RUN/z2k-rt.status"
+        elif [ -n "${child:-}" ]; then
+            echo "$child" > "$RT_RUN/z2k-rt.child" || exit 1
+        fi
+    fi
     lan=$(ubus call network.interface.lan status 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null)
     case "$lan" in *[!a-zA-Z0-9_.:+-]*) exit 1 ;; '') mode=guard ;; esac
     listeners=$(echo "$ports" | sed 's/ /, /g')
@@ -93,7 +134,15 @@ rules() (
         fi
         echo "add rule inet $tbl input tcp dport { $listeners } drop"
     } | nft -f - || exit 1
-    rt_records "$mode"
+    [ "$kind" = rt ] || exit 0
+    if [ "$mode" = live ]; then
+        pid=$(cat "$RT_RUN/z2k-rt.child" 2>/dev/null) && kill -0 "$pid" 2>/dev/null || exit 1
+        # Keep probing even if DNS cannot be updated on the first try.
+        rt_restore || rt_status "$pid" error 0 0
+    else
+        rm -f "$RT_RUN/z2k-rt.status"
+        rt_records stop
+    fi
 )
 cleanup() {
     trap - EXIT INT HUP TERM
@@ -104,6 +153,7 @@ cleanup() {
     rules stop
 }
 case "$2" in
+    route) shift; rules "$@"; exit $? ;;
     stop) rules stop; exit $? ;;
     reload) ports_ready all && rules live; exit $? ;;
     serve) ;;
@@ -121,6 +171,8 @@ for port in $ports; do set -- "$@" "--listen=:$port"; done
 if [ "$kind" = telegram ]; then
     [ -z "${Z2K_RELAY_URL:-}" ] || set -- "$@" "--tunnel-url=$Z2K_RELAY_URL"
     [ -z "${Z2K_RELAY_SECRET:-}" ] || set -- "$@" "--tunnel-secret=$Z2K_RELAY_SECRET"
+else
+    set -- "$@" "--so-mark=$DESYNC_MARK" "--route-hook=$Z/lib/openwrt/proxy.sh"
 fi
 GODEBUG=asyncpreemptoff=1 "$Z/bin/$binary" "$@" &
 child=$!

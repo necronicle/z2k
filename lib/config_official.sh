@@ -1398,6 +1398,15 @@ generate_nfqws2_opt_from_strategies() {
     # изменение общего условия требовало правки во всех местах сразу, и
     # промах был бы виден не в тестах, а у людей.
     local wl_excl="--hostlist-exclude=${lists_dir}/whitelist.txt"
+    # The live exclusion wins even over a frozen strategy, manual list or
+    # auto-discovered domain. Keep the file attached when empty. nfqws2
+    # reloads it on change, with no restart and no writes to state.tsv.
+    local rt_names="$lists_dir/rt-domains.txt" rt_guard="$lists_dir/rt-bridge.txt"
+    if [ -s "$rt_names" ]; then
+        # A comment means first start. An empty file is confirmed fallback.
+        [ -e "$rt_guard" ] || (umask 022; set -C; echo '# initial' > "$rt_guard") || [ -f "$rt_guard" ] || return 1
+        wl_excl="$wl_excl --hostlist-exclude=$rt_guard"
+    fi
     # Keep disabled YouTube out of broad RKN/auto lists as well.
     if [ "$category_youtube" = 0 ]; then
         local excluded
@@ -1471,6 +1480,7 @@ generate_nfqws2_opt_from_strategies() {
     # прокомментировано.
     local rkn_lists_head="--hostlist=${extra_strats_dir}/TCP/RKN/List.txt"
     local rkn_lists_tail=""
+    [ ! -s "$rt_names" ] || rkn_lists_tail=" --hostlist=$rt_names"
     # Shipped extras curated on top of runetfreedom RKN — domains users
     # reported missing (fast-torrent.ru etc). Refreshed on every install.
     [ -s "${lists_dir}/extra-domains.txt" ] && rkn_lists_tail="$rkn_lists_tail --hostlist=${lists_dir}/extra-domains.txt"

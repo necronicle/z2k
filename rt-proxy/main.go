@@ -94,13 +94,12 @@ func main() {
 			}
 		}
 	}
-	go p.healthLoop()
-
 	ln, err := net.Listen("tcp", *listenAddr)
 	if err != nil {
 		log.Fatalf("[rt-proxy] listen %s: %v", *listenAddr, err)
 	}
 	log.Printf("[rt-proxy] listening on %s, upstream %s:%s", *listenAddr, *proxyHost, *proxyPort)
+	go p.healthLoop()
 	serve(ln, p, *maxClients)
 }
 
@@ -169,11 +168,13 @@ func serve(ln net.Listener, p *pool, maxClients int) {
 // upstream proxy IP pool with background health-checking
 // ---------------------------------------------------------------------------
 type pool struct {
-	mu   sync.RWMutex
-	seed []string // immutable seed IPs from --ips; always kept as candidates
-	all  []string // current candidate set = seed ∪ latest-resolved ∪ currently-live
-	live []string // IPs that passed the latest CONNECT probe
-	rr   uint64   // round-robin cursor
+	mu           sync.RWMutex
+	seed         []string // immutable seed IPs from --ips; always kept as candidates
+	all          []string // current candidate set = seed ∪ latest-resolved ∪ currently-live
+	live         []string // IPs that passed the latest CONNECT probe
+	rr           uint64   // round-robin cursor
+	preferDirect atomic.Bool
+	served       atomic.Bool
 }
 
 func (p *pool) pick() string { return p.pickUntried(nil) }
@@ -216,17 +217,30 @@ func (p *pool) liveCount() int {
 }
 
 func (p *pool) healthLoop() {
+	var health routeHealth
 	p.resolve()        // populate the pool from DNS BEFORE the first probe
 	go p.refreshLoop() // and keep re-resolving in the background
 	for {
-		p.probeAll()
+		good, total := p.probeAll()
+		fast := false
+		if *routeHook != "" {
+			d := net.Dialer{Control: markControl(*soMark)}
+			direct := good == 0 && probeDirect(d.DialContext)
+			p.preferDirect.Store(direct)
+			s := health.observe(good, total, direct, p.served.Swap(false))
+			fast = good == 0 || s.action == "hold"
+			if err := s.publish(*routeHook); err != nil {
+				log.Printf("[rt-proxy] route %s (%s): %v, will retry", s.action, s.path, err)
+				fast = true
+			}
+		}
 		// RU blocks a rotating subset of the blockme pool, so there are windows where
 		// every currently-known IP is dead at once (health: 0/N live). While the pool
 		// is empty, re-resolve + re-probe every recoverEvery (~10s) instead of waiting
 		// a full healthEvery — otherwise the proxy starves a whole minute (or longer)
 		// after an upstream comes back, and rutracker stays dead the entire time.
 		d := *healthEvery
-		if p.liveCount() == 0 {
+		if fast || p.liveCount() == 0 {
 			d = *recoverEvery
 			p.resolve()
 		}
@@ -349,7 +363,7 @@ func (p *pool) resolve() {
 
 // probeAll probes every known IP in PARALLEL and atomically swaps in the live
 // set. Parallel keeps this ~= probeTO regardless of how many pool IPs are dead.
-func (p *pool) probeAll() {
+func (p *pool) probeAll() (int, int) {
 	p.mu.RLock()
 	all := append([]string(nil), p.all...)
 	p.mu.RUnlock()
@@ -379,6 +393,7 @@ func (p *pool) probeAll() {
 		}(ip)
 	}
 	wg.Wait()
+	verified := len(live)
 	// SAFETY VALVE. The strict bar is "delivers real body bytes of probe-path", which is
 	// what finally excluded the nodes that relay small answers and stall on a real page.
 	// But it now depends on a URL we do not own: if RuTracker renames or redirects that
@@ -405,6 +420,7 @@ func (p *pool) probeAll() {
 	if *verbose || len(live) != prev || len(live) == 0 {
 		log.Printf("[rt-proxy] health: %d/%d upstream IPs live", len(live), len(all))
 	}
+	return verified, len(all)
 }
 
 // verifyHealthSPKI сверяет открытый ключ листового сертификата с пином.
@@ -500,6 +516,10 @@ func probeProxy(ip string) (full bool, handshake bool) {
 	if h, _, e := net.SplitHostPort(host); e == nil {
 		host = h
 	}
+	return probePage(up, br, host, ip)
+}
+
+func probePage(up net.Conn, br *bufio.Reader, host, ip string) (bool, bool) {
 	// InsecureSkipVerify здесь остаётся — на Entware/musl нет системного
 	// CA-бандла, и обычная проверка цепочки просто не с чем сверяться. Но в
 	// ОТЛИЧИЕ от dialProxyDeadline, где сквозной TLS проверяет настоящий клиент
@@ -541,7 +561,7 @@ func probeProxy(ip string) (full bool, handshake bool) {
 		*probePath, host)
 	rd := bufio.NewReader(inner)
 	line, err := rd.ReadString('\n')
-	if err != nil || !strings.Contains(line, " 200") {
+	if fields := strings.Fields(line); err != nil || len(fields) < 2 || fields[1] != "200" {
 		if *verbose {
 			log.Printf("[rt-proxy] probe %s: no 200 for %s from %s (%q, %v)", ip, *probePath, host, strings.TrimSpace(line), err)
 		}
@@ -885,6 +905,13 @@ func connectTarget(p *pool, sni string, hello []byte) (net.Conn, *bufio.Reader) 
 	if *directFallback && strings.EqualFold(strings.TrimSuffix(sni, "."), echPublicName) {
 		return dialDirectFn(sni, hello)
 	}
+	// Do not spend pick-wait on a known empty pool while DIRECT is verified.
+	if *directFallback && p.preferDirect.Load() {
+		if c, br := dialDirectFn(sni, hello); c != nil {
+			return c, br
+		}
+		return dialUpstream(p, sni, hello)
+	}
 	// dialUpstream replays the ClientHello itself and only returns a tunnel that has
 	// already answered with real bytes, retrying other nodes as needed — so by here the
 	// upstream is proven, not merely connected.
@@ -1066,7 +1093,11 @@ func handle(client net.Conn, p *pool) {
 		done <- struct{}{}
 	}()
 	go func() {
-		n, e := io.Copy(client, &activityReader{r: br, touch: touch})
+		reader := &activityReader{r: br, touch: touch}
+		if *routeHook != "" && strings.EqualFold(strings.TrimSuffix(sni, "."), "rutracker.org") {
+			reader.served = &p.served
+		}
+		n, e := io.Copy(client, reader)
 		if hc, ok := client.(halfCloser); ok {
 			hc.CloseWrite()
 		}
@@ -1140,14 +1171,23 @@ func handle(client net.Conn, p *pool) {
 // bytes. A read returning (0, err) is not activity - counting it would keep a dead
 // tunnel alive forever, which is the exact hang this whole file exists to prevent.
 type activityReader struct {
-	r     io.Reader
-	touch func()
+	r      io.Reader
+	touch  func()
+	served *atomic.Bool
+	bytes  int
 }
 
 func (a *activityReader) Read(p []byte) (int, error) {
 	n, err := a.r.Read(p)
 	if n > 0 {
 		a.touch()
+		if a.served != nil {
+			a.bytes += n
+			if a.bytes >= *probeBytes {
+				a.served.Store(true)
+				a.served = nil
+			}
+		}
 	}
 	return n, err
 }

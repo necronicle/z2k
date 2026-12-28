@@ -115,13 +115,24 @@ $pending"
 }
 
 ow_service_manage() {
+    local rt="${INIT_SCRIPT}-rt" rt_rc=0
     case "$1" in
         start|boot|restart|reload) ow_set_engine_enabled 1 || return 1 ;;
         stop)
             ow_set_engine_enabled 0 || return 1
+            if [ -x "$rt" ]; then "$rt" stop || rt_rc=$?; fi
             ow_service_run "$@" || return $?
-            ow_clear_list_updates "$(ow_list_update_records)"
-            return ;;
+            ow_clear_list_updates "$(ow_list_update_records)" || return $?
+            return "$rt_rc" ;;
     esac
-    ow_service_apply "$@"
+    ow_service_apply "$@" || return $?
+    # Internal list/strategy restarts use ow_service_internal. Only the
+    # explicit service controls need to resume a stopped bridge.
+    case "$1" in
+        start|boot|restart|reload)
+            if [ -x "$rt" ] && [ -x "$ZAPRET2_DIR/bin/z2k-rt-proxy" ] &&
+               ! "$rt" running tunnel >/dev/null 2>&1; then
+                "$rt" start
+            fi ;;
+    esac
 }

@@ -1546,6 +1546,8 @@ step_build_zapret2() {
         # настоящем сбое копирования.
         z2k_backup_file "$ZAPRET2_DIR/lists/extra-domains.txt" extra-domains.txt || \
             die "Не удалось сохранить extra-domains в бэкап — установка прервана, чтобы не потерять ваши домены."
+        z2k_backup_file "$ZAPRET2_DIR/lists/rt-bridge.txt" rt-bridge.txt || \
+            die "Не удалось сохранить режим моста RuTracker."
         # Адресные исключения (вкладка «Исключения» -> «Адреса»). Лежат ВНУТРИ
         # дерева, которое reinstall уносит в .old и удаляет, поэтому без явного
         # бэкапа переустановка стирала их безвозвратно. Коварство в том, что
@@ -2447,16 +2449,23 @@ TMPJUNK
     # нет tcp16_targets.txt, и кнопка «Пробить 16 КБ» отвечала «нет списка
     # мишеней — отложено, код 2». Кладём обе копии, как ждёт карта
     # доставки (lib/release_map.sh): files/lists/ — эталон, lists/ — рабочая.
-    for iplist in telegram_ips.txt ipset-exclude.txt cf_extra_check_ips.txt rkn-false-positive.txt meta-ranges.txt google-ranges.txt \
+    for iplist in telegram_ips.txt ipset-exclude.txt cf_extra_check_ips.txt rkn-false-positive.txt rt-domains.txt meta-ranges.txt google-ranges.txt \
                   tcp16_targets.txt sni_wl_candidates.txt tcp16_nets.txt \
                   warp-endpoints.txt warp-scan-pools.txt youtube_ips.txt youtube_ips6.txt; do
-        deploy_critical_file "files/lists/${iplist}" "${ZAPRET2_DIR}/lists/${iplist}" 644 || true
+        if ! deploy_critical_file "files/lists/${iplist}" "${ZAPRET2_DIR}/lists/${iplist}" 644; then
+            [ "$iplist" != rt-domains.txt ] || die "Не удалось установить список доменов RuTracker."
+        fi
         if [ -s "${ZAPRET2_DIR}/lists/${iplist}" ] && [ ! -s "${ZAPRET2_DIR}/files/lists/${iplist}" ]; then
             mkdir -p "${ZAPRET2_DIR}/files/lists" 2>/dev/null
             cp -f "${ZAPRET2_DIR}/lists/${iplist}" "${ZAPRET2_DIR}/files/lists/${iplist}" 2>/dev/null || true
         fi
     done
 
+    # An empty guard is meaningful. Retain confirmed fallback through upgrades.
+    if [ -f "$backup_tmp/rt-bridge.txt" ]; then
+        cp -f "$backup_tmp/rt-bridge.txt" "$ZAPRET2_DIR/lists/rt-bridge.txt" &&
+            chmod 644 "$ZAPRET2_DIR/lists/rt-bridge.txt" || die "Не удалось восстановить режим моста RuTracker."
+    fi
     # extra-domains.txt: preserve user-added lines across reinstall.
     # The backup is user-owned, including comments and an explicitly empty
     # list. Restore it even when the updater uses an empty WORK_DIR.
@@ -4349,6 +4358,7 @@ step_finalize() {
     print_success "Keenetic NDM hook установлен (auto-restore iptables)"
     deploy_critical_file "files/init.d/S97z2k-http-tunnel"        "/opt/etc/init.d/S97z2k-http-tunnel" || return 1
     deploy_critical_file "files/ndm/91-z2k-http-tunnel-redirect.sh" "/opt/etc/ndm/netfilter.d/91-z2k-http-tunnel-redirect.sh" || return 1
+    deploy_critical_file "files/z2k-rt-route.sh"                   "$ZAPRET2_DIR/z2k-rt-route.sh" || return 1
     deploy_critical_file "files/init.d/S96z2k-rt-proxy"            "/opt/etc/init.d/S96z2k-rt-proxy" || return 1
     deploy_critical_file "files/ndm/92-z2k-rt-proxy-redirect.sh"    "/opt/etc/ndm/netfilter.d/92-z2k-rt-proxy-redirect.sh" || return 1
     # WARP: init движка z2k-warpd (start/stop; без бинаря — exit 0) и NDM-хук,

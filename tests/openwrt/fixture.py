@@ -19,6 +19,7 @@ bootstrap = (repo/'z2k.sh').read_text().replace((repo/'files/etc/z2k-update-pub.
 (dest/'z2k.sh').write_text(bootstrap)
 manifest = json.loads((repo/'UPDATES.json').read_text())
 paths = set(manifest['files_sha256'])
+paths.update(('files/z2k-rt-route.sh','files/lists/rt-domains.txt'))
 paths.update(str(p.relative_to(repo)) for p in (repo/'lib/openwrt').glob('*.sh'))
 paths.add('z2k-verify/builds/z2k-verify-linux-' + arch)
 sums = {}

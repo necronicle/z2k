@@ -12,7 +12,9 @@ start_service() {
         telegram)
             grep -q '^TG_PROXY_USER_DISABLED=1$' "$root/config" && return 0
             [ -x "$root/bin/tg-mtproxy-client" ] || return 1 ;;
-        rt) [ -x "$root/bin/z2k-rt-proxy" ] || return 0 ;;
+        rt)
+            [ -x "$root/bin/z2k-rt-proxy" ] && grep -qx ENABLED=1 "$root/config" &&
+                /etc/init.d/z2k running engine >/dev/null 2>&1 || return 0 ;;
     esac
     procd_open_instance tunnel
     procd_set_param command /bin/sh "$root/lib/openwrt/proxy.sh" "$kind" serve

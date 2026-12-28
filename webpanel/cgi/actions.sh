@@ -310,6 +310,35 @@ is_running() {
     pgrep -f "nfqws2 .*--fwmark=" >/dev/null 2>&1
 }
 
+# Only a local observation from the current bridge is valid. A stale
+# snapshot after a crash must never advertise working DNS or live nodes.
+rt_status_json() {
+    local run="${RT_RUN:-/var/run}" child pid mode live total stamp now missing='{"mode":"unknown"}'
+    if [ ! -x "$ZAPRET2_DIR/bin/z2k-rt-proxy" ] && [ ! -x /opt/sbin/z2k-rt-proxy ]; then
+        printf 'null'
+        return
+    fi
+    if [ "$1" = 0 ]; then printf '{"mode":"off"}'; return; fi
+    if ! read -r child 2>/dev/null < "$run/z2k-rt.child" ||
+       ! kill -0 "$child" 2>/dev/null; then printf '%s' "$missing"; return; fi
+    if ! read -r pid mode live total stamp 2>/dev/null < "$run/z2k-rt.status"; then
+        printf '{"mode":"checking"}'
+        return
+    fi
+    [ "$pid" = "$child" ] || { printf '%s' "$missing"; return; }
+    # A pre-upgrade worker cannot send periodic samples.
+    if [ "$mode" = legacy ]; then printf '{"mode":"legacy"}'; return; fi
+    case "$mode" in proxy|direct|traffic|down|fallback|error) ;; *) printf '%s' "$missing"; return ;; esac
+    case "$live:$total:$stamp" in *[!0-9:]*|:*|*::*|*:) printf '%s' "$missing"; return ;; esac
+    now=$(date +%s)
+    if [ "$stamp" -gt "$now" ] ||
+       [ "$stamp" -lt "$((now - 240))" ] || [ "$live" -gt "$total" ]; then
+        printf '%s' "$missing"
+        return
+    fi
+    printf '{"mode":"%s","live":%d,"total":%d}' "$mode" "$live" "$total"
+}
+
 service_status_string() {
     local _run="${1:-}" _inst="${2:-}"
     if [ -n "$_run" ]; then

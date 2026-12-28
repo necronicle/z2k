@@ -1,0 +1,5 @@
+^rutracker.org
+^rutracker.wiki
+^api.rutracker.cc
+^rep.rutracker.cc
+^static.rutracker.cc

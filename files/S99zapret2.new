@@ -2923,6 +2923,11 @@ z2k_policy_connmark_stop()
 }
 
 # Override NFQUEUE builders to respect connmark exclusion.
+Z2K_RT_SKIP=
+if [ -r "$ZAPRET_BASE/z2k-rt-route.sh" ]; then
+    . "$ZAPRET_BASE/z2k-rt-route.sh"
+    if _rt_mark=$(rt_d2k_mark); then Z2K_RT_SKIP="-m mark ! --mark $_rt_mark"; fi
+fi
 _fw_nfqws_post4()
 {
     # $1 - 1 - add, 0 - del
@@ -2936,7 +2941,7 @@ _fw_nfqws_post4()
 
         [ "$Z2K_CONNMARK_OK4" = "1" ] && connchk="-m connmark ! --mark $Z2K_CONNMARK_EXCLUDE"
 
-        rule="$(ipt_mark_filter) $connchk -m mark ! --mark $DESYNC_MARK/$DESYNC_MARK $2 $IPSET_EXCLUDE dst -j NFQUEUE --queue-num $3 --queue-bypass"
+        rule="$(ipt_mark_filter) $connchk ${Z2K_RT_SKIP:+$Z2K_RT_SKIP }-m mark ! --mark $DESYNC_MARK/$DESYNC_MARK $2 $IPSET_EXCLUDE dst -j NFQUEUE --queue-num $3 --queue-bypass"
         if [ -n "$4" ] ; then
             for i in $4; do
                 ipt_add_del $1 POSTROUTING -t mangle -o $i $rule || z2k_nfq_rc=$?
@@ -2960,7 +2965,7 @@ _fw_nfqws_post6()
 
         [ "$Z2K_CONNMARK_OK6" = "1" ] && connchk="-m connmark ! --mark $Z2K_CONNMARK_EXCLUDE"
 
-        rule="$(ipt_mark_filter) $connchk -m mark ! --mark $DESYNC_MARK/$DESYNC_MARK $2 $IPSET_EXCLUDE6 dst -j NFQUEUE --queue-num $3 --queue-bypass"
+        rule="$(ipt_mark_filter) $connchk ${Z2K_RT_SKIP:+$Z2K_RT_SKIP }-m mark ! --mark $DESYNC_MARK/$DESYNC_MARK $2 $IPSET_EXCLUDE6 dst -j NFQUEUE --queue-num $3 --queue-bypass"
         if [ -n "$4" ] ; then
             for i in $4; do
                 ipt6_add_del $1 POSTROUTING -t mangle -o $i $rule || z2k_nfq_rc=$?
@@ -4375,7 +4380,16 @@ esac
 
 case "$1" in
     start|stop|restart|start_fw|stop_fw|restart_fw|start_daemons|stop_daemons|restart_daemons)
-        _z2k_conntrack_locked _z2k_service_action "$1" "$(umask)"
+        _main_rc=0
+        _z2k_conntrack_locked _z2k_service_action "$1" "$(umask)" || _main_rc=$?
+        # Internal stops during maintenance keep ENABLED=1. A manual stop
+        # sets it to zero before calling init. S96 rechecks under its lock.
+        case "$1:$ENABLED:$_main_rc" in
+            stop:0:*|start:1:0|restart:1:0)
+                _rt_init=/opt/etc/init.d/S96z2k-rt-proxy
+                if [ -x "$_rt_init" ]; then "$_rt_init" sync || exit 1; fi ;;
+        esac
+        exit "$_main_rc"
         ;;
     status)
         status

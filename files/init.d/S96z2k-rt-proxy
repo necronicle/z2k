@@ -12,9 +12,8 @@ export PATH=/opt/sbin:/opt/bin:/opt/usr/sbin:/opt/usr/bin:/sbin:/usr/sbin:/bin:/
 # selected by IP — we select it by DOMAIN via an ndmc DNS-override onto a private
 # sentinel IP, then iptables-REDIRECT that sentinel to the local proxy.
 #
-# These RuTracker domains MUST be absent from the nfqws2 desync hostlist (the
-# installer drops them) — otherwise nfqws2 would mangle the client ClientHello
-# before it reaches this proxy. Companion NDM hook
+# The five names are excluded from strategies while pinned. During fallback
+# the listener and redirect remain for previously cached addresses. NDM hook
 # /opt/etc/ndm/netfilter.d/92-z2k-rt-proxy-redirect.sh re-inserts the REDIRECT
 # after every NDM netfilter regen. Installed by lib/install.sh.
 
@@ -29,23 +28,11 @@ LISTEN_PORT="1445"
 # обхода на СОБСТВЕННЫЙ работающий туннель — трата бюджета зондов и
 # вмешательство в него (поймано 12.09.2026 по журналу d2k).
 #
-# Источник значения — сперва конфигурация d2k, затем умолчание из его же
-# init-скрипта. Своего числа здесь нет намеренно: метка принадлежит ему, и
-# зашитая копия разошлась бы молча, а исключение перестало бы работать.
-# d2k не установлен — метки нет, поведение прежнее.
-D2K_INIT="/opt/etc/init.d/S99d2k"
-SO_MARK=""
-if [ -x "$D2K_INIT" ]; then
-    SO_MARK=$(sed -n 's/^MARK=//p' /opt/d2k/config 2>/dev/null | head -1)
-    [ -n "$SO_MARK" ] || SO_MARK=$(sed -n 's/^MARK=//p' "$D2K_INIT" 2>/dev/null | head -1)
-fi
-# Принимаем и десятичную, и шестнадцатеричную запись: в конфигурации d2k метка
-# записана как 0x2d, и флаг моста разбирает обе (strconv с основанием 0).
-case "$SO_MARK" in
-    0x*|0X*) MARK_ARG="--so-mark=$SO_MARK" ;;
-    ''|*[!0-9]*) MARK_ARG="" ;;
-    *) MARK_ARG="--so-mark=$SO_MARK" ;;
-esac
+# При совместной установке S99 исключает и точную метку d2k. Без d2k
+# используем DESYNC_MARK самого Z2K, в том числе для прямых проверок.
+ZAPRET2_DIR=/opt/zapret2
+. "$ZAPRET2_DIR/lib/utils.sh" || exit 1
+. "$ZAPRET2_DIR/z2k-rt-route.sh" || exit 1
 
 SENTINEL="10.171.171.171"
 # Exactly the set the OFFICIAL RuTracker extension proxies. Taken from the shipped
@@ -95,6 +82,9 @@ chmod 700 /tmp/z2k-log 2>/dev/null
 # a failed clear leaves rutracker pinned to the sentinel with no daemon listening,
 # so the site stays dead until someone reboots.
 dns_override_set() {
+    for d in $DOMAINS_LEGACY; do
+        LD_LIBRARY_PATH= ndmc -c "no ip host $d $SENTINEL" >/dev/null 2>&1
+    done
     for d in $DOMAINS; do
         LD_LIBRARY_PATH= ndmc -c "ip host $d $SENTINEL" >/dev/null 2>&1
     done
@@ -106,6 +96,31 @@ dns_override_clear() {
         LD_LIBRARY_PATH= ndmc -c "no ip host $d $SENTINEL" >/dev/null 2>&1
     done
     LD_LIBRARY_PATH= ndmc -c "system configuration save" >/dev/null 2>&1
+}
+
+# ndmc can return success even when a command didn't change the running
+# configuration. Verify the exact owned records before exposing the route.
+rt_pins_match() {
+    { LD_LIBRARY_PATH= ndmc -c 'show running-config' 2>/dev/null && echo __complete; } |
+        awk -v mode="$1" -v ip="$SENTINEL" -v names="$DOMAINS" -v old="$DOMAINS_LEGACY" '
+        BEGIN {n=split(names,hosts); m=split(old,legacy)}
+        $1=="ip" && $2=="host" && $4==ip {seen[tolower($3)]=1}
+        $1=="__complete" {ok=1}
+        END {
+            if (!ok) exit 1
+            for (i=1;i<=n;i++) if ((hosts[i] in seen) != (mode=="bridge")) exit 1
+            for (i=1;i<=m;i++) if (legacy[i] in seen) exit 1
+        }'
+}
+
+rt_dns() {
+    if [ "$1" = bridge ]; then redirect_add || return 1; fi
+    rt_pins_match "$1" && return 0
+    case "$1" in
+        bridge) dns_override_set || return 1 ;;
+        fallback) dns_override_clear || return 1 ;;
+    esac
+    rt_pins_match "$1"
 }
 
 # xtables-lock-safe iptables, same wrapper as the NDM hooks. WHY IT MATTERS HERE:
@@ -124,10 +139,10 @@ ipt() { iptables -w "$@" 2>/dev/null || iptables "$@" 2>/dev/null; }
 
 redirect_add() {
     ipt -t nat -C PREROUTING -d "$SENTINEL" -p tcp --dport 443 -j REDIRECT --to-port $LISTEN_PORT || \
-        ipt -t nat -I PREROUTING 1 -d "$SENTINEL" -p tcp --dport 443 -j REDIRECT --to-port $LISTEN_PORT
+        ipt -t nat -I PREROUTING 1 -d "$SENTINEL" -p tcp --dport 443 -j REDIRECT --to-port $LISTEN_PORT || return 1
     ipt -t nat -C OUTPUT -d "$SENTINEL" -p tcp --dport 443 -j REDIRECT --to-port $LISTEN_PORT || \
-        ipt -t nat -I OUTPUT 1 -d "$SENTINEL" -p tcp --dport 443 -j REDIRECT --to-port $LISTEN_PORT
-    deoffload_add
+        ipt -t nat -I OUTPUT 1 -d "$SENTINEL" -p tcp --dport 443 -j REDIRECT --to-port $LISTEN_PORT || return 1
+    deoffload_add || :
 }
 
 # CRITICAL (Keenetic MediaTek HNAT/PPE): keep the ENTIRE sentinel flow OFF the
@@ -162,12 +177,16 @@ redirect_del() {
 }
 
 start() {
-    [ -x "$BIN" ] || exit 0
+    rt_enabled || { stop; return; }
+    [ -x "$BIN" ] || { rt_switch fallback; return; }
     if [ -f "$PIDFILE" ] && kill -0 "$(cat $PIDFILE 2>/dev/null)" 2>/dev/null; then
         echo "z2k-rt-proxy already running (pid $(cat $PIDFILE))"
         return 0
     fi
     echo "Starting z2k-rt-proxy supervisor on :$LISTEN_PORT..."
+    local mark worker
+    mark=$(rt_d2k_mark) || mark=$(sed -n 's/^DESYNC_MARK=//p' "$ZAPRET2_DIR/config" | head -1)
+    rm -f "$RT_RUN/z2k-rt.status" "$RT_RUN/z2k-rt.child"
     # SUPERVISOR loop (s6/runit pattern in shell — Entware has no systemd/procd):
     # the pidfile holds the supervisor, parent of the daemon, respawning it on
     # exit with capped backoff. trap '' HUP preserves the MIPS busybox SIGHUP fix
@@ -179,12 +198,23 @@ start() {
         backoff=1
         while :; do
             t0=$(date +%s 2>/dev/null || echo 0)
+            # A failed binary download deliberately preserves the previous
+            # worker. Keep it serving instead of looping on an unknown flag.
+            set -- "--so-mark=${mark:-0x40000000}"
+            if GODEBUG=asyncpreemptoff=1 "$BIN" --help 2>&1 | grep -q '^[[:space:]]*-route-hook[[:space:]]'; then
+                set -- "$@" "--route-hook=$0"
+            else
+                echo '[rt-proxy] старый бинарник, автоматическое переключение недоступно' >> "$LOG"
+            fi
             # GODEBUG=asyncpreemptoff=1: disable Go's SIGURG-based async goroutine
             # preemption — it crashes the runtime on MIPS/mipsel (soft-float
             # Keenetics), the same guard S97z2k-http-tunnel / S98tg-tunnel use.
-            GODEBUG=asyncpreemptoff=1 $BIN --listen=:$LISTEN_PORT --timeout=15m $MARK_ARG </dev/null >> "$LOG" 2>&1 &
+            GODEBUG=asyncpreemptoff=1 "$BIN" --listen=:$LISTEN_PORT --timeout=15m "$@" </dev/null >> "$LOG" 2>&1 &
             child=$!
+            echo "$child" > "$RT_RUN/z2k-rt.child"
+            if [ "$#" = 1 ]; then rt_status "$child" legacy 0 0; fi
             wait "$child"
+            "$0" lost "$child" >> "$LOG" 2>&1
             t1=$(date +%s 2>/dev/null || echo 0)
             if [ $((t1 - t0)) -ge 60 ]; then
                 backoff=1
@@ -212,8 +242,14 @@ start() {
     ) >/dev/null 2>&1 </dev/null &
     echo $! > "$PIDFILE"
     sleep 2
-    dns_override_set
-    redirect_add
+    worker=$(cat "$RT_RUN/z2k-rt.child" 2>/dev/null)
+    kill -0 "$worker" 2>/dev/null || { rt_switch fallback; return; }
+    # A restart during fallback still serves clients with a cached sentinel.
+    if [ -f "$RT_GUARD" ] && [ ! -s "$RT_GUARD" ]; then redirect_add || :; fi
+    if ! rt_restore; then
+        rt_status "$worker" error 0 0
+        return 1
+    fi
 }
 
 stop_proxy() {
@@ -229,21 +265,45 @@ stop_proxy() {
         [ -n "$pid" ] && kill "$pid" 2>/dev/null
         rm -f "$PIDFILE"
     fi
+    rm -f "$RT_RUN/z2k-rt.child" "$RT_RUN/z2k-rt.status"
 }
 
 stop() {
     # Full teardown — only for real service stop / disable / uninstall.
     echo "Stopping z2k-rt-proxy..."
+    local rc=0
+    rt_release || rc=1
     stop_proxy
     redirect_del
-    dns_override_clear
+    return "$rc"
 }
 
+rt_dispatch() {
+    case "$1" in
+        route) shift; rt_sample "$@" ;;
+        lost)
+            [ "$2" = "$(cat "$RT_RUN/z2k-rt.child" 2>/dev/null)" ] || return 0
+            rt_switch fallback || return 1
+            rt_status "$2" error 0 0 ;;
+        sync) if rt_enabled; then start; else stop; fi ;;
+        start) start ;;
+        stop) stop ;;
+        # Keep the current DNS route while replacing the worker.
+        restart) stop_proxy; sleep 1; start ;;
+        *) echo "Usage: $0 {start|stop|restart}" ;;
+    esac
+}
+# Serialize commands with health reports even on Entware without flock.
+# A hook may spend up to 25s in ndmc. An explicit stop must outwait it.
+trap z2k_config_lock_release EXIT
+trap 'exit 1' HUP INT TERM
 case "$1" in
-    start)   start ;;
-    stop)    stop ;;
-    # restart bounces the daemon ONLY; the DNS override + REDIRECT stay up the
-    # whole time, so no window opens for clients to cache the real rutracker IP.
-    restart) stop_proxy; sleep 1; start ;;
-    *)       echo "Usage: $0 {start|stop|restart}" ;;
+    stop|sync|restart)
+        deadline=$(( $(date +%s) + 30 ))
+        until z2k_config_lock_acquire "$RT_RUN/z2k-rt" 2>/dev/null; do
+            [ "$(date +%s)" -lt "$deadline" ] || { echo "RuTracker service busy" >&2; exit 1; }
+            sleep 1
+        done ;;
+    *) z2k_config_lock_acquire "$RT_RUN/z2k-rt" || exit 1 ;;
 esac
+rt_dispatch "$@"

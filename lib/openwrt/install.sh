@@ -81,7 +81,7 @@ ow_payload() {
         lib/openwrt/env.sh lib/openwrt/packages.sh lib/openwrt/proxy.sh lib/openwrt/dns.sh lib/openwrt/snapshot.sh \
         lib/openwrt/warp.sh lib/openwrt/diag.sh lib/openwrt/hotplug.sh lib/openwrt/warp-init.sh \
         lib/openwrt/warp-run.sh lib/utils.sh lib/auto_update.sh lib/config_official.sh lib/strategies.sh \
-        z2k-auto-update.sh z2k-scheduler.sh z2k-media-test.sh z2k-warp.sh z2k-tg-redirect.sh \
+        z2k-auto-update.sh z2k-scheduler.sh z2k-media-test.sh z2k-warp.sh z2k-tg-redirect.sh z2k-rt-route.sh lists/rt-domains.txt \
         bin/z2k-detect bin/tg-mtproxy-client webpanel/cgi/actions.sh webpanel/cgi/api.sh webpanel/cgi/auth.sh \
         www/index.html webpanel/lighttpd.conf.in etc/z2k-update-pub.pem; do
         [ -s "$OW_STAGE/$f" ] || die "Неполный выпуск: нет $f"
@@ -131,7 +131,7 @@ ow_preserve() {
     local path
     for path in config state .z2k-meta-dns-status .z2k-meta-dns-pending .z2k-meta-media-owned \
         .z2k-scheduler-state .z2k-relay-id .z2k-media-resume .z2k-media-transaction lists/extra-domains.txt lists/custom-strategies lists/warp \
-        ipset lists/whitelist.txt lists/autohostlist-domains.txt lists/dns-check.txt webpanel/password extra_strats/cache webpanel/port webpanel/hosts; do
+        ipset lists/rt-bridge.txt lists/whitelist.txt lists/autohostlist-domains.txt lists/dns-check.txt webpanel/password extra_strats/cache webpanel/port webpanel/hosts; do
         if [ -e "$OW_ROOT/$path" ]; then
             rm -rf "${OW_STAGE:?}/$path"
             cp -a "$OW_ROOT/$path" "$OW_STAGE/$path"

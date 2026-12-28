@@ -284,11 +284,12 @@ case "$method $path" in
             IFS= read -r au_hour
             IFS= read -r autohostlist
             IFS= read -r game_warp
+            IFS= read -r enabled
         } <<EOF_FLAGS
 $(read_flags "$CONFIG_FILE" '\n' DISABLE_CUSTOM=1 Z2K_CATEGORY_YOUTUBE=1 Z2K_CATEGORY_RKN=1 \
     Z2K_CATEGORY_DISCORD_VOICE=1 Z2K_GV_SERVER_REPLY2=1 Z2K_YT_QUIC_OFF=0 Z2K_QUIC_OFF=0 \
     Z2K_DYNAMIC_TTL=1 Z2K_AUTO_UPDATE_ENABLED=1 Z2K_MEDIA_NIGHTLY=1 Z2K_AU_HOUR=02 \
-    Z2K_AUTOHOSTLIST=0 GAME_WARP_ENABLED=0)
+    Z2K_AUTOHOSTLIST=0 GAME_WARP_ENABLED=0 ENABLED=1)
 EOF_FLAGS
         # UI wants positive "customd_enabled"
         if [ "$disable_cd" = "0" ]; then customd="1"; else customd="0"; fi
@@ -320,7 +321,9 @@ EOF_FLAGS
         printf ',"media_nightly":';            json_string "${media_nightly:-1}"
         printf ',"au_hour":';                json_string "${au_hour:-02}"
         printf ',"autohostlist":';           json_string "${autohostlist:-0}"
-        printf '},"tunnel":{"running":%s}}\n' "${tunnel_running:-false}"
+        printf '},"rutracker":'
+        rt_status_json "$enabled"
+        printf ',"tunnel":{"running":%s}}\n' "${tunnel_running:-false}"
         exit 0
         ;;
 

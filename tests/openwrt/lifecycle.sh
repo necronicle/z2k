@@ -259,11 +259,21 @@ wait "$server" || :
 step "panel service control"
 job service/stop
 wait_for absent queued
+wait_for absent /etc/init.d/z2k-rt running tunnel
+wait_for absent test -e /tmp/hosts/z2k-rt
+# Restarting the auxiliary service alone cannot undo a manual stop.
+/etc/init.d/z2k-rt boot
+absent queued
+absent /etc/init.d/z2k-rt running tunnel
 absent nft list table inet z2k
 status_is stopped
 rm -f /tmp/z2k-gv-ips.txt
 job service/start
 queued || fail 'panel finished before NFQUEUE was ready'
+wait_for /etc/init.d/z2k-rt running tunnel
+wait_for test -s /var/run/z2k-rt.child
+kill -0 "$(cat /var/run/z2k-rt.child)"
+absent test -e /tmp/hosts/z2k-rt
 [ -s /tmp/z2k-gv-ips.txt ]
 # Проверяем именно применение списков без внешней сети.
 apply_lists() (
@@ -592,8 +602,39 @@ echo '192.0.2.20 kept.test' >/tmp/hosts/from-user
 ubus call service set '{"name":"dnsmasq","instances":{"test":{"command":["/usr/sbin/dnsmasq","-k","--no-resolv","--no-hosts","--addn-hosts=/tmp/hosts","--listen-address=127.0.0.1","--bind-interfaces","--user=root"]}}}'
 dns_has() { nslookup "$1" 127.0.0.1 2>/dev/null | grep -qF "$2"; }
 wait_for dns_has kept.test 192.0.2.20
+step "RuTracker route switch with real dnsmasq and the running bridge"
+rt_child=$(cat /var/run/z2k-rt.child)
+rt_report() { sh "$z/lib/openwrt/proxy.sh" route "$rt_child" "$@"; }
+# The container is deliberately offline. Pause its external probes while
+# replaying confirmed observations to the real system hook.
+kill -STOP "$rt_child"
+engine=$(pidof nfqws2)
+rt_report bridge proxy 4 5
 wait_for dns_has rutracker.org 10.171.171.171
+api status | jsonfilter -e '@.rutracker.mode' | grep -qx proxy
 nft list chain inet z2k_rt lan | grep -q 'iifname "lan0".*redirect to :1445'
+rt_report fallback down 0 5
+wait_for absent dns_has rutracker.org 10.171.171.171
+api status | jsonfilter -e '@.rutracker.mode' | grep -qx fallback
+[ ! -s "$z/lists/rt-bridge.txt" ]
+/etc/init.d/z2k-rt reload
+rt_report hold direct 0 5
+absent test -e /tmp/hosts/z2k-rt
+nft list chain inet z2k_rt lan | grep -q 'redirect to :1445'
+rt_report bridge direct 0 5
+wait_for dns_has static.rutracker.cc 10.171.171.171
+api status | jsonfilter -e '@.rutracker.mode' | grep -qx direct
+cmp "$z/lists/rt-domains.txt" "$z/lists/rt-bridge.txt"
+dns_has kept.test 192.0.2.20
+[ "$engine" = "$(pidof nfqws2)" ]
+kill -CONT "$rt_child"
+/etc/init.d/z2k-rt stop
+wait_for absent test -s "$z/lists/rt-bridge.txt"
+wait_for absent dns_has rutracker.org 10.171.171.171
+queued
+/etc/init.d/z2k-rt start
+wait_for test -s /var/run/z2k-rt.child
+[ ! -s "$z/lists/rt-bridge.txt" ]
 sh "$z/z2k-ytimg-refresh.sh" apply - 192.0.2.22
 wait_for dns_has i.ytimg.com 192.0.2.22
 sh "$z/z2k-ytimg-refresh.sh" restore 192.0.2.22 -
@@ -656,6 +697,7 @@ preserved() {
     grep -qx 'Z2K_CATEGORY_DISCORD_VOICE=0' "$z/config" || fail category
     grep -qx 'Z2K_DYNAMIC_TTL=0' "$z/config" || fail ttl
     grep -q '^example.test$' "$z/lists/whitelist.txt" || fail whitelist
+    [ -f "$z/lists/rt-bridge.txt" ] && [ ! -s "$z/lists/rt-bridge.txt" ] || fail 'update reset RuTracker fallback'
     grep -q '^local-id$' "$z/.z2k-relay-id" || fail identity
     if ! tunnel false; then
         /etc/init.d/z2k-telegram status || :

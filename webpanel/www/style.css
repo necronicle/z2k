@@ -1373,6 +1373,14 @@ body[data-page="login"] #app { max-width: none; }
 .status-cell.good .value { color: var(--good); }
 .status-cell.warn .value { color: var(--warn); }
 .status-cell.bad  .value { color: var(--bad); }
+.status-cell.status-rt {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.status-rt .label { margin-bottom: 0; }
 .status-cell .status-ico {
   display: inline-flex;
   flex-shrink: 0;
