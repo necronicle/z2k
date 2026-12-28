@@ -63,8 +63,8 @@ for d in $LEGACY; do
 done
 
 # --- 2. cleanup covers the union --------------------------------------------
-# S96's own clear path.
-clr=$(sed -n '/^dns_override_clear()/,/^}/p' "$S96")
+# S96 computes the changes for both directions in the same function.
+clr=$(sed -n '/^rt_pin_changes()/,/^}/p' "$S96")
 case "$clr" in
     *'$DOMAINS'*) ok "S96 clear path iterates the current set" ;;
     *)            no "S96 clear path iterates the current set" '$DOMAINS' "not referenced" ;;

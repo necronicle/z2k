@@ -81,46 +81,51 @@ chmod 700 /tmp/z2k-log 2>/dev/null
 # shell inherited /opt/lib and did nothing. The damaging half is the CLEAR path -
 # a failed clear leaves rutracker pinned to the sentinel with no daemon listening,
 # so the site stays dead until someone reboots.
-dns_override_set() {
-    for d in $DOMAINS_LEGACY; do
-        LD_LIBRARY_PATH= ndmc -c "no ip host $d $SENTINEL" >/dev/null 2>&1
-    done
-    for d in $DOMAINS; do
-        LD_LIBRARY_PATH= ndmc -c "ip host $d $SENTINEL" >/dev/null 2>&1
-    done
-    LD_LIBRARY_PATH= ndmc -c "system configuration save" >/dev/null 2>&1
-}
 
-dns_override_clear() {
-    for d in $DOMAINS $DOMAINS_LEGACY; do
-        LD_LIBRARY_PATH= ndmc -c "no ip host $d $SENTINEL" >/dev/null 2>&1
-    done
-    LD_LIBRARY_PATH= ndmc -c "system configuration save" >/dev/null 2>&1
-}
-
-# ndmc can return success even when a command didn't change the running
-# configuration. Verify the exact owned records before exposing the route.
-rt_pins_match() {
-    { LD_LIBRARY_PATH= ndmc -c 'show running-config' 2>/dev/null && echo __complete; } |
+# NDM logs every attempt to delete an absent record, even with stderr closed.
+# Emit commands only for missing or obsolete pairs, using our own constants.
+rt_pin_changes() {
+    { LD_LIBRARY_PATH= ndmc -c 'show running-config' 2>/dev/null && printf '\n__complete\n'; } |
         awk -v mode="$1" -v ip="$SENTINEL" -v names="$DOMAINS" -v old="$DOMAINS_LEGACY" '
-        BEGIN {n=split(names,hosts); m=split(old,legacy)}
-        $1=="ip" && $2=="host" && $4==ip {seen[tolower($3)]=1}
-        $1=="__complete" {ok=1}
+        function unquote(s) {return s ~ /^"[^"]+"$/ ? substr(s,2,length(s)-2) : s}
+        {sub(/\r$/, "")}
+        $0=="__complete" {ok=1; next}
+        NF {config=1}
+        $1=="ip" && $2=="host" && unquote($4)==ip {seen[tolower(unquote($3))]=1}
         END {
-            if (!ok) exit 1
-            for (i=1;i<=n;i++) if ((hosts[i] in seen) != (mode=="bridge")) exit 1
-            for (i=1;i<=m;i++) if (legacy[i] in seen) exit 1
+            if (!ok || !config) exit 1
+            m=split(old,legacy)
+            for (i=1;i<=m;i++)
+                if (legacy[i] in seen) print "no ip host",legacy[i],ip
+            n=split(names,hosts)
+            for (i=1;i<=n;i++) {
+                h=hosts[i]
+                if (mode=="bridge") {
+                    if (!(h in seen)) print "ip host",h,ip
+                } else if (h in seen) print "no ip host",h,ip
+            }
         }'
 }
 
 rt_dns() {
-    if [ "$1" = bridge ]; then redirect_add || return 1; fi
-    rt_pins_match "$1" && return 0
+    local changes cmd
     case "$1" in
-        bridge) dns_override_set || return 1 ;;
-        fallback) dns_override_clear || return 1 ;;
+        bridge) redirect_add || return 1 ;;
+        fallback) ;;
+        *) return 1 ;;
     esac
-    rt_pins_match "$1"
+    changes=$(rt_pin_changes "$1") || return 1
+    [ -n "$changes" ] || return 0
+    while IFS= read -r cmd; do
+        LD_LIBRARY_PATH= ndmc -c "$cmd" </dev/null >/dev/null 2>&1 || :
+    done <<EOF
+$changes
+EOF
+    # NDM can report success without applying a command. Never save a
+    # partial change or write flash again on a retry with no changes.
+    changes=$(rt_pin_changes "$1") || return 1
+    [ -z "$changes" ] || return 1
+    LD_LIBRARY_PATH= ndmc -c 'system configuration save' >/dev/null 2>&1
 }
 
 # xtables-lock-safe iptables, same wrapper as the NDM hooks. WHY IT MATTERS HERE:
