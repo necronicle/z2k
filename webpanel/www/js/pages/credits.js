@@ -538,6 +538,16 @@ export function renderCredits() {
           Первый тост — за тебя!
         </p>
       </div>
+      <div class="card credits-card sponsor-card">
+        <div class="credits-badge sponsor-badge">${_icons.heart} Спонсор проекта</div>
+        <div class="credits-name">Phenomenon</div>
+        <p class="desc">
+          Провайдер пишет «Доступ ограничен», а YouTube на телевизоре
+          спрашивает «Вы всё ещё смотрите?» Смотрим, родной, смотрим.
+          Учёные называют это феноменом, а мы даже знаем его ник.
+          Phenomenon, спасибо за поддержку z2k! ❤️
+        </p>
+      </div>
     </div>
   `;
 }
