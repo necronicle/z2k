@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "branch": "z2k-enhanced",
-  "seq": 247,
-  "current": "p-89.32",
+  "seq": 248,
+  "current": "p-89.33",
   "install_map": {
   "common/ipt.sh": ["/opt/zapret2/common/ipt.sh"],
   "files/000-zapret2.sh": ["/opt/etc/ndm/netfilter.d/000-zapret2.sh"],
@@ -255,7 +255,7 @@
   "files/z2k-ytimg-refresh.sh": "f37eb9e19fc2161a90d798a60b6b0dd696f495b545cc1d348573864849094176",
   "lib/auto_update.sh": "9c138db537b9c65c3217fc04c2318b4e5328ef81b4fd1b174312a1baeb00380d",
   "lib/config.sh": "48ce8a12848dc893ff8b102dc607f9079369b17132a440971dd29870ae852614",
-  "lib/config_official.sh": "a49a9933e8b9b245099e7c4206fbbdda2eb5008e99d0e92f071a8621991cd9c0",
+  "lib/config_official.sh": "c917afa157e70c673c1ea7377d5c63df6d51deaf1da97edbe8e314dc3a12cd3e",
   "lib/install.sh": "24a5c501f158756f757c7f9892956f036285723d981af9c4789a71dd419854d8",
   "lib/menu.sh": "bc3be666b2cd118d22c07c3d6f3abf4243e01bfe3ddd0418fa1cfd58446cd8b0",
   "lib/openwrt/control.sh": "b24f68a60ea74c80b5a79dedfdca66853ffd4a6ef7804eec6755bb7b2534e2c3",
@@ -320,7 +320,7 @@
   "webpanel/www/fonts/FiraSans-600-latin.woff2": "f3cc7b2756c566cf8172bfd269d805c4a1eb953f6b6ce8bf2b2ddf49c5422189",
   "webpanel/www/fonts/FiraSans-700-cyrillic.woff2": "42a8013e902099b563e434d3ccb3bed87ff6d6af8d80fe51ff203f2ac487673b",
   "webpanel/www/fonts/FiraSans-700-latin.woff2": "811e73619cc2909792e8fa134c8d1ed714b898310dd4cc218fc29e40a5dc2890",
-  "webpanel/www/index.html": "1539ba53d96534aedfb855ffe533deedfaac38cc3ddce5cb6f833678c9a2b928",
+  "webpanel/www/index.html": "56c1595fc356649c97e3bae42db1e01444f93ce5e16cac2d979df75c6f7b8654",
   "webpanel/www/js/chrome.js": "00d1b0d172e719d57a54691866cfb5f59c97d6d12336850c93d8f10bcfa094be",
   "webpanel/www/js/core/api.js": "cafb8052f35f6991929c0f76d657d3569b74e544aa3cba84a1449f9818d8e3d4",
   "webpanel/www/js/core/auth.js": "7afe5b139737783402f45fb654b9383b24d68779aae93a0f5f1847608252ad8c",
@@ -765,6 +765,7 @@
 {"v": "p-89.28", "type": "patch", "ts": "2026-12-28T18:11:28Z", "ref": "p-89.28", "desc": "Исправили автозапуск туннеля Telegram и моста RuTracker после перезагрузки OpenWrt. Если вы выключили туннель в панели, он останется выключенным.", "changed_files": ["webpanel/www/index.html", "lib/openwrt/proxy-service.sh", "UPDATES.json"], "steps": [], "full_install": false},
 {"v": "p-89.29", "type": "patch", "ts": "2026-12-28T19:47:36Z", "ref": "p-89.29", "desc": "Новые спонсоры проекта — Phenomenon и Татарин. Спасибо за поддержку z2k! ❤️", "changed_files": ["webpanel/www/index.html", "lib/menu.sh", "webpanel/www/js/pages/credits.js", "UPDATES.json"], "steps": [], "full_install": false},
 {"v": "p-89.30", "type": "patch", "ts": "2026-12-29T07:02:56Z", "ref": "p-89.30", "desc": "На OpenWrt исправили обрывы соединений через WARP на устройствах в домашней сети. Правило для туннеля теперь создаётся автоматически и восстанавливается после перезагрузки межсетевого экрана.", "changed_files": ["webpanel/www/index.html", "lib/openwrt/warp.sh", "z2k-warpd/builds/z2k-warpd-linux-amd64", "z2k-warpd/builds/z2k-warpd-linux-arm", "z2k-warpd/builds/z2k-warpd-linux-arm64", "z2k-warpd/builds/z2k-warpd-linux-mips", "z2k-warpd/builds/z2k-warpd-linux-mips64el", "z2k-warpd/builds/z2k-warpd-linux-mipsel", "z2k-warpd/builds/z2k-warpd-linux-mipsle", "z2k-warpd/builds/z2k-warpd-linux-ppc64", "z2k-warpd/builds/z2k-warpd-linux-riscv64", "z2k-warpd/builds/z2k-warpd-linux-x86", "UPDATES.json"], "steps": ["refresh-binaries"], "full_install": false},
-{"v": "p-89.32", "type": "patch", "ts": "2026-12-29T11:25:47Z", "ref": "p-89.32", "desc": "Вместо Preflight для видео YouTube теперь можно выбрать один из трёх режимов. Если ролики по-прежнему зависают, выключите «Видео YouTube (WS)» и попробуйте новую стратегию № 1 для googlevideo.com. В проверку обрыва на 16 КБ добавили сеть Google.", "changed_files": ["webpanel/www/index.html", "files/000-zapret2.sh", "files/S99zapret2.new", "files/fake/tls_clienthello_www_google_com_2.bin", "files/lists/sni_wl_candidates.txt", "files/lists/tcp16_nets.txt", "files/lists/tcp16_targets.txt", "files/lua/z2k-alert.lua", "files/lua/z2k-quic-silence.lua", "files/lua/z2k-youtube-ws.lua", "files/z2k-config-validator.sh", "files/z2k-diag.sh", "files/z2k-nfqueue-selfheal.sh", "lib/config_official.sh", "lib/install.sh", "lib/openwrt/daemon.sh", "lib/openwrt/diag.sh", "lib/openwrt/network.sh", "lib/strategies.sh", "strats_new2.txt", "webpanel/cgi/actions.sh", "webpanel/cgi/api.sh", "webpanel/www/js/pages/toggles.js", "z2k-detect/builds/z2k-detect-linux-386", "z2k-detect/builds/z2k-detect-linux-amd64", "z2k-detect/builds/z2k-detect-linux-arm", "z2k-detect/builds/z2k-detect-linux-arm64", "z2k-detect/builds/z2k-detect-linux-mips", "z2k-detect/builds/z2k-detect-linux-mips64le", "z2k-detect/builds/z2k-detect-linux-mipsle", "z2k-detect/builds/z2k-detect-linux-ppc64", "z2k-detect/builds/z2k-detect-linux-riscv64", "z2k.sh", "UPDATES.json"], "steps": ["regen-strategies", "regen-config", "validate-config", "refresh-binaries", "restart-service"], "full_install": false}
+{"v": "p-89.32", "type": "patch", "ts": "2026-12-29T11:25:47Z", "ref": "p-89.32", "desc": "Вместо Preflight для видео YouTube теперь можно выбрать один из трёх режимов. Если ролики по-прежнему зависают, выключите «Видео YouTube (WS)» и попробуйте новую стратегию № 1 для googlevideo.com. В проверку обрыва на 16 КБ добавили сеть Google.", "changed_files": ["webpanel/www/index.html", "files/000-zapret2.sh", "files/S99zapret2.new", "files/fake/tls_clienthello_www_google_com_2.bin", "files/lists/sni_wl_candidates.txt", "files/lists/tcp16_nets.txt", "files/lists/tcp16_targets.txt", "files/lua/z2k-alert.lua", "files/lua/z2k-quic-silence.lua", "files/lua/z2k-youtube-ws.lua", "files/z2k-config-validator.sh", "files/z2k-diag.sh", "files/z2k-nfqueue-selfheal.sh", "lib/config_official.sh", "lib/install.sh", "lib/openwrt/daemon.sh", "lib/openwrt/diag.sh", "lib/openwrt/network.sh", "lib/strategies.sh", "strats_new2.txt", "webpanel/cgi/actions.sh", "webpanel/cgi/api.sh", "webpanel/www/js/pages/toggles.js", "z2k-detect/builds/z2k-detect-linux-386", "z2k-detect/builds/z2k-detect-linux-amd64", "z2k-detect/builds/z2k-detect-linux-arm", "z2k-detect/builds/z2k-detect-linux-arm64", "z2k-detect/builds/z2k-detect-linux-mips", "z2k-detect/builds/z2k-detect-linux-mips64le", "z2k-detect/builds/z2k-detect-linux-mipsle", "z2k-detect/builds/z2k-detect-linux-ppc64", "z2k-detect/builds/z2k-detect-linux-riscv64", "z2k.sh", "UPDATES.json"], "steps": ["regen-strategies", "regen-config", "validate-config", "refresh-binaries", "restart-service"], "full_install": false},
+{"v": "p-89.33", "type": "patch", "ts": "2026-12-29T13:03:00Z", "ref": "p-89.33", "desc": "Исправили откат обновления при включённом автохостлисте и режиме «Видео YouTube (WS)». Теперь можно обновиться, оставив оба режима включёнными.", "changed_files": ["webpanel/www/index.html", "lib/config_official.sh", "UPDATES.json"], "steps": ["regen-config", "validate-config", "restart-service"], "full_install": false}
   ]
 }
