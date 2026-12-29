@@ -128,9 +128,8 @@ H.test('previously unprotected TCP fakes carry an invalid checksum',function()
     -- референсные наборы один в один, своих добавок фулинга в нём не бывает.
     -- Номера живут в пуле и переезжают с каждой перестановкой по качеству:
     -- 30.10.2026 пулы переставлены замером на линии владельца, yt 24 -> 38,
-    -- gv 19 -> 23. rkn здесь нет: его плечи референсного набора своих добавок
-    -- фулинга не несут.
-    for key,num in pairs({yt_tcp='38',gv_tcp='23'}) do
+    -- gv 19 -> 23. После вставки новой первой стратегии оба номера выросли на 1.
+    for key,num in pairs({yt_tcp='39',gv_tcp='24'}) do
         local checked=false
         for _,ins in ipairs(all[key]) do
             if ins.func=='fake' and ins.arg.strategy==num then
@@ -145,17 +144,18 @@ end)
 -- 30.10.2026: в gv дописаны шесть плеч гугловой строки референсного набора, и
 -- пул переставлен по замеру. Нумерация сплошная, а близнецы, различающиеся
 -- только seqovl, переехали с 31 и 32 на 36 и 37.
-H.test('GV slot 32 is distinct while the contiguous numbering is retained',function()
+-- Новая первая стратегия сдвинула эту пару на 37 и 38.
+H.test('GV multisplit variants stay distinct and the numbering is contiguous',function()
     local ids,slot6,slot11,mx={},nil,nil,0
     for _,ins in ipairs(all.gv_tcp) do
         if ins.arg.strategy then
             local n=tonumber(ins.arg.strategy); ids[n]=true
             if n>mx then mx=n end
         end
-        if ins.func=='multisplit' and ins.arg.strategy=='36' then slot6=ins.arg end
-        if ins.func=='multisplit' and ins.arg.strategy=='37' then slot11=ins.arg end
+        if ins.func=='multisplit' and ins.arg.strategy=='37' then slot6=ins.arg end
+        if ins.func=='multisplit' and ins.arg.strategy=='38' then slot11=ins.arg end
     end
-    H.eq(39,mx)
+    H.eq(40,mx)
     for i=1,mx do H.eq(true,ids[i]) end
     H.eq(nil,ids[mx+1])
     H.eq('1',slot6.seqovl); H.eq(nil,slot11.seqovl)
