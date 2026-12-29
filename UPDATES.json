@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "branch": "z2k-enhanced",
-  "seq": 245,
-  "current": "p-89.29",
+  "seq": 246,
+  "current": "p-89.30",
   "install_map": {
   "common/ipt.sh": ["/opt/zapret2/common/ipt.sh"],
   "files/000-zapret2.sh": ["/opt/etc/ndm/netfilter.d/000-zapret2.sh"],
@@ -274,7 +274,7 @@
   "lib/openwrt/warp-init.sh": "d6cc326a6888a9cd68cb13eedf581ce1203c310fd581e77ff3a20c5b4385f7e9",
   "lib/openwrt/warp-run.sh": "6a92c7d8509f308da6d6ecfc2be00e519c256cf5b06846e016b5111455732697",
   "lib/openwrt/warp-service.sh": "f7eeffef2da8c8a6d91215d592d835a12f312a5cc267039acc2845f66a76975b",
-  "lib/openwrt/warp.sh": "249b3c0bd509031950be3af4ff96f9a51c9a37533e46d62ab06b5d6e5027ab87",
+  "lib/openwrt/warp.sh": "0ca0d4e4f10bf938c31a840186c8b924fe17961b93661d07e1665c4f3bbc2853",
   "lib/strategies.sh": "87f1ced9815120a019ef1f7f9256e212ca8e32374ea213fd1fc839e3e51fa705",
   "lib/utils.sh": "32acf713241be1a90b396083f02f4c5aa0d31bc17b512b987117bc0c616387b1",
   "lib/wan.sh": "7f66e83516031bf66ea5f185804e0c90442507d7a75c95a7bc27f6b86d639129",
@@ -318,7 +318,7 @@
   "webpanel/www/fonts/FiraSans-600-latin.woff2": "f3cc7b2756c566cf8172bfd269d805c4a1eb953f6b6ce8bf2b2ddf49c5422189",
   "webpanel/www/fonts/FiraSans-700-cyrillic.woff2": "42a8013e902099b563e434d3ccb3bed87ff6d6af8d80fe51ff203f2ac487673b",
   "webpanel/www/fonts/FiraSans-700-latin.woff2": "811e73619cc2909792e8fa134c8d1ed714b898310dd4cc218fc29e40a5dc2890",
-  "webpanel/www/index.html": "960ce5ccf27b8bbbe393ce4c5cef12f81c0076952b862108a79f80820262fdad",
+  "webpanel/www/index.html": "68100e8f401be36e64f2b48c37aefa196fc007cc4991c3d524c994cea8067600",
   "webpanel/www/js/chrome.js": "00d1b0d172e719d57a54691866cfb5f59c97d6d12336850c93d8f10bcfa094be",
   "webpanel/www/js/core/api.js": "cafb8052f35f6991929c0f76d657d3569b74e544aa3cba84a1449f9818d8e3d4",
   "webpanel/www/js/core/auth.js": "7afe5b139737783402f45fb654b9383b24d68779aae93a0f5f1847608252ad8c",
@@ -353,16 +353,16 @@
   "z2k-detect/builds/z2k-detect-linux-mipsle": "e7efccf91b5a32bdfbd09c037f06bdb419feebef8ad729d1395f9d35817fbc6a",
   "z2k-detect/builds/z2k-detect-linux-ppc64": "e7474458b0dce40f2df351ccef87187d295dff13da406956085c0a443c682964",
   "z2k-detect/builds/z2k-detect-linux-riscv64": "0dde6b73bea2d1458f1b30fb68df832230db025b8f66ff829c4fb151c8d47283",
-  "z2k-warpd/builds/z2k-warpd-linux-amd64": "6c08afa8955123a3a99b66b5c9c74063ca3f5fb6a3abe23be70d08eca2de7479",
-  "z2k-warpd/builds/z2k-warpd-linux-arm": "b996604b692372e6d1bb553c252031277aae0119950148a9bba9f59ce20abb1f",
-  "z2k-warpd/builds/z2k-warpd-linux-arm64": "46c70cf37b89ebc9fc9755a5934cfc6b6b0c25f99be9c257f866104adb8ea46d",
-  "z2k-warpd/builds/z2k-warpd-linux-mips": "6e53becc318dd91d76481a5d2b0bb8ef033493f9e0f2092adafd2ab86d121108",
-  "z2k-warpd/builds/z2k-warpd-linux-mips64el": "d4892094311fa676110694f8ba9d4037e9f237a1c3b1e434b7857120ba3e43fe",
-  "z2k-warpd/builds/z2k-warpd-linux-mipsel": "b2f828fd5f22faa41421570510ac51c7f908fea6c6efa82331ff1d03517a5cab",
-  "z2k-warpd/builds/z2k-warpd-linux-mipsle": "b2f828fd5f22faa41421570510ac51c7f908fea6c6efa82331ff1d03517a5cab",
-  "z2k-warpd/builds/z2k-warpd-linux-ppc64": "c5fa844432eac0f6bc07f4c54dd59d49ee68624ac11920f31c567e7fdcddd1b6",
-  "z2k-warpd/builds/z2k-warpd-linux-riscv64": "89bfe44be9c98843de3e85bed709b079e990123c19c276e323c5a81ae2175f2c",
-  "z2k-warpd/builds/z2k-warpd-linux-x86": "1bf7efc64f2adc7ca9d5e26a1cd44b15dc96fac61298916803017a14f027ae73",
+  "z2k-warpd/builds/z2k-warpd-linux-amd64": "692f0795c5ad13635dfbbf2e256b6942b756415f10d3fc38c1fab1f9770db043",
+  "z2k-warpd/builds/z2k-warpd-linux-arm": "1fb50bf7647b11724b84e742f4d41957f53627136301fd531a43e457aae08b0d",
+  "z2k-warpd/builds/z2k-warpd-linux-arm64": "671d619a94810a643b8a2b3f249ec72a1eeb982e1460b1a6a0bf36cd17d60821",
+  "z2k-warpd/builds/z2k-warpd-linux-mips": "c7e1a6c91b0cae2d6f1df72576807fa2e032b7f1495ed7bacae089ef2bd5a08f",
+  "z2k-warpd/builds/z2k-warpd-linux-mips64el": "db7ba05f7d173f722804afe3497ecf47c63984a05c0d4073173953815bf38d7b",
+  "z2k-warpd/builds/z2k-warpd-linux-mipsel": "57bfdde1f1d90284517bd4fea4f163b82ce38120dd2b49cbf39ea62a21e92cdf",
+  "z2k-warpd/builds/z2k-warpd-linux-mipsle": "57bfdde1f1d90284517bd4fea4f163b82ce38120dd2b49cbf39ea62a21e92cdf",
+  "z2k-warpd/builds/z2k-warpd-linux-ppc64": "0ad6fb51bf27f5d9144e452a042533e8e547b5f8b3900d56d63cfeffe85036c6",
+  "z2k-warpd/builds/z2k-warpd-linux-riscv64": "82a0a2970940d8a25d324a254d57108a2cdbbee8e04a3ac58386c3a1b0ae0929",
+  "z2k-warpd/builds/z2k-warpd-linux-x86": "d518ae6740f259067fc93b2ccc67e43d64c6d67f79dd72851ca09a1e4bf1b7fe",
   "z2k.sh": "8f837007fe2563b269a3749b802f235131f921b329d37f9168b00f9ba141e66a"
   },
   "history": [
@@ -761,6 +761,7 @@
 {"v": "p-89.26", "type": "patch", "ts": "2026-12-28T12:47:26Z", "ref": "p-89.26", "desc": "На Keenetic исправили ошибку переключения моста RuTracker при работающих прокси. Роутер больше не пытается удалить отсутствующие записи и повторно сохранить те же настройки.", "changed_files": ["webpanel/www/index.html", "files/init.d/S96z2k-rt-proxy", "UPDATES.json"], "steps": [], "full_install": false},
 {"v": "p-89.27", "type": "patch", "ts": "2026-12-28T16:04:30Z", "ref": "p-89.27", "desc": "На OpenWrt Telegram теперь работает и через Tailscale, когда домашний роутер выбран как Exit Node. Подключаться напрямую к портам туннеля по-прежнему нельзя.", "changed_files": ["webpanel/www/index.html", "lib/openwrt/proxy.sh", "UPDATES.json"], "steps": [], "full_install": false},
 {"v": "p-89.28", "type": "patch", "ts": "2026-12-28T18:11:28Z", "ref": "p-89.28", "desc": "Исправили автозапуск туннеля Telegram и моста RuTracker после перезагрузки OpenWrt. Если вы выключили туннель в панели, он останется выключенным.", "changed_files": ["webpanel/www/index.html", "lib/openwrt/proxy-service.sh", "UPDATES.json"], "steps": [], "full_install": false},
-{"v": "p-89.29", "type": "patch", "ts": "2026-12-28T19:47:36Z", "ref": "p-89.29", "desc": "Новые спонсоры проекта — Phenomenon и Татарин. Спасибо за поддержку z2k! ❤️", "changed_files": ["webpanel/www/index.html", "lib/menu.sh", "webpanel/www/js/pages/credits.js", "UPDATES.json"], "steps": [], "full_install": false}
+{"v": "p-89.29", "type": "patch", "ts": "2026-12-28T19:47:36Z", "ref": "p-89.29", "desc": "Новые спонсоры проекта — Phenomenon и Татарин. Спасибо за поддержку z2k! ❤️", "changed_files": ["webpanel/www/index.html", "lib/menu.sh", "webpanel/www/js/pages/credits.js", "UPDATES.json"], "steps": [], "full_install": false},
+{"v": "p-89.30", "type": "patch", "ts": "2026-12-29T07:02:56Z", "ref": "p-89.30", "desc": "На OpenWrt исправили обрывы соединений через WARP на устройствах в домашней сети. Правило для туннеля теперь создаётся автоматически и восстанавливается после перезагрузки межсетевого экрана.", "changed_files": ["webpanel/www/index.html", "lib/openwrt/warp.sh", "z2k-warpd/builds/z2k-warpd-linux-amd64", "z2k-warpd/builds/z2k-warpd-linux-arm", "z2k-warpd/builds/z2k-warpd-linux-arm64", "z2k-warpd/builds/z2k-warpd-linux-mips", "z2k-warpd/builds/z2k-warpd-linux-mips64el", "z2k-warpd/builds/z2k-warpd-linux-mipsel", "z2k-warpd/builds/z2k-warpd-linux-mipsle", "z2k-warpd/builds/z2k-warpd-linux-ppc64", "z2k-warpd/builds/z2k-warpd-linux-riscv64", "z2k-warpd/builds/z2k-warpd-linux-x86", "UPDATES.json"], "steps": ["refresh-binaries"], "full_install": false}
   ]
 }
