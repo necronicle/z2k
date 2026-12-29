@@ -1416,7 +1416,7 @@ generate_nfqws2_opt_from_strategies() {
             *)
                 ws_actions="--lua-desync=multidisorder:pos=1,midsld-1:ip_id=zero" ;;
         esac
-        nfqws2_opt_lines="--name=GooglevideoWS --filter-tcp=443 --hostlist-domains=googlevideo.com $wl_excl --payload=all --lua-desync=z2k_ws_retry --lua-desync=z2k_ws_window:wsize=1:scale=1 --payload=tls_client_hello $ws_actions --new\\n"
+        nfqws2_opt_lines="--name=GooglevideoWS --filter-tcp=443 --hostlist-domains=googlevideo.com $wl_excl --payload=all --in-range=-s1 --lua-desync=z2k_ws_retry --lua-desync=z2k_ws_compensate --in-range=x --lua-desync=z2k_ws_window:wsize=1:scale=1 --payload=tls_client_hello $ws_actions --new\\n"
     fi
 
     # --------------------------------------------------------------------------

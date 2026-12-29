@@ -43,7 +43,7 @@ for mode in default ws-disorder ws-disorder2 ws-fake invalid; do
     opt=$(gen "$mode" "$setting" 1)
     line=$(printf '%s\n' "$opt" | awk -f "$ROOT/tests/lib/nfqws2_flatten.awk" | awk 'NF {print;exit}')
     has '--name=GooglevideoWS --filter-tcp=443 --hostlist-domains=googlevideo.com' "$line"
-    has '--payload=all --lua-desync=z2k_ws_retry --lua-desync=z2k_ws_window:wsize=1:scale=1 --payload=tls_client_hello' "$line"
+    has '--payload=all --in-range=-s1 --lua-desync=z2k_ws_retry --lua-desync=z2k_ws_compensate --in-range=x --lua-desync=z2k_ws_window:wsize=1:scale=1 --payload=tls_client_hello' "$line"
     absent 'circular' "$line"
     absent 'z2k_restore_wscale' "$line"
     has '--name=TCPWindowRecovery --filter-tcp=443 --filter-l7=tls --lua-desync=z2k_restore_wscale' "$opt"
@@ -112,7 +112,7 @@ done
 for f in files/S99zapret2.new lib/openwrt/daemon.sh; do
     grep -q -- '--ipcache-hostname=1' "$ROOT/$f"
 done
-for key in z2k_ws_window z2k_ws_retry; do
+for key in z2k_ws_window z2k_ws_retry z2k_ws_compensate; do
     grep -qw "$key" "$ROOT/files/z2k-config-validator.sh"
 done
 echo '[PASS] installer, startup and release'

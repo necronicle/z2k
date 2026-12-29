@@ -20,7 +20,7 @@ mock_ipt() {
 }
 iptablesw() { mock_ipt "$@"; }
 ip6tablesw() { mock_ipt "$@"; }
-QNUM=203 NFQWS2_TCP_PKT_OUT=25 DESYNC_MARK=0x40000000 DISABLE_IPV4=0 DISABLE_IPV6=0
+QNUM=203 NFQWS2_TCP_PKT_OUT=25 NFQWS2_TCP_PKT_IN=10 DESYNC_MARK=0x40000000 DISABLE_IPV4=0 DISABLE_IPV6=0
 NFQWS2_OPT="--name=GooglevideoWS --filter-tcp=443"
 NFQWS2_ENABLE=1 FWTYPE=iptables broken=0
 z2k_ws_fw_start
@@ -31,6 +31,10 @@ grep -q -- '-o wan6 .*--u32 52&0xFFFF=1' "$tmp/cmd"
 ! grep -Eq 'queue-num 210|--sport 53|gv-ips' "$tmp/cmd" || exit 1
 z2k_ws_fw_stop
 for f in 4 6; do test ! -e "$tmp/z2k-ws.$f"; done
+NFQWS2_TCP_PKT_IN=0
+z2k_ws_fw_start
+for f in 4 6; do test ! -e "$tmp/z2k-ws.$f"; done
+NFQWS2_TCP_PKT_IN=10
 broken=1
 z2k_ws_fw_start
 for f in 4 6; do test ! -e "$tmp/z2k-ws.$f"; done

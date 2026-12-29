@@ -26,14 +26,15 @@ function rawsend_dissect(d,opt)
     sends[#sends+1] = {dis=d,opt=opt}
     return not reject
 end
-function wssize_fixer(_,d)
+function u32add(a,b) return (a+b)%4294967296 end
+function wssize(_,d)
     assert(d.arg.wsize=="1")
     d.scale=d.arg.scale or "unchanged"
     return VERDICT_MODIFY
 end
 dofile(root.."/files/lua/z2k-youtube-ws.lua")
 local function flow(v6)
-    local dis={payload="hello",tcp={th_flags=TH_ACK,th_win=64000,th_dport=443,options={{kind=TCP_KIND_SCALE,data="\7"}}}}
+    local dis={payload="hello",tcp={th_seq=555,th_flags=TH_ACK,th_win=64000,th_dport=443,options={{kind=TCP_KIND_SCALE,data="\7"}}}}
     if v6 then dis.ip6={ip6_dst=string.rep("\0",15).."\1",ip6_nxt=6}
     else dis.ip={ip_dst="\192\0\2\1"} end
     return {},{dis=dis,outgoing=true,ifin="lan",ifout="wan",l7payload="tls_client_hello",
@@ -56,11 +57,13 @@ for _,v6 in ipairs({false,true}) do
         c,d=flow(v6)
         d.dis.payload,d.dis.tcp.th_flags,d.l7payload="",TH_SYN,"empty"
         assert(z2k_ws_retry(c,d)==nil)
+        assert(z2k_ws_compensate({},d)==nil)
         assert(z2k_ws_window({},d)==VERDICT_MODIFY)
         assert(d.scale==(ok and "1" or "unchanged"))
         d.dis.payload,d.dis.tcp.th_flags,d.l7payload="hello",TH_ACK,"tls_client_hello"
         assert(z2k_ws_retry(c,d)==nil and #sends==2)
         ready={}
+        z2k_ws_compensate({},d)
         assert(z2k_ws_window({},d)==VERDICT_MODIFY and d.scale==(ok and "1" or "unchanged"))
     end
 end
@@ -103,7 +106,7 @@ other.track.pos.direct={tcp={scale=7}}
 local tcp=other.dis.tcp
 tcp.th_win=500
 assert(z2k_restore_wscale(c,other)==nil and tcp.th_win==500)
-other.track.lua_state.ws_scale=true
+other.track.lua_state.ws_window={confirmed=true,factor=64}
 assert(z2k_restore_wscale({},other)==VERDICT_MODIFY and tcp.th_win==32000)
 tcp.th_win=65535
 z2k_restore_wscale({},other)
@@ -115,6 +118,44 @@ tcp.th_win=500
 other.outgoing=false
 assert(z2k_restore_wscale({},other)==nil and tcp.th_win==500)
 other.outgoing=true
-other.track.pos.direct.tcp.scale=1
+other.track.lua_state.ws_window.confirmed=false
 assert(z2k_restore_wscale({},other)==nil and tcp.th_win==500)
 print("[PASS] changed SNI on shared addresses")
+
+-- Сквозной обмен SYN, SYN-ACK, первый запрос, ACK с окном 500.
+-- На SYN сохраняется исходный сдвиг, ACK учитывает ответ сервера.
+for _,v6 in ipairs({false,true}) do
+    for _,case in ipairs({"ok","refused","lost","bad-ack","offload","signed","malformed"}) do
+        local c,d=flow(v6)
+        local tcp=d.dis.tcp
+        local path="/var/run/z2k-ws."..(v6 and "6" or "4")
+        ready[path]=case~="offload" and {} or nil
+        d.dis.payload,d.l7payload,tcp.th_seq,tcp.th_flags="","empty",4294967295,TH_SYN
+        assert(not z2k_ws_compensate(c,d))
+        ready[path]=nil
+        assert(not z2k_ws_compensate(c,d))
+        z2k_ws_window(c,d)
+        assert(d.scale==(case=="offload" and "unchanged" or "1"))
+        d.outgoing=false
+        tcp.th_flags,tcp.th_ack=TH_SYN+TH_ACK,case=="bad-ack" and 1 or 0
+        tcp.options={{kind=TCP_KIND_SCALE,data="\6"}}
+        if case=="refused" then tcp.options={} end
+        if case=="signed" then tcp.options[2]={kind=TCP_KIND_AO} end
+        if case=="malformed" then tcp.options[1].data="\15" end
+        if case~="lost" then assert(not z2k_ws_compensate(c,d)) end
+        d.outgoing=true
+        tcp.options,tcp.th_flags,tcp.th_win={},TH_ACK,500
+        assert(not z2k_ws_compensate(c,d) and tcp.th_win==500)
+        d.dis.payload,d.l7payload="hello","tls_client_hello"
+        assert(not z2k_ws_compensate(c,d) and tcp.th_win==500)
+        d.dis.payload,d.l7payload="","empty"
+        for _,win in ipairs({0,1,500,5000,65535}) do
+            tcp.th_win=win
+            local verdict=z2k_ws_compensate(c,d)
+            local expected=case=="ok" and math.min(65535,win*64) or win
+            assert(tcp.th_win==expected,case)
+            assert(verdict==(expected~=win and VERDICT_MODIFY or nil),case)
+        end
+    end
+end
+print("[PASS] WS учитывает согласование масштаба, повтор SYN, IPv4 и IPv6")

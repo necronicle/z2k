@@ -1,7 +1,7 @@
 -- GooglevideoWS. На SYN движок уже может знать имя по кэшу SNI.
 -- Позднее первое имя даёт клиенту одну попытку заново согласовать окно.
 -- luacheck: read globals b_ipcache_hostname stat instance_cutoff execution_plan_cancel
--- luacheck: read globals dis_reverse rawsend_opts_base wssize_fixer TCP_KIND_MD5 TCP_KIND_AO
+-- luacheck: read globals dis_reverse rawsend_opts_base wssize u32add TCP_KIND_SCALE TCP_KIND_MD5 TCP_KIND_AO
 local limits, size, last = {}, 0, 0
 local function reserve(ip, now)
 	-- Ограничиваем повтор по адресу назначения TCP/443. Сборка старых
@@ -87,41 +87,78 @@ function z2k_ws_retry(ctx, d)
 	return VERDICT_DROP
 end
 
--- Менять масштаб можно только на SYN и при готовом продолжении очереди.
--- Решение закрепляется до конца соединения, включая повторные SYN.
-function z2k_ws_window(ctx, d)
-	if not d.outgoing then instance_cutoff(ctx, false); return end
-	if not eligible(d) then return end
-	local st, dis = d.track.lua_state, d.dis
-	if st.ws_scale == nil then
-		local syn = bitand(dis.tcp.th_flags, flags) == TH_SYN
-		local family = dis.ip6 and "6" or "4"
-		st.ws_scale = syn and (not dis.ip6 or dis.ip6.ip6_nxt == 6)
-			and stat("/var/run/z2k-ws."..family) ~= nil
+local function shift(tcp)
+	local i = find_tcp_option(tcp.options, TCP_KIND_SCALE)
+	local data = i and tcp.options[i].data
+	if type(data) == "string" and #data == 1 and data:byte() <= 14 then
+		return data:byte()
 	end
-	if st.ws_scale then return wssize_fixer(ctx, d) end
+end
+
+local function compensate(d, window)
+	local tcp = d.dis.tcp
+	if not window.confirmed or not eligible(d) or tcp.th_win == 0 or tcp.th_win == 65535
+		or bitand(tcp.th_flags, TH_ACK + TH_RST + TH_SYN) ~= TH_ACK then return end
+	tcp.th_win = math.min(tcp.th_win * window.factor, 65535)
+	return VERDICT_MODIFY
+end
+
+-- Смотрим исходные параметры SYN до вызова wssize. Пересчёт имеет смысл,
+-- только если сервер тоже прислал Window Scale в ответ на этот SYN.
+function z2k_ws_compensate(ctx, d)
+	local st, dis = d.track and d.track.lua_state, d.dis
+	local tcp = dis.tcp
+	if not st or not tcp or dis.frag or dis.frag_off then return end
+	local window, phase = st.ws_window, bitand(tcp.th_flags, flags)
+	if d.outgoing and phase == TH_SYN then
+		if window and window.seq == tcp.th_seq then return end
+		st.ws_window = nil
+		if not eligible(d) or #(dis.payload or "") > 0 or (dis.ip6 and dis.ip6.ip6_nxt ~= 6) then return end
+		local scale = shift(tcp)
+		if not scale or scale <= 1 then return end
+		local family = dis.ip6 and "6" or "4"
+		if stat("/var/run/z2k-ws."..family) then
+			st.ws_window = {seq=tcp.th_seq, factor=2^(scale-1)}
+		end
+		return
+	end
+	if not window then return end
+	if not d.outgoing then
+		if phase == TH_SYN + TH_ACK and tcp.th_ack == u32add(window.seq, 1)
+			and not find_tcp_option(tcp.options, TCP_KIND_MD5)
+			and not find_tcp_option(tcp.options, TCP_KIND_AO) then
+			window.confirmed = shift(tcp) ~= nil
+			if window.confirmed then instance_cutoff(ctx, false) else instance_cutoff(ctx) end
+		end
+		return
+	end
+	if not window.started then
+		if #(dis.payload or "") > 0 and eligible(d) then window.started = true end
+		return
+	end
+	return compensate(d, window)
+end
+
+-- Штатный wssize снимается на первом пакете с данными. Если роутер
+-- не сможет увидеть последующие ACK, исходный масштаб оставляем клиенту.
+function z2k_ws_window(ctx, d)
+	if not eligible(d) then return end
+	if d.track.lua_state.ws_window then return wssize(ctx, d) end
 	local scale = d.arg.scale
 	d.arg.scale = nil
-	local verdict = wssize_fixer(ctx, d)
+	local verdict = wssize(ctx, d)
 	d.arg.scale = scale
 	return verdict
 end
 
--- При смене имени на общем IP движок выбирает новый профиль на ClientHello.
--- Отменить масштаб из SYN уже нельзя. Новый профиль продолжает пересчёт
--- без малого окна, повтора запроса и действий WS. Для остальных соединений
--- этот обработчик отцепляется при первом же вызове.
+-- У другого сайта на том же IP может смениться профиль после ClientHello.
+-- Договорённость о масштабе остаётся до конца соединения.
 function z2k_restore_wscale(ctx, d)
 	if not d.outgoing then instance_cutoff(ctx, false); return end
 	local st = d.track and d.track.lua_state
-	if not st or not st.ws_scale then
+	if not st or not st.ws_window or not st.ws_window.confirmed then
 		instance_cutoff(ctx)
 		return
 	end
-	local tcp = d.dis.tcp
-	if not tcp or tcp.th_win == 0 then return end
-	local scale = d.track.pos.direct.tcp.scale
-	if not scale or scale <= 1 or scale > 14 then return end
-	tcp.th_win = math.min(tcp.th_win * 2^(scale-1), 65535)
-	return VERDICT_MODIFY
+	return compensate(d, st.ws_window)
 end

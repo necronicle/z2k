@@ -23,7 +23,7 @@ safe_config_read() {
         *) printf '%s\n' "${3:-}" ;;
     esac
 }
-first='--lua-desync=fake:blob=0x0F:repeats=11:tcp_ts=-600000:ip_id=zero:strategy=1 --lua-desync=fake:blob=fake_default_tls:repeats=7:tcp_ts=-600000:tls_mod=rnd,dupsid,sni=www.google.com:ip_id=zero:strategy=1 --lua-desync=multisplit:pos=1,midsld-1,endhost-1:seqovl=717:seqovl_pattern=tls_clienthello_www_google_com_2:ip_id=zero:strategy=1'
+first='--lua-desync=fake:blob=0x0F:repeats=11:tcp_ts=-600000:ip_id=zero:strategy=1 --lua-desync=z2k_tls_repeat:blob=fake_default_tls:repeats=7:tcp_ts=-600000:tls_mod=rnd,dupsid,sni=www.google.com:ip_id=zero:strategy=1 --lua-desync=multisplit:pos=1,midsld-1,endhost-1:seqovl=717:seqovl_pattern=tls_clienthello_www_google_com_2:ip_id=zero:strategy=1'
 check_pool() {
     awk -v key="$1" -v last="$2" -v expect="$first" '
         index($0, "key=" key ":") {
@@ -71,3 +71,4 @@ fi
 grep -Fxq "$blob.bin" "$root/z2k.sh"
 grep -Fq -- "--blob=$blob:@" "$root/files/S99zapret2.new"
 printf '[PASS] TLS ClientHello (717 bytes)\n'
+"${LUA:-lua}" "$root/tests/test_youtube_tls_repeat.lua"

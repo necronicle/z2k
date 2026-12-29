@@ -3123,7 +3123,8 @@ z2k_ws_fw_start()
         *"--name=GooglevideoWS "*) ;;
         *) z2k_ws_fw_stop; return 0 ;;
     esac
-    if [ "$FWTYPE" != iptables ] || [ "$NFQWS2_ENABLE" != 1 ] || [ "$NFQWS2_TCP_PKT_OUT" -le 0 ]; then
+    if [ "$FWTYPE" != iptables ] || [ "$NFQWS2_ENABLE" != 1 ] ||
+       [ "$NFQWS2_TCP_PKT_OUT" -le 0 ] || [ "${NFQWS2_TCP_PKT_IN:-0}" -le 0 ]; then
         z2k_ws_fw_stop
         return 0
     fi

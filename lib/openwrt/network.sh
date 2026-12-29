@@ -19,7 +19,8 @@ fi
 ws=0
 case "$NFQWS2_OPT" in
     *"--name=GooglevideoWS "*)
-        if [ "$(uci -q get 'firewall.@defaults[0].flow_offloading' 2>/dev/null)" != 1 ] &&
+        if [ "${NFQWS2_TCP_PKT_IN:-0}" -gt 0 ] && [ "${NFQWS2_TCP_PKT_OUT:-0}" -gt 0 ] &&
+           [ "$(uci -q get 'firewall.@defaults[0].flow_offloading' 2>/dev/null)" != 1 ] &&
            [ "$(uci -q get 'firewall.@defaults[0].flow_offloading_hw' 2>/dev/null)" != 1 ]; then
             ws=1
         fi ;;
@@ -34,7 +35,7 @@ interfaces() {
     fi | awk '/^[A-Za-z0-9_.:+-]+$/ && !seen[$0]++ {printf "%s\"%s\"", sep,$0;sep=", "}'
 }
 rules() {
-    local family="$1" ifaces proto ports out in
+    local family="$1" ifaces proto ports out in reply
     ifaces=$(interfaces "$family")
     [ -n "$ifaces" ] || return 0
     echo "add element inet z2k wan$family { $ifaces }"
@@ -52,6 +53,11 @@ rules() {
             # Только SYN с окном 1 после NFQUEUE. Другие биты ct mark сохраняются.
             echo "add rule inet z2k ws_mark meta nfproto ipv$family oifname @wan$family ct direction original meta mark & $DESYNC_MARK == 0 tcp dport 443 tcp flags & (syn|ack|rst|fin) == syn tcp window 1 ct mark set ct mark | 0x02000000"
             echo "add rule inet z2k outgoing meta nfproto ipv$family oifname @wan$family ct direction original tcp dport 443 ct mark & 0x02000000 != 0 ct original packets > $out counter queue num $QNUM bypass"
+            # В mangle ответ ещё адресован WAN-адресу. Для того же потока
+            # движку нужен адрес клиента из SYN. Отдаём ответ один раз после DNAT.
+            reply="meta nfproto ipv$family iifname @wan$family ct direction reply tcp sport 443 ct mark & 0x02000000 != 0"
+            echo "add rule inet z2k incoming $reply return"
+            echo "add rule inet z2k ws_reply $reply ct reply packets 1-$in counter queue num $QNUM bypass"
         fi
         [ "$in" = 0 ] || echo "add rule inet z2k incoming meta nfproto ipv$family iifname @wan$family ct direction reply $proto sport { $ports } ct reply packets 1-$in counter queue num $QNUM bypass"
     done
@@ -68,6 +74,9 @@ trap 'rm -f "$file"' EXIT
     echo 'add chain inet z2k outgoing { type filter hook postrouting priority mangle; policy accept; }'
     [ "$ws" = 0 ] || echo 'add chain inet z2k ws_mark { type filter hook postrouting priority -145; policy accept; }'
     echo 'add chain inet z2k incoming { type filter hook prerouting priority mangle; policy accept; }'
+    if [ "$ws" = 1 ]; then
+        echo 'add chain inet z2k ws_reply { type filter hook prerouting priority -99; policy accept; }'
+    fi
     # auto-merge нужен для пересекающихся пользовательских подсетей.
     for family in 4 6; do
         echo "add set inet z2k exclude$family { type ipv${family}_addr; flags interval; auto-merge; }"
@@ -84,6 +93,11 @@ trap 'rm -f "$file"' EXIT
         echo "add rule inet z2k $chain udp sport 4500 return"
         echo "add rule inet z2k $chain udp dport 4500 return"
     done
+    if [ "$ws" = 1 ]; then
+        echo 'add rule inet z2k ws_reply ip saddr @exclude4 return'
+        echo 'add rule inet z2k ws_reply ip6 saddr @exclude6 return'
+        echo "add rule inet z2k ws_reply meta mark & $DESYNC_MARK != 0 return"
+    fi
     [ "${DISABLE_IPV4:-0}" = 1 ] || rules 4
     [ "${DISABLE_IPV6:-0}" = 1 ] || rules 6
 } > "$file"

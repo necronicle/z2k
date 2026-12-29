@@ -489,6 +489,23 @@ local function z2k_rawsend_ctx(desync, repeats)
     }
 end
 
+-- luacheck: globals z2k_tls_repeat
+-- luacheck: read globals tls_mod_shim
+-- У первого варианта YouTube все повторы содержат один и тот же ClientHello.
+-- Встроенный fake в нашей сборке заново выполняет rnd при каждом повторе.
+function z2k_tls_repeat(ctx, desync)
+    direction_cutoff_opposite(ctx, desync)
+    if not desync.dis.tcp or not direction_check(desync) or
+       desync.l7payload ~= "tls_client_hello" or not replay_first(desync) then return end
+
+    local arg = desync.arg
+    local data = blob(desync, arg.blob)
+    if desync.reasm_data and arg.tls_mod then
+        data = tls_mod_shim(desync, data, arg.tls_mod, desync.reasm_data) or data
+    end
+    rawsend_payload_segmented(desync, data)
+end
+
 -- luacheck: globals z2k_voice_fake
 -- zapret1 udp_orig_send(..., bForceSend): only consume the queued packet
 -- after both the fake burst and one copy of the original have been sent.
