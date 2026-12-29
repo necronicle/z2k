@@ -13,6 +13,7 @@ package nat
 
 import (
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 )
@@ -42,19 +43,30 @@ type Runner func(name string, args ...string) (string, error)
 // После починки замер повторён на том же телефоне: 176 из 176 соединений
 // видят mss 1240.
 func Rules(iface string, mss int) [][]string {
-	return [][]string{
+	// На OpenWrt IPv4 NAT ставит fw4 вместе с разрешением LAN → TUN.
+	// Если запросить ещё и xt_MASQUERADE, без модуля ensure оборвётся
+	// до обоих правил TCPMSS. При остановке чужой NAT тоже не трогаем.
+	return rules(iface, mss, os.Getenv("Z2K_PLATFORM") != "openwrt")
+}
+
+func rules(iface string, mss int, masquerade bool) [][]string {
+	r := [][]string{
 		{"filter", "FORWARD", "-o", iface, "-m", "mark", "--mark", "0x989/0x989", "-j", "ACCEPT"},
 		{"filter", "FORWARD", "-i", iface, "-m", "conntrack", "--ctstate", "ESTABLISHED,RELATED", "-j", "ACCEPT"},
-		{"nat", "POSTROUTING", "-o", iface, "-j", "MASQUERADE"},
-		{"mangle", "FORWARD", "-o", iface, "-p", "tcp", "--tcp-flags", "SYN,RST", "SYN", "-j", "TCPMSS", "--clamp-mss-to-pmtu"},
-		{"mangle", "FORWARD", "-i", iface, "-p", "tcp", "--tcp-flags", "SYN,RST", "SYN", "-j", "TCPMSS", "--set-mss", strconv.Itoa(mss)},
 	}
+	if masquerade {
+		r = append(r, []string{"nat", "POSTROUTING", "-o", iface, "-j", "MASQUERADE"})
+	}
+	return append(r,
+		[]string{"mangle", "FORWARD", "-o", iface, "-p", "tcp", "--tcp-flags", "SYN,RST", "SYN", "-j", "TCPMSS", "--clamp-mss-to-pmtu"},
+		[]string{"mangle", "FORWARD", "-i", iface, "-p", "tcp", "--tcp-flags", "SYN,RST", "SYN", "-j", "TCPMSS", "--set-mss", strconv.Itoa(mss)},
+	)
 }
 
 // Rules6 — то же для IPv6: WARP даёт аккаунту один адрес /128, поэтому
 // устройства выходят через NAT66 (MASQUERADE), как на OpenWrt и MikroTik.
 // mss6 — MTU туннеля минус 40 байт IPv6 и 20 TCP.
-func Rules6(iface string, mss6 int) [][]string { return Rules(iface, mss6) }
+func Rules6(iface string, mss6 int) [][]string { return rules(iface, mss6, true) }
 
 func args(op string, r []string) []string {
 	return append([]string{"-w", "-t", r[0], op, r[1]}, r[2:]...)

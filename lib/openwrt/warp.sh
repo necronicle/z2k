@@ -49,34 +49,59 @@ ow_warp_lan() {
     printf '%s\n' "$lan"
 }
 
-# В fw4 разрешаем только помеченные пакеты из LAN в созданный warpd TUN.
-# При fw4 reload правило подхватывается из каталога включений OpenWrt.
+# fw4 восстанавливает оба правила при reload. Адрес после masquerade
+# нужен warp_sticky_match, чтобы следующие пакеты соединения остались в TUN.
 ow_warp_forward() (
-    local dir=/usr/share/nftables.d/chain-pre/forward file line lan iface old
-    file=$dir/90-z2k-warp.nft
+    local dir=/usr/share/nftables.d/chain-pre chain file line lan iface match
+    local forward srcnat old handle tmp rules='' changed=''
     exec 9>/var/run/z2k-warp-fw.lock
     busybox flock 9 || exit 1
-    if [ -e "$file" ] || [ -L "$file" ]; then
-        [ ! -L "$file" ] && grep -q '^# managed by z2k$' "$file" || exit 1
-    fi
-    old=$(nft -a list chain inet fw4 forward 2>/dev/null | awk '/comment "z2k-warp" # handle [0-9]+$/ {print $NF}')
     if [ "$1" = up ]; then
         iface=$(warp_iface)
         case "$iface" in ''|*[!A-Za-z0-9_.:+-]*) exit 1 ;; esac
         lan=$(ow_warp_lan) || exit 1
-        line="iifname \"$lan\" oifname \"$iface\" meta mark & $WARP_MARK == $WARP_MARK accept comment \"z2k-warp\""
-        if [ -n "$old" ] && grep -qxF "$line" "$file" 2>/dev/null; then exit 0; fi
-        mkdir -p "$dir" || exit 1
-        printf '# managed by z2k\n%s\n' "$line" > "$file.new" || exit 1
-        mv -f "$file.new" "$file" || exit 1
-    else
-        rm -f "$file"
-        [ -n "$old" ] || exit 0
+        match="oifname \"$iface\" meta mark & $WARP_MARK == $WARP_MARK"
+        forward="iifname \"$lan\" $match accept comment \"z2k-warp\""
+        srcnat="meta nfproto ipv4 $match masquerade comment \"z2k-warp\""
     fi
-    {
-        for handle in $old; do echo "delete rule inet fw4 forward handle $handle"; done
-        if [ "$1" = up ]; then echo "insert rule inet fw4 forward $line"; fi
-    } | nft -f -
+
+    for chain in forward srcnat; do
+        file=$dir/$chain/90-z2k-warp.nft
+        if [ -e "$file" ] || [ -L "$file" ]; then
+            if [ -L "$file" ] || [ ! -f "$file" ] || ! grep -qx '# managed by z2k' "$file"; then
+                [ "$1" = down ] && continue
+                echo "WARP не запущен. Путь $file уже занят." >&2
+                exit 1
+            fi
+        fi
+        old=$(nft -a list chain inet fw4 "$chain" 2>/dev/null | awk '/comment "z2k-warp" # handle [0-9]+$/ {print $NF}')
+        if [ "$1" = up ]; then
+            if [ "$chain" = forward ]; then line=$forward; else line=$srcnat; fi
+            if grep -qxF "$line" "$file" 2>/dev/null; then
+                # Пропавшее правило или дубликаты исправляем и при целом файле.
+                case "$old" in ''|*[!0-9]*) ;; *) continue ;; esac
+            else
+                mkdir -p "$dir/$chain" || exit 1
+                changed="$changed $chain"
+            fi
+        else
+            rm -f "$file" || exit 1
+        fi
+        for handle in $old; do rules="$rules delete rule inet fw4 $chain handle $handle;"; done
+        if [ "$1" = up ]; then rules="$rules insert rule inet fw4 $chain $line;"; fi
+    done
+
+    # Одна транзакция. При ошибке сохраняем прежние файлы для fw4 reload.
+    [ -z "$rules" ] || printf '%s\n' "$rules" | nft -f - || exit 1
+    for chain in $changed; do
+        if [ "$chain" = forward ]; then line=$forward; else line=$srcnat; fi
+        file=$dir/$chain/90-z2k-warp.nft
+        tmp=$(mktemp "$file.XXXXXX") || exit 1
+        if ! printf '# managed by z2k\n%s\n' "$line" > "$tmp" || ! mv -f "$tmp" "$file"; then
+            rm -f "$tmp"
+            exit 1
+        fi
+    done
 )
 
 ow_warp_claim() {

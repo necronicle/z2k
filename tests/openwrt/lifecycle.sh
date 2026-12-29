@@ -548,7 +548,8 @@ done
 mv /bin/ubus.real /bin/ubus
 rm -f /tmp/z2k-hotplug-checked /tmp/z2k-hotplug-continue
 step "netifd LAN and Telegram"
-ip link add lan0 type dummy
+ip link add lan0 type veth peer name lan-peer
+ip link set lan-peer up
 ip link set lan0 up
 cat >/etc/config/network <<'NET'
 config interface 'lan'

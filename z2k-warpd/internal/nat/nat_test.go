@@ -6,6 +6,41 @@ import (
 	"testing"
 )
 
+func TestOpenWrtIPv4UsesFirewallNATAndKeepsMSS(t *testing.T) {
+	t.Setenv("Z2K_PLATFORM", "openwrt")
+	var out, in, v6 bool
+	run := func(bin string, args ...string) (string, error) {
+		if args[2] == "nat" && bin == "iptables" {
+			t.Error("fw4 owns IPv4 NAT, including cleanup")
+			return "MASQUERADE revision 0 not supported", errors.New("unsupported")
+		}
+		if args[3] == "-C" {
+			return "", errors.New("not installed")
+		}
+		line := strings.Join(args, " ")
+		if bin == "iptables" && strings.Contains(line, "-j TCPMSS") {
+			out = out || strings.Contains(line, "--clamp-mss-to-pmtu")
+			in = in || strings.Contains(line, "--set-mss 1240")
+		}
+		if bin == "ip6tables" && strings.Contains(line, "-j MASQUERADE") {
+			v6 = true
+		}
+		return "", nil
+	}
+	if err := Ensure(run, "z2ktun1", 1240); err != nil {
+		t.Fatal(err)
+	}
+	if err := Remove(run, "z2ktun1", 1240); err != nil {
+		t.Fatal(err)
+	}
+	if err := Ensure6(run, "z2ktun1", 1220); err != nil {
+		t.Fatal(err)
+	}
+	if !out || !in || !v6 {
+		t.Fatalf("MSS out=%t in=%t, NAT66=%t", out, in, v6)
+	}
+}
+
 func TestEnsureIsIdempotentViaCheck(t *testing.T) {
 	var got []string
 	run := func(n string, a ...string) (string, error) {
