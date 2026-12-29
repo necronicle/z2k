@@ -501,7 +501,19 @@ ip route add default dev lo
 ACTION=ifupdate INTERFACE=wan sh /etc/hotplug.d/iface/97-z2k
 nft list set inet z2k wan4 | grep -q '"lo"'
 ip link del wan0
-[ "$(nft list table inet z2k | grep -c 'queue .*200')" = 8 ]
+nft list table inet z2k > /tmp/after-hotplug.nft
+# Четыре обычных правила на семейство плюс продолжение очереди для WS.
+for family in 4 6; do
+    grep "nfproto ipv$family " /tmp/after-hotplug.nft > /tmp/hotplug-family.nft
+    [ "$(grep -c 'ct .* packets 1-.*queue .*200' /tmp/hotplug-family.nft)" = 4 ] ||
+        fail "IPv$family: missing or duplicate base queue rules after hotplug"
+    grep -q "oifname @wan$family .*tcp window 1 ct mark set .*0x02000000" /tmp/hotplug-family.nft ||
+        fail "IPv$family: WS SYN marking missing after hotplug"
+    grep -q "oifname @wan$family .*tcp dport 443 ct mark & 0x02000000 != .*ct original packets > 20 .*queue .*200" /tmp/hotplug-family.nft ||
+        fail "IPv$family: WS queue missing after hotplug"
+    [ -f "/var/run/z2k-ws.$family" ] || fail "IPv$family: WS readiness missing after hotplug"
+done
+[ "$(grep -c 'queue .*200' /tmp/after-hotplug.nft)" = 10 ] || fail 'unexpected queue rules after hotplug'
 nft list chain inet fixture preserved >/dev/null
 step "WAN hotplug concurrent with CLI stop"
 mv /bin/ubus /bin/ubus.real
