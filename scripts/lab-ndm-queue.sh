@@ -27,7 +27,7 @@ logger() { echo "$*" >&2; }
 on_off_function() { local add="$1"; shift 3; "$add" "$@"; }
 for name in linux_fwtype z2k_connmark_init z2k_conntrack_tune_start z2k_sweep_stale_wan_nfqueue \
     z2k_ensure_user_exclude_file z2k_seed_local_exclusions z2k_seed_user_exclusions z2k_fw_is_iptables \
-    exists z2k_policy_connmark_start z2k_rst_filter_purge z2k_retire_video_dns ipt_print_op; do
+    exists z2k_policy_connmark_start z2k_rst_filter_purge z2k_retire_video_dns z2k_gvsub_fw_start ipt_print_op; do
     eval "$name() { :; }"
 done
 zapret_apply_firewall() {

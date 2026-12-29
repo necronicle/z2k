@@ -3,6 +3,13 @@
 Z=/opt/zapret2
 cd "$Z" || exit 1
 . "$Z/config" || exit 1
+# Восстановление временного списка при загрузке со старым конфигом.
+case "$NFQWS2_OPT" in
+    *"--ipset=/tmp/z2k-gv-ips.txt "*)
+        . "$Z/lib/config_official.sh" || exit 1
+        Z2K_GVSUB_IPS=/tmp/z2k-gv-ips.txt
+        z2k_gvsub_ensure_ipfile ;;
+esac
 if [ "${1:-run}" = run ]; then
     . "$Z/lib/strategies.sh" || exit 1
     ZAPRET_BASE="$Z" _z2k_migrate_pool_renumber_v7 || exit 1
@@ -33,7 +40,7 @@ set -- "${1:-run}" "--qnum=$QNUM" "--fwmark=$DESYNC_MARK" --bind-fix4 --bind-fix
 mode=$1
 shift
 [ "$mode" != validate ] || set -- --dry-run "$@"
-for name in zapret-lib zapret-antidpi zapret-auto z2k-alert z2k-quic-silence z2k-tcp16 z2k-youtube-ws z2k-quic-reject z2k-silence z2k-fooling-ext z2k-nfqws1-compat z2k-range-rand z2k-modern-core z2k-state-persist; do
+for name in zapret-lib zapret-antidpi zapret-auto z2k-alert z2k-quic-silence z2k-tcp16 z2k-preflight z2k-youtube-ws z2k-quic-reject z2k-silence z2k-fooling-ext z2k-nfqws1-compat z2k-range-rand z2k-modern-core z2k-state-persist; do
     [ ! -s "$Z/lua/$name.lua" ] || set -- "$@" "--lua-init=@$Z/lua/$name.lua"
 done
 while IFS= read -r blob; do

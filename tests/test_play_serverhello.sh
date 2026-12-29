@@ -1,11 +1,12 @@
 #!/bin/sh
-# Прежние правила Play, Googlevideo и c.youtube.com снимаются только при обновлении.
+# При выключении Preflight снимаются и прежние, и текущие правила.
 set -eu
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 sed -n '/^z2k_gvsub_dns_rule()/,/^}/p; /^z2k_gvsub_fw_stop()/,/^}/p' files/S99zapret2.new > "$tmp/cleanup"
 . "$tmp/cleanup"
+Z2K_GVSUB_QUEUE=210
 z2k_gvsub_legacy_purge() { :; }
 iptablesw() { echo "4 $*" >> "$tmp/log"; return 1; }
 ip6tablesw() { echo "6 $*" >> "$tmp/log"; return 1; }

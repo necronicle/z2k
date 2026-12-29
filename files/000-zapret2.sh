@@ -48,6 +48,18 @@ is_nfqws2_running() {
 }
 is_nfqws2_running || exit 0
 
+# В Preflight восстанавливаем очередь DNS, не дожидаясь HOOK_SETTLE.
+GVSUB_PID="${GVSUB_PID:-/var/run/z2k-gvsub.pid}"
+if [ -s "$GVSUB_PID" ]; then
+    read -r gvpid < "$GVSUB_PID" || gvpid=""
+    case "$gvpid" in
+        ""|0*|1|*[!0-9]*) ;;
+        *) if [ "$(tr '\000' '\n' 2>/dev/null < "/proc/$gvpid/cmdline" | head -2)" = "$(printf '%s\ngvsub' /opt/sbin/z2k-detect)" ]; then
+               kill -HUP "$gvpid" 2>/dev/null || :
+           fi ;;
+    esac
+fi
+
 # --- Журнал событий NDM -------------------------------------------------------
 # Одна строка на событие, в tmpfs (/tmp — RAM, не флешка). Планировщик режет
 # каждый файл в /tmp/z2k-log до 1000 строк (rotate_all_logs), NDM даёт ~280

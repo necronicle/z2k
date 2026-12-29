@@ -874,20 +874,21 @@ print_tcp16() {
 
 # Читаем только режим и профиль. IP и имена отдельных клиентов в отчёт не попадают.
 print_video_ws() {
-    printf '\n=== Видео YouTube (WS) ===\n'
+    printf '\n=== Видео YouTube ===\n'
     local cfg="$ZAPRET2_DIR/config" enabled=1 family mode
     [ -r "$cfg" ] || { echo 'Конфиг недоступен'; return; }
     if [ "$(safe_read Z2K_CATEGORY_YOUTUBE "$cfg" 1)" = 0 ]; then
         echo 'YouTube выключен'
         enabled=0
     elif [ "$(safe_read Z2K_GV_SERVER_REPLY2 "$cfg" 1)" = 0 ]; then
-        echo 'WS выключен'
+        echo 'Видео YouTube выключено'
         enabled=0
     fi
     mode=$(awk '
         /^NFQWS2_OPT="/ {opt=1}
         !opt || /^[[:space:]]*#/ {next}
-        /--lua-desync=(z2k_preflight|z2k_ws)([:"[:space:]]|$)/ {old=1}
+        /--lua-desync=z2k_ws([:"[:space:]]|$)/ {old=1}
+        /--lua-desync=z2k_preflight:/ {preflight=1}
         /--name=GooglevideoWS / && /--lua-desync=z2k_ws_window:/ {
             n++
             if (/--lua-desync=fake:/) mode="ws-fake"
@@ -895,13 +896,32 @@ print_video_ws() {
             else if (/1,midsld-1:/) mode="ws-disorder"
         }
         /"$/ && !/^NFQWS2_OPT="$/ {opt=0}
-        END {print old ? "old" : (n==1 ? mode : (n ? "invalid" : ""))}
+        END {
+            if (old) print "old"
+            else if (preflight && n) print "invalid"
+            else if (preflight) print "preflight"
+            else if (n==1) print mode
+            else if (n) print "invalid"
+        }
     ' "$cfg")
     if [ "$mode" = old ]; then
         echo 'Остался старый профиль. Пересоберите конфиг.'
     elif [ "$mode" = invalid ] || { [ "$enabled" = 0 ] && [ -n "$mode" ]; } ||
-         { [ "$enabled" = 1 ] && [ "$mode" != "$(safe_read Z2K_YOUTUBE_WS_MODE "$cfg" ws-disorder)" ]; }; then
-        echo 'РАСХОЖДЕНИЕ между настройкой и профилем WS. Пересоберите конфиг.'
+         { [ "$enabled" = 1 ] && [ "$mode" != "$(safe_read Z2K_YOUTUBE_VIDEO_MODE "$cfg" preflight)" ]; }; then
+        echo 'РАСХОЖДЕНИЕ между настройкой и профилем видео YouTube. Пересоберите конфиг.'
+    elif [ "$mode" = preflight ]; then
+        echo 'Preflight включён · перед обычной стратегией · TCP/443'
+        [ -s "$ZAPRET2_DIR/lua/z2k-preflight.lua" ] || echo 'Модуль Preflight отсутствует'
+        if grep -qF -- '--ipset=/tmp/z2k-gv-ips.txt ' "$cfg"; then
+            local pid=""
+            [ ! -r /var/run/z2k-gvsub.pid ] || read -r pid < /var/run/z2k-gvsub.pid
+            case "$pid" in ''|*[!0-9]*) pid=0 ;; esac
+            if [ "$pid" -gt 1 ] && kill -0 "$pid" 2>/dev/null; then
+                echo 'Наблюдение DNS запущено'
+            else
+                echo 'Наблюдение DNS не запущено'
+            fi
+        fi
     elif [ "$enabled" = 1 ]; then
         printf 'WS включён · %s · googlevideo.com · TCP/443\n' "$mode"
         [ -s "$ZAPRET2_DIR/lua/z2k-youtube-ws.lua" ] || echo 'Модуль WS отсутствует'

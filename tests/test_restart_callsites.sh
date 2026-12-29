@@ -631,6 +631,8 @@ TRACE="$TMP/trace.log"; : > "$TRACE"
 t() { printf '%s\n' "$1" >> "$TRACE"; }
 ENABLED=1; INIT_APPLY_FW=1
 z2k_retire_video_dns() { t clean_legacy; }
+z2k_gvsub_start() { :; }
+z2k_gvsub_stop() { :; }
 load_modules()                    { t load_modules; }
 stop()                            { t stop; }
 start_fw()                        { t start_fw; }

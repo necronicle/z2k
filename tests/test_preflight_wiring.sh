@@ -12,7 +12,7 @@ absent() { case "$2" in *"$1"*) echo "[FAIL] unexpected $1" >&2; exit 1 ;; esac;
 . "$ROOT/lib/config_official.sh" 2>/dev/null
 
 gen() { # $1 - тег, $2 - строка конфига, $3 - наличие lua, $4 - полная регенерация
-    local root="$TMP/gen-$1"
+    local root="$TMP/gen-$1" Z2K_GVSUB_IPS="$TMP/ips-$1"
     rm -rf "$root"
     mkdir -p "$root/extra_strats/TCP/YT" "$root/extra_strats/TCP/YT_GV" \
              "$root/extra_strats/TCP/RKN" "$root/extra_strats/UDP/YT" \
@@ -26,7 +26,8 @@ gen() { # $1 - тег, $2 - строка конфига, $3 - наличие lua
         > "$root/extra_strats/TCP/RKN/Strategy.txt"
     { echo "ENABLED=1"; [ -n "$2" ] && echo "$2"; } > "$root/config"
     case "$3" in
-        1) cp "$LUA_FILE" "$root/lua/" ;;
+        1) cp "$LUA_FILE" "$root/lua/"
+           echo 'function z2k_preflight() end' > "$root/lua/z2k-preflight.lua" ;;
         old) echo 'function z2k_preflight() end' > "$root/lua/z2k-preflight.lua" ;;
     esac
     if [ "${4:-0}" = 1 ]; then
@@ -37,9 +38,21 @@ gen() { # $1 - тег, $2 - строка конфига, $3 - наличие lua
     fi
 }
 
-for mode in default ws-disorder ws-disorder2 ws-fake invalid; do
+# p-89.32–34 always wrote the WS selector. It cannot become the new preference.
+for mode in fresh ws-disorder ws-disorder2 ws-fake invalid; do
     setting="Z2K_YOUTUBE_WS_MODE=$mode"
-    [ "$mode" != default ] || setting=""
+    [ "$mode" != fresh ] || setting=""
+    [ "$mode" != invalid ] || setting="Z2K_YOUTUBE_VIDEO_MODE=$mode"
+    opt=$(gen "old-$mode" "$setting" 1 1)
+    has 'Z2K_YOUTUBE_VIDEO_MODE=preflight' "$opt"
+    absent 'Z2K_YOUTUBE_WS_MODE=' "$opt"
+    absent 'GooglevideoWS' "$opt"
+    absent 'z2k_restore_wscale' "$opt"
+    printf '%s\n' "$opt" | grep -q -- '--lua-desync=z2k_preflight:.*--lua-desync=circular:.*key=gv_tcp'
+    echo "[PASS] $mode -> Preflight before rotation"
+done
+for mode in ws-disorder ws-disorder2 ws-fake; do
+    setting="Z2K_YOUTUBE_VIDEO_MODE=$mode"
     opt=$(gen "$mode" "$setting" 1)
     line=$(printf '%s\n' "$opt" | awk -f "$ROOT/tests/lib/nfqws2_flatten.awk" | awk 'NF {print;exit}')
     has '--name=GooglevideoWS --filter-tcp=443 --hostlist-domains=googlevideo.com' "$line"
@@ -52,6 +65,7 @@ for mode in default ws-disorder ws-disorder2 ws-fake invalid; do
     absent '--ipset=' "$line"
     absent 'googleplay' "$line"
     absent 'z2k-gv-ips' "$opt"
+    absent 'z2k_preflight' "$opt"
     [ "$(printf '%s\n' "$opt" | grep -c -- '--lua-desync=z2k_ws_window:')" = 1 ]
     case "$mode" in
         ws-disorder2) has '--lua-desync=multidisorder:pos=1,sld+2,midsld+2,endhost-3:ip_id=zero' "$line" ;;
@@ -65,14 +79,20 @@ off=$(gen off Z2K_GV_SERVER_REPLY2=0 1)
 absent 'GooglevideoWS' "$off"
 absent 'z2k_restore_wscale' "$off"
 has 'key=gv_tcp' "$off"
-absent 'GooglevideoWS' "$(gen noyt Z2K_CATEGORY_YOUTUBE=0 1)"
+absent 'z2k_preflight' "$off"
+noyt=$(gen noyt Z2K_CATEGORY_YOUTUBE=0 1)
+absent 'GooglevideoWS' "$noyt"
+absent 'z2k_preflight' "$noyt"
+absent 'GooglevideoWS' "$(gen noytws 'Z2K_CATEGORY_YOUTUBE=0
+Z2K_YOUTUBE_VIDEO_MODE=ws-fake' 1)"
 absent 'GooglevideoWS' "$(gen nofile '' 0)"
 absent 'GooglevideoWS' "$(gen old '' old)"
-has 'GooglevideoWS' "$(gen merged Z2K_REFACTOR_PHASE3=1 1)"
+has 'GooglevideoWS' "$(gen merged 'Z2K_REFACTOR_PHASE3=1
+Z2K_YOUTUBE_VIDEO_MODE=ws-disorder' 1)"
 regen=$(gen regen 'Z2K_GV_SERVER_REPLY2=1
-Z2K_YOUTUBE_WS_MODE=ws-fake
+Z2K_YOUTUBE_VIDEO_MODE=ws-fake
 NFQWS2_OPT="--ipset=/tmp/z2k-gv-ips.txt --lua-desync=z2k_preflight:pos=none"' 1 1)
-has 'Z2K_YOUTUBE_WS_MODE=ws-fake' "$regen"
+has 'Z2K_YOUTUBE_VIDEO_MODE=ws-fake' "$regen"
 has '--lua-desync=fake:blob=0x00000000:' "$regen"
 absent 'z2k_preflight' "$regen"
 absent 'z2k-gv-ips' "$regen"
@@ -82,6 +102,7 @@ echo '[PASS] migration, category and fallback'
 # При обновлении с включённым автохостлистом валидатор p-89.32 принимал
 # восстановление окна перед фильтром за пропущенный разделитель профилей.
 both=$(gen auto 'Z2K_AUTOHOSTLIST=1
+Z2K_YOUTUBE_VIDEO_MODE=ws-disorder
 Z2K_GV_SERVER_REPLY2=1' 1 1)
 has '--name=GooglevideoWS ' "$both"
 detector=$(printf '%s\n' "$both" | grep -- '--hostlist-auto=')
@@ -116,3 +137,5 @@ for key in z2k_ws_window z2k_ws_retry z2k_ws_compensate; do
     grep -qw "$key" "$ROOT/files/z2k-config-validator.sh"
 done
 echo '[PASS] installer, startup and release'
+
+"${LUA:-lua}" "$ROOT/tests/test_youtube_ws.lua"

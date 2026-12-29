@@ -16,7 +16,7 @@ printf 'youtube.com\ngooglevideo.com\n' > "$EXTRA/UDP/YT/List.txt"
 . "$ROOT/lib/utils.sh" 2>/dev/null
 # shellcheck disable=SC1091
 . "$ROOT/lib/config_official.sh"
-printf 'ENABLED=1\nZ2K_GV_SERVER_REPLY2=1\nZ2K_REFACTOR_PHASE3=0\n' > "$ZAPRET2_DIR/config"
+printf 'ENABLED=1\nZ2K_GV_SERVER_REPLY2=1\nZ2K_YOUTUBE_VIDEO_MODE=ws-disorder\nZ2K_REFACTOR_PHASE3=0\n' > "$ZAPRET2_DIR/config"
 create_official_config "$ZAPRET2_DIR/config" > "$TMP/generate.log" 2>&1
 # Inspect actual generated profiles and apply domain suffix rules in order.
 cat > "$TMP/check_profiles.py" <<'PY'

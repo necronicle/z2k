@@ -19,7 +19,7 @@ bootstrap = (repo/'z2k.sh').read_text().replace((repo/'files/etc/z2k-update-pub.
 (dest/'z2k.sh').write_text(bootstrap)
 manifest = json.loads((repo/'UPDATES.json').read_text())
 paths = set(manifest['files_sha256'])
-paths.discard('files/lua/z2k-preflight.lua')
+paths.add('files/lua/z2k-preflight.lua')
 paths.update(('files/lua/z2k-youtube-ws.lua','files/z2k-rt-route.sh','files/lists/rt-domains.txt','files/fake/tls_clienthello_www_google_com_2.bin'))
 paths.update(str(p.relative_to(repo)) for p in (repo/'lib/openwrt').glob('*.sh'))
 paths.add('z2k-verify/builds/z2k-verify-linux-' + arch)

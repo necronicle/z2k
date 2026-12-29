@@ -17,7 +17,12 @@ fi
 # При flow offload следующие ACK пройдут мимо netfilter. Не меняем
 # глобальную настройку пользователя и оставляем исходный масштаб TCP.
 ws=0
+preflight=0
 case "$NFQWS2_OPT" in
+    *--lua-desync=z2k_preflight:*)
+        if [ "${NFQWS2_TCP_PKT_IN:-0}" -gt 0 ] && [ "${NFQWS2_TCP_PKT_OUT:-0}" -gt 0 ]; then
+            preflight=1
+        fi ;;
     *"--name=GooglevideoWS "*)
         if [ "${NFQWS2_TCP_PKT_IN:-0}" -gt 0 ] && [ "${NFQWS2_TCP_PKT_OUT:-0}" -gt 0 ] &&
            [ "$(uci -q get 'firewall.@defaults[0].flow_offloading' 2>/dev/null)" != 1 ] &&
@@ -49,6 +54,13 @@ rules() {
         case "$ports" in *[!0-9,-]*) return 1 ;; esac
         for n in "$out" "$in" "$QNUM"; do case "$n" in ''|*[!0-9]*) return 1 ;; esac; done
         [ "$out" = 0 ] || echo "add rule inet z2k outgoing meta nfproto ipv$family oifname @wan$family ct direction original $proto dport { $ports } ct original packets 1-$out counter queue num $QNUM bypass"
+        if [ "$proto" = tcp ] && [ "$preflight" = 1 ]; then
+            # До DNAT адрес назначения ответа отличается от адреса клиента
+            # в SYN. Передаём движку первые ответы TCP/443 только после DNAT.
+            reply="meta nfproto ipv$family iifname @wan$family ct direction reply tcp sport 443"
+            echo "add rule inet z2k incoming $reply return"
+            echo "add rule inet z2k preflight_reply $reply ct reply packets 1-$in counter queue num $QNUM bypass"
+        fi
         if [ "$proto" = tcp ] && [ "$ws" = 1 ] && [ "$out" -gt 0 ]; then
             # Только SYN с окном 1 после NFQUEUE. Другие биты ct mark сохраняются.
             echo "add rule inet z2k ws_mark meta nfproto ipv$family oifname @wan$family ct direction original meta mark & $DESYNC_MARK == 0 tcp dport 443 tcp flags & (syn|ack|rst|fin) == syn tcp window 1 ct mark set ct mark | 0x02000000"
@@ -74,8 +86,11 @@ trap 'rm -f "$file"' EXIT
     echo 'add chain inet z2k outgoing { type filter hook postrouting priority mangle; policy accept; }'
     [ "$ws" = 0 ] || echo 'add chain inet z2k ws_mark { type filter hook postrouting priority -145; policy accept; }'
     echo 'add chain inet z2k incoming { type filter hook prerouting priority mangle; policy accept; }'
-    if [ "$ws" = 1 ]; then
-        echo 'add chain inet z2k ws_reply { type filter hook prerouting priority -99; policy accept; }'
+    reply_chain=
+    if [ "$ws" = 1 ]; then reply_chain=ws_reply; fi
+    if [ "$preflight" = 1 ]; then reply_chain=preflight_reply; fi
+    if [ -n "$reply_chain" ]; then
+        echo "add chain inet z2k $reply_chain { type filter hook prerouting priority -99; policy accept; }"
     fi
     # auto-merge нужен для пересекающихся пользовательских подсетей.
     for family in 4 6; do
@@ -93,10 +108,10 @@ trap 'rm -f "$file"' EXIT
         echo "add rule inet z2k $chain udp sport 4500 return"
         echo "add rule inet z2k $chain udp dport 4500 return"
     done
-    if [ "$ws" = 1 ]; then
-        echo 'add rule inet z2k ws_reply ip saddr @exclude4 return'
-        echo 'add rule inet z2k ws_reply ip6 saddr @exclude6 return'
-        echo "add rule inet z2k ws_reply meta mark & $DESYNC_MARK != 0 return"
+    if [ -n "$reply_chain" ]; then
+        echo "add rule inet z2k $reply_chain ip saddr @exclude4 return"
+        echo "add rule inet z2k $reply_chain ip6 saddr @exclude6 return"
+        echo "add rule inet z2k $reply_chain meta mark & $DESYNC_MARK != 0 return"
     fi
     [ "${DISABLE_IPV4:-0}" = 1 ] || rules 4
     [ "${DISABLE_IPV6:-0}" = 1 ] || rules 6
@@ -104,7 +119,7 @@ trap 'rm -f "$file"' EXIT
 case "$1" in
     apply)
         nft -f "$file"
-        rm -f /tmp/z2k-gv-ips.txt
+        [ "$preflight" = 1 ] || rm -f /tmp/z2k-gv-ips.txt
         for family in 4 6; do
             if grep -q "z2k ws_mark meta nfproto ipv$family " "$file"; then
                 : > "/var/run/z2k-ws.$family"

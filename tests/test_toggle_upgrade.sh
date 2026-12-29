@@ -171,4 +171,15 @@ au_reapply_feature_flags "$TMP/flags"
 check 'reapply restores absent WARP key' 1 "$(safe_config_read GAME_WARP_ENABLED "$ZAPRET2_DIR/config" missing)"
 check 'reapply preserves service off' 0 "$(safe_config_read ENABLED "$ZAPRET2_DIR/config" missing)"
 check 'reapply restores explicit custom scripts on' 0 "$(safe_config_read DISABLE_CUSTOM "$ZAPRET2_DIR/config" missing)"
+# Начиная с первого ручного выбора новый ключ обязан перекрывать
+# настройку, которую только что записал установщик из свежего шаблона.
+for mode in ws-disorder ws-disorder2 ws-fake preflight; do
+    router "upgrade-$mode"
+    printf 'Z2K_YOUTUBE_VIDEO_MODE=%s\nZ2K_GV_SERVER_REPLY2=1\n' "$mode" > "$ZAPRET2_DIR/config"
+    au_save_feature_flags "$TMP/video-flags"
+    printf 'Z2K_YOUTUBE_VIDEO_MODE=preflight\n' > "$ZAPRET2_DIR/config"
+    au_reapply_feature_flags "$TMP/video-flags"
+    regen
+    check "reinstall preserves selected video mode $mode" "$mode" "$(safe_config_read Z2K_YOUTUBE_VIDEO_MODE "$ZAPRET2_DIR/config" missing)"
+done
 [ "$failed" = 0 ]

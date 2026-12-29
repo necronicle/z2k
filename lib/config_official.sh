@@ -11,13 +11,49 @@ Z2K_VOICE_PORTS="596-599,1024-4499,4501-65535"
 Z2K_UDP_PKT_OUT="8"
 Z2K_UDP_PKT_IN="8"
 
-# Настройку читают и при пересборке, и при создании файла с нуля.
-z2k_youtube_ws_mode() {
+# Init должен работать и без lib/ (в том числе во время обновления), а
+# генератор загружают из WORK_DIR/lib или /opt/zapret2/lib. Держим функции
+# самодостаточными; tests/test_gvsub_ipfile.sh сверяет обе копии и Go.
+# Пустой include-ipset движок считает совпадением со всеми адресами.
+# Неопределённые адреса /32 и /128 не бывают реальными назначениями HTTPS.
+z2k_gvsub_ip_sentinels()
+{
+    printf '%s\n' '0.0.0.0/32' '::/128'
+}
+
+z2k_gvsub_ensure_ipfile()
+{
+    [ -n "$Z2K_GVSUB_IPS" ] || return 0
+    # Ошибка записи не должна завершать sh (гарантия 815603e9).
+    (
+        local tmp sentinel complete=1
+        while IFS= read -r sentinel; do
+            grep -qxF "$sentinel" "$Z2K_GVSUB_IPS" 2>/dev/null || complete=0
+        done <<EOF_SENTINELS
+$(z2k_gvsub_ip_sentinels)
+EOF_SENTINELS
+        [ "$complete" = 1 ] && exit 0
+        tmp=$(mktemp "${Z2K_GVSUB_IPS}.XXXXXX") || exit 1
+        # Старые адреса сохраняем; движок видит только целый снимок.
+        if { z2k_gvsub_ip_sentinels &&
+             { [ ! -f "$Z2K_GVSUB_IPS" ] || cat "$Z2K_GVSUB_IPS"; }
+           } > "$tmp" && chmod 644 "$tmp" && mv -f "$tmp" "$Z2K_GVSUB_IPS"; then
+            exit 0
+        fi
+        rm -f "$tmp"
+        exit 1
+    ) 2>/dev/null || :
+}
+
+# До p-89.35 генератор записывал Z2K_YOUTUBE_WS_MODE даже без ручного
+# выбора. Для всех прежних установок начинаем с Preflight. Новый ключ
+# переживает пересборку и переустановку вместе с остальными настройками.
+z2k_youtube_video_mode() {
     local mode
-    mode=$(safe_config_read "Z2K_YOUTUBE_WS_MODE" "$1" "ws-disorder")
+    mode=$(safe_config_read "Z2K_YOUTUBE_VIDEO_MODE" "$1" "preflight")
     case "$mode" in
-        ws-disorder|ws-disorder2|ws-fake) printf '%s' "$mode" ;;
-        *) printf '%s' ws-disorder ;;
+        preflight|ws-disorder|ws-disorder2|ws-fake) printf '%s' "$mode" ;;
+        *) printf '%s' preflight ;;
     esac
 }
 
@@ -1403,12 +1439,14 @@ generate_nfqws2_opt_from_strategies() {
 
     # Отдельный профиль выигрывает у RKN, Google TLS и авторотации.
     # Регистрация по имени нужна уже на SYN, фильтр L7 здесь помешал бы.
-    local ws_dir="${ZAPRET2_DIR:-/opt/zapret2}" ws_actions
+    local video_dir="${ZAPRET2_DIR:-/opt/zapret2}" video_mode=off ws_actions
     if [ "$category_youtube" != 0 ] &&
-       [ "$(safe_config_read "Z2K_GV_SERVER_REPLY2" "$ws_dir/config" "1")" = 1 ] &&
-       [ -s "$ws_dir/lua/z2k-youtube-ws.lua" ]; then
+       [ "$(safe_config_read "Z2K_GV_SERVER_REPLY2" "$video_dir/config" "1")" = 1 ]; then
+        video_mode=$(z2k_youtube_video_mode "$video_dir/config")
+    fi
+    if [ "${video_mode#ws-}" != "$video_mode" ] && [ -s "$video_dir/lua/z2k-youtube-ws.lua" ]; then
         ws_restore="--lua-desync=z2k_restore_wscale "
-        case "$(z2k_youtube_ws_mode "$ws_dir/config")" in
+        case "$video_mode" in
             ws-fake)
                 ws_actions="--lua-desync=fake:blob=0x00000000:tcp_seq=-10000:tcp_ack=-66000:ip_id=zero:repeats=5 --lua-desync=multidisorder:pos=1,midsld:ip_id=zero" ;;
             ws-disorder2)
@@ -1563,12 +1601,60 @@ generate_nfqws2_opt_from_strategies() {
     # Legacy Z2K_CF_EXTRA_CHECK values are intentionally ignored. TCP16 uses
     # the measured-line gate and z2k_sni_pick above, independently of this.
 
+    # Шаг ставится ПЕРВЫМ инстансом профиля и ДО его позиционных --in-range/
+    # --out-range: своего окна перехвата (a/a — весь поток) ему нужно ровно на
+    # время пробы, а дальше идут родные диапазоны пула, и ротатор с плечами
+    # получает их неизменными.
+    inject_z2k_preflight() {
+        local _t _out="" _done=0
+        # Выключатель или отсутствующий файл: строка профиля остаётся ровно
+        # такой, какой была до появления шага.
+        [ -n "$Z2K_PREFLIGHT_STEP" ] || { printf '%s' "$1"; return 0; }
+        set -f
+        for _t in $1; do
+            if [ "$_done" = "0" ]; then
+                case "$_t" in
+                    --in-range=*|--out-range=*|--payload=*|--lua-desync=*)
+                        _out="${_out:+$_out }$Z2K_PREFLIGHT_STEP"
+                        _done=1
+                        ;;
+                esac
+            fi
+            _out="${_out:+$_out }$_t"
+        done
+        set +f
+        # Профиль без единого позиционного аргумента: шаг всё равно обязан
+        # попасть в строку, иначе выключатель включён, а механизма нет.
+        [ "$_done" = "1" ] || _out="${_out:+$_out }$Z2K_PREFLIGHT_STEP"
+        printf '%s' "$_out"
+    }
+
     # При известном SNI кэш YouTube должен попасть в yt_tcp даже на общем
     # с googlevideo IP или со старой строкой c.youtube.com в списке YT_GV.
     if [ "$Z2K_REFACTOR_PHASE3" != "1" ]; then
         add_hostlist_line "${extra_strats_dir}/TCP/YT/List.txt" "$wl_excl --hostlist-domains=c.youtube.com $youtube_tcp --new"
     fi
 
+    # У первого SYN ещё нет имени. На Keenetic gvsub заполняет список
+    # в памяти до передачи ответа DNS. Пустой include-ipset движок
+    # трактует как «все адреса», поэтому создаём его с двумя заглушками.
+    # В профиле по IP hostlist отверг бы SYN до проверки адреса. Исключения
+    # по имени проверяет gvsub перед добавлением адреса.
+    local gv_ip_tcp="$youtube_gv_tcp" Z2K_PREFLIGHT_STEP=""
+    if [ "$video_mode" = preflight ] && [ -s "$video_dir/lua/z2k-preflight.lua" ]; then
+        Z2K_PREFLIGHT_STEP="--in-range=a --out-range=a --payload=all --lua-desync=z2k_preflight:pos=none:pieces=1:keepts:sni=www.google.com:timeout=4:v6"
+        gv_ip_tcp=$(inject_z2k_preflight "$youtube_gv_tcp")
+        # На OpenWrt нет службы gvsub. Имя запоминает сам движок.
+        if [ "${Z2K_PLATFORM:-}" != openwrt ]; then
+            local Z2K_GVSUB_IPS="${Z2K_GVSUB_IPS:-/tmp/z2k-gv-ips.txt}"
+            z2k_gvsub_ensure_ipfile
+            if [ -f "$Z2K_GVSUB_IPS" ] && [ -s "$Z2K_GVSUB_IPS" ] && [ -r "$Z2K_GVSUB_IPS" ]; then
+                add_hostlist_line "${extra_strats_dir}/TCP/YT_GV/List.txt" "--ipset=$Z2K_GVSUB_IPS $gv_ip_tcp --new"
+            else
+                echo "WARNING: cannot prepare gvsub ipset $Z2K_GVSUB_IPS; skipping IP profile" >&2
+            fi
+        fi
+    fi
     # Phase 3 merge: YouTube + googlevideo collapsed to a single google_tls
     # profile. Hostlist triggers OR — hostlist=YT/List.txt ∪ hostlist-domains=
     # googlevideo.com (confirmed by hostlist.c:262-281). Circular pins per-SLD
@@ -1603,12 +1689,18 @@ generate_nfqws2_opt_from_strategies() {
         local merged_google_tls
         merged_google_tls=$(printf '%s' "$youtube_tcp" | sed 's/key=yt_tcp/key=google_tls/')
         merged_google_tls="$merged_google_tls $gv_strategies_only"
+        if [ -n "$Z2K_PREFLIGHT_STEP" ]; then
+            # Без DNS-наблюдателя (OpenWrt) остаётся только профиль по имени.
+            # Не запускаем пробу для страниц YouTube в объединённом пуле.
+            Z2K_PREFLIGHT_STEP="$Z2K_PREFLIGHT_STEP:gvonly"
+            merged_google_tls=$(inject_z2k_preflight "$merged_google_tls")
+        fi
         add_hostlist_line "${extra_strats_dir}/TCP/YT/List.txt" "$wl_excl --hostlist=${extra_strats_dir}/TCP/YT/List.txt --hostlist=${extra_strats_dir}/TCP/YT_GV/List.txt $merged_google_tls --new"
     else
         # YouTube GV — dedicated hostlist (extra_strats/TCP/YT_GV/List.txt,
         # содержит googlevideo.com → match поддоменов: rr1-rr9,
         # manifest, и т.д.). Расширяется добавлением строк в файл.
-        add_hostlist_line "${extra_strats_dir}/TCP/YT_GV/List.txt" "$wl_excl --hostlist=${extra_strats_dir}/TCP/YT_GV/List.txt $youtube_gv_tcp --new"
+        add_hostlist_line "${extra_strats_dir}/TCP/YT_GV/List.txt" "$wl_excl --hostlist=${extra_strats_dir}/TCP/YT_GV/List.txt $gv_ip_tcp --new"
         add_hostlist_line "${extra_strats_dir}/TCP/YT/List.txt" "$wl_excl --hostlist-exclude=${extra_strats_dir}/TCP/YT_GV/List.txt --hostlist=${extra_strats_dir}/TCP/YT/List.txt $youtube_tcp --new"
     fi
 
@@ -2705,10 +2797,10 @@ CONFIG
             _z2k_persist_raw="${Z2K_RELEASE_BRANCH:-https://raw.githubusercontent.com/necronicle/z2k/z2k-enhanced}" ;;
     esac
 
-    local ws_mode
-    ws_mode=$(z2k_youtube_ws_mode "$_cfg_target")
-    local _gv_ws_line="# Z2K_GV_SERVER_REPLY2 не задан: действует умолчание версии"
-    [ -n "$saved_Z2K_GV_SERVER_REPLY2" ] && _gv_ws_line="Z2K_GV_SERVER_REPLY2=${saved_Z2K_GV_SERVER_REPLY2}"
+    local video_mode
+    video_mode=$(z2k_youtube_video_mode "$_cfg_target")
+    local _gv_video_line="# Z2K_GV_SERVER_REPLY2 не задан: действует умолчание версии"
+    [ -n "$saved_Z2K_GV_SERVER_REPLY2" ] && _gv_video_line="Z2K_GV_SERVER_REPLY2=${saved_Z2K_GV_SERVER_REPLY2}"
     local _quic_off_line="# Z2K_QUIC_OFF не задан: действует умолчание версии"
     [ -n "$saved_Z2K_QUIC_OFF" ] && _quic_off_line="Z2K_QUIC_OFF=${saved_Z2K_QUIC_OFF}"
     local _yt_quic_off_line="# Z2K_YT_QUIC_OFF не задан: действует умолчание версии"
@@ -2808,10 +2900,10 @@ Z2K_PPE_DEOFFLOAD_QUIC=${saved_Z2K_PPE_DEOFFLOAD_QUIC}
 # Обход обрыва на 16 КБ (подстановка белого имени по сети, см. state/tcp16_*).
 # 0 — выключить механизм, даже если проба нашла блок.
 Z2K_SNI_STALL=${saved_Z2K_SNI_STALL}
-# Видео YouTube (WS). Z2K_GV_SERVER_REPLY2=0 возвращает обычный пул.
-# Режим для googlevideo.com по TCP/443: ws-disorder, ws-disorder2 или ws-fake.
-Z2K_YOUTUBE_WS_MODE=${ws_mode}
-${_gv_ws_line}
+# Видео YouTube по TCP. При Z2K_GV_SERVER_REPLY2=0 работает обычный пул.
+# preflight перед авторотацией или отдельный ws-disorder, ws-disorder2, ws-fake.
+Z2K_YOUTUBE_VIDEO_MODE=${video_mode}
+${_gv_video_line}
 # QUIC мимо обхода: роутер отказывает QUIC, браузер и приложения сразу идут по TCP.
 # Z2K_YT_QUIC_OFF=1 — только YouTube («YouTube без QUIC»), Z2K_QUIC_OFF=1 — весь
 # QUIC («Весь QUIC через TCP»). Пока ключа нет — выключено (умолчание версии).

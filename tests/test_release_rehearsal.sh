@@ -168,7 +168,7 @@ mk_fixture "$SB/prev" "$SB/cand"
 # ── Реальный генератор кандидата до validate/S99 ─────────────────────────────
 mkdir -p "$SB/cand/lib" "$SB/cand/files/lua"
 cp "$ROOT/lib/utils.sh" "$ROOT/lib/config_official.sh" "$SB/cand/lib/"
-cp "$ROOT/files/lua/z2k-youtube-ws.lua" "$SB/cand/files/lua/"
+cp "$ROOT/files/lua/z2k-preflight.lua" "$ROOT/files/lua/z2k-youtube-ws.lua" "$SB/cand/files/lua/"
 out=$(dash "$ENGINE" --prev "$SB/prev" --candidate "$SB/cand" \
       --from p-1 --to p-2 --updater candidate 2>&1)
 rc=$?

@@ -9,7 +9,7 @@ echo '=== Z2K OpenWrt beta ==='
 printf 'Linux %s · firewall4\n' "$(uname -r)"
 if [ -r "$Z/config" ]; then
     if grep -q -- '--name=GooglevideoWS .*--lua-desync=z2k_ws_window:' "$Z/config"; then
-        mode=$(sed -n 's/^Z2K_YOUTUBE_WS_MODE=//p' "$Z/config" | head -1)
+        mode=$(sed -n 's/^Z2K_YOUTUBE_VIDEO_MODE=//p' "$Z/config" | head -1)
         case "$mode" in ws-fake|ws-disorder2) ;; *) mode=ws-disorder ;; esac
         echo "Видео YouTube (WS) в конфиге — включён · $mode · googlevideo.com · TCP/443"
         for family in 4 6; do
@@ -21,9 +21,9 @@ if [ -r "$Z/config" ]; then
             fi
         done
     elif grep -q -- '--lua-desync=z2k_preflight' "$Z/config"; then
-        echo 'Видео YouTube (WS) в конфиге — старый профиль'
+        echo 'Видео YouTube — Preflight перед обычной стратегией · TCP/443'
     else
-        echo 'Видео YouTube (WS) в конфиге — выключен'
+        echo 'Видео YouTube выключено'
     fi
 fi
 for svc in z2k z2k-panel z2k-scheduler z2k-telegram z2k-rt z2k-warp; do

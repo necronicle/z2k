@@ -14,10 +14,11 @@ const TOGGLE_DEFS = [
     desc: "Голос Discord и STUN, в том числе в звонках других приложений." },
   // Отдельной карточкой под категориями: это не сервис, который можно выбрать, а
   // приём внутри YouTube, и без категории YouTube ему не к чему применяться.
-  { key: "gv_preflight", name: "Видео YouTube (WS)", video: true,
-    desc: "Отдельный режим для видео с googlevideo.com по TCP. При первом подключении приложение может повторить запрос. Если видео зависает, попробуйте другой режим. При выключении снова работает обычный подбор стратегий.",
+  { key: "gv_preflight", name: "Видео YouTube", video: true,
+    desc: "Preflight делает пробное подключение перед обычной стратегией Googlevideo. Если ролики зависают, попробуйте один из режимов WS. В них авторотация для видео по TCP не применяется. Выключите переключатель, чтобы оставить только обычную стратегию.",
     extra: `<div class="t-desc yt-off-note" hidden>Для этого режима включите YouTube.</div>
-            <select id="youtube-ws-mode" aria-label="Режим YouTube WS" class="t-sub-select" disabled>
+            <select id="youtube-ws-mode" aria-label="Режим видео YouTube" class="t-sub-select" disabled>
+              <option value="preflight">Preflight (по умолчанию)</option>
               <option value="ws-disorder">WS Disorder</option>
               <option value="ws-disorder2">WS Disorder 2</option>
               <option value="ws-fake">WS Fake</option>
@@ -425,25 +426,25 @@ export async function renderToggles() {
     wireAuHour(s.toggles && s.toggles.au_hour, auBox);
     const wsMode = $app.querySelector("#youtube-ws-mode");
     if (wsMode) {
-      wsMode.value = s.toggles.youtube_ws_mode || "ws-disorder";
+      wsMode.value = s.toggles.youtube_ws_mode || "preflight";
       wsMode.onchange = async () => {
         const value = wsMode.value;
         if (value === s.toggles.youtube_ws_mode) return;
         setLockAware(wsMode, true);
         try {
           const result = await apiPost("/youtube/ws-mode", { value });
-          openJobModal("Меняю режим YouTube WS", result.job, {
+          openJobModal("Меняю режим видео YouTube", result.job, {
             tolerateOutage: true,
             onDone: (data) => {
               const outcome = jobOutcome(data);
-              if (outcome === JOB_FAIL) toast("Не удалось применить режим WS", "bad");
+              if (outcome === JOB_FAIL) toast("Не удалось применить режим видео YouTube", "bad");
               else if (jobUnresolved(outcome)) toast(unresolvedMsg(outcome), "bad");
               if (wsMode.isConnected) loadTogglesState();
             },
           });
         } catch (e) {
-          wsMode.value = s.toggles.youtube_ws_mode || "ws-disorder";
-          toastErr("Не удалось сохранить режим WS. ", e);
+          wsMode.value = s.toggles.youtube_ws_mode || "preflight";
+          toastErr("Не удалось сохранить режим видео YouTube. ", e);
           if (wsMode.isConnected) loadTogglesState();
         }
       };
@@ -691,7 +692,7 @@ async function toggleClick(key, box) {
     category_youtube: "YouTube",
     category_rkn: "RKN",
     category_discord_voice: "Discord Voice / STUN",
-    gv_preflight: "WS для видео YouTube",
+    gv_preflight: "Видео YouTube",
     yt_quic_off: "YouTube без QUIC",
     quic_off: "весь QUIC через TCP",
     customd: "custom.d",

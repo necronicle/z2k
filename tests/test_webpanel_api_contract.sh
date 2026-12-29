@@ -298,11 +298,11 @@ for val in 0 1; do
     OUT=$(cgi GET /status "" | cgi_body)
     assert_eq "nightly switch persisted $val" "$val" "$(jget "$OUT" 'd["toggles"]["media_nightly"]')"
 done
-assert_eq "WS defaults to disorder" ws-disorder "$(jget "$OUT" 'd["toggles"]["youtube_ws_mode"]')"
+assert_eq "Video defaults to Preflight" preflight "$(jget "$OUT" 'd["toggles"]["youtube_ws_mode"]')"
 printf 'value=invalid' > "$SB/ws.body"
 resp=$(cgi POST /youtube/ws-mode "" "$SB/ws.body")
 assert_eq "WS rejects invalid mode" 1 "$(printf '%s' "$resp" | grep -c '400 Bad Request')"
-for val in ws-fake ws-disorder2 ws-disorder; do
+for val in ws-fake ws-disorder2 ws-disorder preflight; do
     printf 'value=%s' "$val" > "$SB/ws.body"
     js=$(cgi POST /youtube/ws-mode "" "$SB/ws.body" | cgi_body)
     _jid=$(jget "$js" 'd["job"]'); JOB_IDS="$JOB_IDS $_jid"

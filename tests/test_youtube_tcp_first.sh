@@ -6,7 +6,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 . "$root/lib/utils.sh" >/dev/null 2>&1
 . "$root/lib/config_official.sh" >/dev/null 2>&1
-export ZAPRET2_DIR="$tmp"
+export ZAPRET2_DIR="$tmp" Z2K_GVSUB_IPS="$tmp/ips"
 mkdir -p "$tmp/lists" "$tmp/lua" "$tmp/extra_strats/cache/autocircular"
 cp -R "$root/files/lists/extra_strats/." "$tmp/extra_strats/"
 cp "$root"/files/lua/*.lua "$tmp/lua/"
@@ -29,7 +29,8 @@ check_pool() {
         index($0, "key=" key ":") {
             profiles++
             if (index($0,"--lua-desync=z2k_ws")) bad=1
-            if (index($0,"--lua-desync=z2k_preflight")) bad=1
+            if ((index($0,"--lua-desync=z2k_preflight")>0) != (key=="gv_tcp" || key=="google_tls")) bad=1
+            if ((index($0,":gvonly")>0) != (key=="google_tls")) bad=1
             id=0; first=""; second=""
             for (i=1; i<=NF; i++) {
                 if ($i !~ /:strategy=[0-9]+(:|$)/) continue

@@ -288,7 +288,7 @@ case "$method $path" in
             IFS= read -r enabled
         } <<EOF_FLAGS
 $(read_flags "$CONFIG_FILE" '\n' DISABLE_CUSTOM=1 Z2K_CATEGORY_YOUTUBE=1 Z2K_CATEGORY_RKN=1 \
-    Z2K_CATEGORY_DISCORD_VOICE=1 Z2K_GV_SERVER_REPLY2=1 Z2K_YOUTUBE_WS_MODE=ws-disorder Z2K_YT_QUIC_OFF=0 Z2K_QUIC_OFF=0 \
+    Z2K_CATEGORY_DISCORD_VOICE=1 Z2K_GV_SERVER_REPLY2=1 Z2K_YOUTUBE_VIDEO_MODE=preflight Z2K_YT_QUIC_OFF=0 Z2K_QUIC_OFF=0 \
     Z2K_DYNAMIC_TTL=1 Z2K_AUTO_UPDATE_ENABLED=1 Z2K_MEDIA_NIGHTLY=1 Z2K_AU_HOUR=02 \
     Z2K_AUTOHOSTLIST=0 GAME_WARP_ENABLED=0 ENABLED=1)
 EOF_FLAGS
@@ -314,7 +314,7 @@ EOF_FLAGS
         printf ',"category_rkn":'; json_string "$category_rkn"
         printf ',"category_discord_voice":'; json_string "$category_discord_voice"
         printf ',"gv_preflight":'; json_string "${gv_preflight:-1}"
-        case "$youtube_ws_mode" in ws-disorder2|ws-fake) ;; *) youtube_ws_mode=ws-disorder ;; esac
+        case "$youtube_ws_mode" in ws-disorder|ws-disorder2|ws-fake) ;; *) youtube_ws_mode=preflight ;; esac
         printf ',"youtube_ws_mode":'; json_string "$youtube_ws_mode"
         printf ',"yt_quic_off":'; json_string "${yt_quic_off:-0}"
         printf ',"quic_off":'; json_string "${quic_off:-0}"
@@ -360,10 +360,10 @@ EOF_FLAGS
         body=$(read_body)
         val=$(form_value "$body" "value")
         case "$val" in
-            ws-disorder|ws-disorder2|ws-fake) ;;
-            *) json_fail "400 Bad Request" "Неизвестный режим YouTube WS" ;;
+            preflight|ws-disorder|ws-disorder2|ws-fake) ;;
+            *) json_fail "400 Bad Request" "Неизвестный режим видео YouTube" ;;
         esac
-        job_id=$(svc_action_async "Меняю режим YouTube WS" "set_youtube_ws_mode $val")
+        job_id=$(svc_action_async "Меняю режим видео YouTube" "set_youtube_ws_mode $val")
         json_header
         printf '{"ok":true,"job":'; json_string "$job_id"; printf '}\n'
         exit 0
@@ -393,7 +393,7 @@ EOF_FLAGS
             /toggle/category-youtube) _toggle_fn=toggle_category_youtube; _label="YouTube" ;;
             /toggle/category-rkn) _toggle_fn=toggle_category_rkn; _label="RKN" ;;
             /toggle/category-discord-voice) _toggle_fn=toggle_category_discord_voice; _label="Discord Voice / STUN" ;;
-            /toggle/gv-preflight)    _toggle_fn=toggle_gv_preflight;    _label="Видео YouTube (WS)" ;;
+            /toggle/gv-preflight)    _toggle_fn=toggle_gv_preflight;    _label="Видео YouTube" ;;
             /toggle/yt-quic-off)     _toggle_fn=toggle_yt_quic_off;     _label="YouTube без QUIC" ;;
             /toggle/quic-off)        _toggle_fn=toggle_quic_off;        _label="Весь QUIC через TCP" ;;
             /toggle/game-warp)       _toggle_fn=toggle_game_warp;       _label="WARP-туннель" ;;

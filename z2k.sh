@@ -1395,6 +1395,15 @@ download_init_script() {
         die "Ошибка загрузки files/lua/z2k-tcp16.lua"
     fi
 
+    # Обе реализации доступны после установки без повторного скачивания.
+    url="${GITHUB_RAW}/files/lua/z2k-preflight.lua"
+    output="${lua_dir}/z2k-preflight.lua"
+    if z2k_fetch "$url" "$output"; then
+        print_success "Загружено: files/lua/z2k-preflight.lua"
+    else
+        die "Ошибка загрузки files/lua/z2k-preflight.lua"
+    fi
+
     # Отдельный профиль GooglevideoWS.
     url="${GITHUB_RAW}/files/lua/z2k-youtube-ws.lua"
     output="${lua_dir}/z2k-youtube-ws.lua"

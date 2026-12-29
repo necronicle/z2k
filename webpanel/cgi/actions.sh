@@ -1290,8 +1290,8 @@ toggle_quic_off() {
 }
 
 set_youtube_ws_mode() {
-    case "$1" in ws-disorder|ws-disorder2|ws-fake) ;; *) return 1 ;; esac
-    set_flag "Z2K_YOUTUBE_WS_MODE" "$1" "$CONFIG_FILE" || return 1
+    case "$1" in preflight|ws-disorder|ws-disorder2|ws-fake) ;; *) return 1 ;; esac
+    set_flag "Z2K_YOUTUBE_VIDEO_MODE" "$1" "$CONFIG_FILE" || return 1
     regenerate_config || return 1
     restart_service_if_running
 }

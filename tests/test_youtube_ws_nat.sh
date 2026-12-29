@@ -33,3 +33,14 @@ grep ' udp ' "$tmp/on" >"$tmp/a"
 grep ' udp ' "$tmp/off" >"$tmp/b"
 cmp "$tmp/a" "$tmp/b"
 echo '[PASS] OpenWrt WS, ответы отмеченных TCP-соединений после DNAT'
+
+generate '--filter-tcp=443 --lua-desync=z2k_preflight:timeout=4' 10 >"$tmp/pf"
+grep -q 'preflight_reply { type filter hook prerouting priority -99;' "$tmp/pf"
+for family in 4 6; do
+    grep -q "z2k incoming meta nfproto ipv$family .*tcp sport 443 return" "$tmp/pf"
+    grep -q "z2k preflight_reply meta nfproto ipv$family .*tcp sport 443 ct reply packets 1-10 counter queue num 200 bypass" "$tmp/pf"
+done
+if grep -Eq 'ws_reply|ws_mark' "$tmp/pf"; then exit 1; fi
+grep ' udp ' "$tmp/pf" >"$tmp/c"
+cmp "$tmp/b" "$tmp/c"
+echo '[PASS] OpenWrt Preflight, ответы TCP/443 после DNAT без WS'

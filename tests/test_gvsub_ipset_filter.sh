@@ -18,6 +18,9 @@ ${CC:-cc} -O1 -g -ffunction-sections -fdata-sections $gc $compat -include unistd
     $lua_cflags -I"$SRC" \
     "$ROOT/tests/gvsub_ipset_filter.c" "$SRC/ipset.c" "$SRC/pools.c" \
     "$SRC/filter.c" "$SRC/hostlist.c" "$SRC/protocol.c" "$SRC/helpers.c" "$SRC/gzip.c" -lz -o "$TMP/filter"
-# Регрессия самого движка. Новый WS не создаёт include-ipset.
-printf '0.0.0.0/32\n::/128\n' > "$TMP/ips"
+# Заглушки берём из исполняемой функции init, а не из копии в тесте.
+awk '$0 == "z2k_gvsub_ip_sentinels()" {p=1} p{print} p&&/^}/{exit}' \
+    "$ROOT/files/S99zapret2.new" > "$TMP/sentinels.sh"
+. "$TMP/sentinels.sh"
+z2k_gvsub_ip_sentinels > "$TMP/ips"
 "$TMP/filter" "$TMP/ips"
