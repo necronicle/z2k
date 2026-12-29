@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "branch": "z2k-enhanced",
-  "seq": 250,
-  "current": "p-89.35",
+  "seq": 251,
+  "current": "p-89.36",
   "install_map": {
   "common/ipt.sh": ["/opt/zapret2/common/ipt.sh"],
   "files/000-zapret2.sh": ["/opt/etc/ndm/netfilter.d/000-zapret2.sh"],
@@ -161,7 +161,7 @@
   "files_sha256": {
   "common/ipt.sh": "0530b043dbb52e544715193e6cbad84e50155d5b1c451a5e26f0b2de7c3f2f62",
   "files/000-zapret2.sh": "1126c00582ca010c288d2929bbaf8f3b180e3d738eff983f121a8b2776a5ec72",
-  "files/S99zapret2.new": "d71892ef32b8dc7b1363e5986333e57fd9b4d5f821718b56757a26a2108c3ec1",
+  "files/S99zapret2.new": "7fa93a3e9c9af10b17d808493bb06a17f9d88920fdf925aeee15c514b88c78df",
   "files/etc/z2k-roots.pem": "73e33da886473f1cf2a347fc5be8688540861abd60ac6caa0da1b84242bcdd76",
   "files/etc/z2k-update-pub.pem": "1041720fa0dff53e2babbf547a705c2f43c30bca2c6ca2ddf7144cfe3b470a01",
   "files/fake/quic_1.bin": "f4589c57749f956bb30538197a521d7005f8b0a8723b4707e72405e51ddac50a",
@@ -240,7 +240,7 @@
   "files/z2k-diag.sh": "3accceaeffaf9e484a748ea7fd070189a2b2d3d2a9160600a84cd9eaa776e111",
   "files/z2k-dns-check.sh": "56474d9ee0d7939cbdcc02c1ea49253f9e4eb89247dd4a70eef38a4f6e89d452",
   "files/z2k-fix-tg-watchdog.sh": "95a063051c86b11fe96aa5b39349306500a54b1b25601b38184046cfedcd161e",
-  "files/z2k-geosite.sh": "66292217178c8b8121015227bce25ba935967b267063ae391fa3669d27e57fd8",
+  "files/z2k-geosite.sh": "dd7519e12cf1208f9317b1d1a56d1c92d599bc3f1a78f6d3c613d7525f49dc31",
   "files/z2k-insta-ip-refresh.sh": "cb3c81195608a3cffda41e54fe1dafcfac0b4df51acff46dd3116157280e37fc",
   "files/z2k-media-test.sh": "3d208a39a71be5d53b1ead60d90b11414054e529ec0b95181812a4bd1ea5b47f",
   "files/z2k-nfqueue-selfheal.sh": "d440cf41008e369d254ef0964cc7c2e7212690b045a05974887d2d4d69af468e",
@@ -322,7 +322,7 @@
   "webpanel/www/fonts/FiraSans-600-latin.woff2": "f3cc7b2756c566cf8172bfd269d805c4a1eb953f6b6ce8bf2b2ddf49c5422189",
   "webpanel/www/fonts/FiraSans-700-cyrillic.woff2": "42a8013e902099b563e434d3ccb3bed87ff6d6af8d80fe51ff203f2ac487673b",
   "webpanel/www/fonts/FiraSans-700-latin.woff2": "811e73619cc2909792e8fa134c8d1ed714b898310dd4cc218fc29e40a5dc2890",
-  "webpanel/www/index.html": "c8a094efec93bb9a82afac2dd6484272c2035aadd222214b0e5d988d495c87bf",
+  "webpanel/www/index.html": "279fb075d84b3af3483dae56164f7058408931c6107395ac41a4c396340386dc",
   "webpanel/www/js/chrome.js": "00d1b0d172e719d57a54691866cfb5f59c97d6d12336850c93d8f10bcfa094be",
   "webpanel/www/js/core/api.js": "cafb8052f35f6991929c0f76d657d3569b74e544aa3cba84a1449f9818d8e3d4",
   "webpanel/www/js/core/auth.js": "7afe5b139737783402f45fb654b9383b24d68779aae93a0f5f1847608252ad8c",
@@ -770,6 +770,7 @@
 {"v": "p-89.32", "type": "patch", "ts": "2026-12-29T11:25:47Z", "ref": "p-89.32", "desc": "Вместо Preflight для видео YouTube теперь можно выбрать один из трёх режимов. Если ролики по-прежнему зависают, выключите «Видео YouTube (WS)» и попробуйте новую стратегию № 1 для googlevideo.com. В проверку обрыва на 16 КБ добавили сеть Google.", "changed_files": ["webpanel/www/index.html", "files/000-zapret2.sh", "files/S99zapret2.new", "files/fake/tls_clienthello_www_google_com_2.bin", "files/lists/sni_wl_candidates.txt", "files/lists/tcp16_nets.txt", "files/lists/tcp16_targets.txt", "files/lua/z2k-alert.lua", "files/lua/z2k-quic-silence.lua", "files/lua/z2k-youtube-ws.lua", "files/z2k-config-validator.sh", "files/z2k-diag.sh", "files/z2k-nfqueue-selfheal.sh", "lib/config_official.sh", "lib/install.sh", "lib/openwrt/daemon.sh", "lib/openwrt/diag.sh", "lib/openwrt/network.sh", "lib/strategies.sh", "strats_new2.txt", "webpanel/cgi/actions.sh", "webpanel/cgi/api.sh", "webpanel/www/js/pages/toggles.js", "z2k-detect/builds/z2k-detect-linux-386", "z2k-detect/builds/z2k-detect-linux-amd64", "z2k-detect/builds/z2k-detect-linux-arm", "z2k-detect/builds/z2k-detect-linux-arm64", "z2k-detect/builds/z2k-detect-linux-mips", "z2k-detect/builds/z2k-detect-linux-mips64le", "z2k-detect/builds/z2k-detect-linux-mipsle", "z2k-detect/builds/z2k-detect-linux-ppc64", "z2k-detect/builds/z2k-detect-linux-riscv64", "z2k.sh", "UPDATES.json"], "steps": ["regen-strategies", "regen-config", "validate-config", "refresh-binaries", "restart-service"], "full_install": false},
 {"v": "p-89.33", "type": "patch", "ts": "2026-12-29T13:03:00Z", "ref": "p-89.33", "desc": "Исправили откат обновления при включённом автохостлисте и режиме «Видео YouTube (WS)». Теперь можно обновиться, оставив оба режима включёнными.", "changed_files": ["webpanel/www/index.html", "lib/config_official.sh", "UPDATES.json"], "steps": ["regen-config", "validate-config", "restart-service"], "full_install": false},
 {"v": "p-89.34", "type": "patch", "ts": "2026-12-29T17:41:17Z", "ref": "p-89.34", "desc": "Исправили работу режима «Видео YouTube (WS)», в том числе для устройств за роутером с OpenWrt. В стратегии № 1 для YouTube и Googlevideo исправили повторную отправку данных в начале соединения.", "changed_files": ["webpanel/www/index.html", "files/S99zapret2.new", "files/lua/z2k-modern-core.lua", "files/lua/z2k-youtube-ws.lua", "files/z2k-config-validator.sh", "lib/config_official.sh", "lib/openwrt/network.sh", "strats_new2.txt", "UPDATES.json"], "steps": ["regen-strategies", "regen-config", "validate-config", "restart-service"], "full_install": false},
-{"v": "p-89.35", "type": "patch", "ts": "2026-12-29T18:49:21Z", "ref": "p-89.35", "desc": "В «Режимах» → «Видео YouTube» вернули Preflight по умолчанию. После пробного подключения работает обычная стратегия Googlevideo с авторотацией или вашим закреплением. При переходе со старых версий выбор сбросится на Preflight один раз, а если снова выбрать WS вручную, следующие обновления его сохранят.", "changed_files": ["webpanel/www/index.html", "files/000-zapret2.sh", "files/S99zapret2.new", "files/lua/z2k-preflight.lua", "files/z2k-config-validator.sh", "files/z2k-diag.sh", "lib/config_official.sh", "lib/install.sh", "lib/openwrt/daemon.sh", "lib/openwrt/diag.sh", "lib/openwrt/network.sh", "webpanel/cgi/actions.sh", "webpanel/cgi/api.sh", "webpanel/www/js/pages/toggles.js", "z2k-detect/builds/z2k-detect-linux-386", "z2k-detect/builds/z2k-detect-linux-amd64", "z2k-detect/builds/z2k-detect-linux-arm", "z2k-detect/builds/z2k-detect-linux-arm64", "z2k-detect/builds/z2k-detect-linux-mips", "z2k-detect/builds/z2k-detect-linux-mips64le", "z2k-detect/builds/z2k-detect-linux-mipsle", "z2k-detect/builds/z2k-detect-linux-ppc64", "z2k-detect/builds/z2k-detect-linux-riscv64", "z2k.sh", "UPDATES.json"], "steps": ["regen-config", "validate-config", "refresh-binaries", "restart-service"], "full_install": false}
+{"v": "p-89.35", "type": "patch", "ts": "2026-12-29T18:49:21Z", "ref": "p-89.35", "desc": "В «Режимах» → «Видео YouTube» вернули Preflight по умолчанию. После пробного подключения работает обычная стратегия Googlevideo с авторотацией или вашим закреплением. При переходе со старых версий выбор сбросится на Preflight один раз, а если снова выбрать WS вручную, следующие обновления его сохранят.", "changed_files": ["webpanel/www/index.html", "files/000-zapret2.sh", "files/S99zapret2.new", "files/lua/z2k-preflight.lua", "files/z2k-config-validator.sh", "files/z2k-diag.sh", "lib/config_official.sh", "lib/install.sh", "lib/openwrt/daemon.sh", "lib/openwrt/diag.sh", "lib/openwrt/network.sh", "webpanel/cgi/actions.sh", "webpanel/cgi/api.sh", "webpanel/www/js/pages/toggles.js", "z2k-detect/builds/z2k-detect-linux-386", "z2k-detect/builds/z2k-detect-linux-amd64", "z2k-detect/builds/z2k-detect-linux-arm", "z2k-detect/builds/z2k-detect-linux-arm64", "z2k-detect/builds/z2k-detect-linux-mips", "z2k-detect/builds/z2k-detect-linux-mips64le", "z2k-detect/builds/z2k-detect-linux-mipsle", "z2k-detect/builds/z2k-detect-linux-ppc64", "z2k-detect/builds/z2k-detect-linux-riscv64", "z2k.sh", "UPDATES.json"], "steps": ["regen-config", "validate-config", "refresh-binaries", "restart-service"], "full_install": false},
+{"v": "p-89.36", "type": "patch", "ts": "2026-12-29T20:29:49Z", "ref": "p-89.36", "desc": "На Keenetic исправили загрузку модулей для режима YouTube WS. Если нужные модули есть в прошивке, роутер подгружает их при запуске и восстановлении правил. Ускорили проверку доменов при запуске Z2K и обновлении списков.", "changed_files": ["webpanel/www/index.html", "files/S99zapret2.new", "files/z2k-geosite.sh", "UPDATES.json"], "steps": ["restart-service"], "full_install": false}
   ]
 }
