@@ -9,7 +9,7 @@ init = (root/'files/S99zapret2.new').read_text()
 install = (root/'lib/install.sh').read_text()
 functions = '\n'.join(re.findall(r'^(?:start_fw|z2k_covering_lists|z2k_prune_extra_domains)\(\)\n\{.*?^\}', init, re.M | re.S))
 # Only firewall/kernel boundaries are stubbed. List maintenance runs unchanged.
-stubs = '\n'.join(name+'() { :; }' for name in '''linux_fwtype z2k_connmark_init
+stubs = '\n'.join(name+'() { :; }' for name in '''linux_fwtype z2k_ws_load_modules z2k_connmark_init
 z2k_conntrack_tune_start z2k_sweep_stale_wan_nfqueue zapret_apply_firewall
 z2k_ensure_user_exclude_file z2k_seed_local_exclusions z2k_seed_user_exclusions
 z2k_policy_connmark_start z2k_udp_masquerade_fix_start z2k_rst_filter_purge z2k_ws_fw_start z2k_gvsub_fw_start z2k_fw_snapshot'''.split())

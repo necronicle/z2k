@@ -30,11 +30,14 @@ for fn in _z2k_disarm_stock_lighttpd load_modules linux_fwtype z2k_connmark_init
     eval "$fn() { :; }"
 done
 logger() { echo "$*" >> "$tmp/log"; }
+z2k_ws_load_modules() { : > "$tmp/ws-prepared"; }
 z2k_fw_snapshot() { [ "$1" = save ] || return 2; touch "$tmp/saved"; }
 ipt_add_del() { [ "$failure" != v4 ] || return 4; }
 ipt6_add_del() { [ "$failure" != v6 ] || return 4; }
 z2k_inbound_forward() { [ "$failure" != forward ] || return 4; }
 zapret_apply_firewall() {
+    [ -f "$tmp/ws-prepared" ] || { echo 'WS modules not prepared before firewall'; exit 1; }
+    rm -f "$tmp/ws-prepared"
     _fw_nfqws_post4 1 '-p tcp' 200 wan
     _fw_nfqws_pre6 1 '-p tcp' 200 wan
     [ "$failure" != apply ] || return 1

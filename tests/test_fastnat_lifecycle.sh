@@ -61,7 +61,7 @@ ZAPRET_BASE="$ZAPRET2_DIR"
 for fn in _z2k_disarm_stock_lighttpd load_modules z2k_restore_busybox_links z2k_connmark_init \
     z2k_sweep_stale_wan_nfqueue z2k_ensure_user_exclude_file z2k_seed_local_exclusions \
     z2k_seed_user_exclusions z2k_policy_connmark_start z2k_udp_masquerade_fix_start \
-    z2k_rst_filter_purge z2k_ws_fw_start z2k_ws_fw_stop z2k_gvsub_fw_start z2k_gvsub_fw_stop z2k_udp_masquerade_fix_stop \
+    z2k_rst_filter_purge z2k_ws_load_modules z2k_ws_fw_start z2k_ws_fw_stop z2k_gvsub_fw_start z2k_gvsub_fw_stop z2k_udp_masquerade_fix_stop \
     z2k_policy_connmark_stop z2k_sweep_orphan_nfqueue ensure_autohostlist_files \
     sync_autohostlist_to_rkn ensure_traffic_debug_files traffic_debug_prepare \
     traffic_debug_rotate traffic_debug_enable_nfqws2_log _z2k_whitelist_keenetic \

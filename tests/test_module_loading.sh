@@ -68,6 +68,8 @@ LIB="$TMP/lib.sh"
     extract_fn z2k_insmod_fw      "$INIT"; echo
     extract_fn z2k_module_present "$INIT"; echo
     extract_fn load_modules       "$INIT"; echo
+    extract_fn z2k_ws_enabled     "$INIT"; echo
+    extract_fn z2k_ws_load_modules "$INIT"; echo
 } > "$LIB"
 
 for f in z2k_module_dirs z2k_insmod_fw z2k_module_present load_modules; do
@@ -94,6 +96,10 @@ BIN="$TMP/bin"
 cat > "$BIN/modprobe" <<EOF
 #!/bin/sh
 printf '%s\n' "\$1" >> "$TMP/modprobe.calls"
+if [ "\$1" = xt_u32 ] && [ -e "$TMP/probe-u32" ]; then
+    echo u32 >> "$TMP/proc/net/ip_tables_matches"
+    exit 0
+fi
 echo "modprobe: FATAL: Module \$1 not found in directory /opt/lib/modules/4.9-ndm-5" >&2
 exit 1
 EOF
@@ -106,6 +112,9 @@ printf '%s\n' "\$1" >> "$TMP/insmod.calls"
 case "\$1" in
     *xt_multiport.ko) echo multiport >> "$TMP/proc/net/ip_tables_matches" ;;
     *xt_connbytes.ko) echo connbytes >> "$TMP/proc/net/ip_tables_matches" ;;
+    *xt_u32.ko)       echo u32       >> "$TMP/proc/net/ip_tables_matches" ;;
+    *xt_conntrack.ko) echo conntrack >> "$TMP/proc/net/ip_tables_matches" ;;
+    *xt_mark.ko)      echo mark      >> "$TMP/proc/net/ip_tables_matches" ;;
     *xt_connmark.ko)  echo connmark  >> "$TMP/proc/net/ip_tables_matches" ;;
     *xt_CONNMARK.ko)  echo CONNMARK  >> "$TMP/proc/net/ip_tables_targets" ;;
 esac
@@ -173,6 +182,52 @@ run_load() {
 }
 
 warned_for() { printf '%s\n' "$1" | grep -q "Warning: $2 is not available"; }
+
+# WS can also be installed via start_fw on an NDM event, without load_modules.
+ws_load() (
+    . "$TMP/lib2.sh"
+    PATH="$BIN:$PATH"
+    NFQWS2_OPT="$1" FWTYPE=iptables NFQWS2_ENABLE=1
+    NFQWS2_TCP_PKT_OUT=20 NFQWS2_TCP_PKT_IN="$2"
+    z2k_ws_load_modules
+)
+ws_opt='--name=GooglevideoWS --filter-tcp=443'
+for layout in modules system-modules; do
+    dir="$TMP/lib/$layout/4.9-ndm-5"
+    run_load "$dir" >/dev/null
+    : > "$TMP/modprobe.calls"; : > "$TMP/insmod.calls"; : > "$TMP/nofind"
+    for mod in xt_u32 xt_conntrack xt_mark; do : > "$dir/$mod.ko"; done
+    if ws_load '--lua-desync=z2k_preflight:timeout=4' 10 && ws_load "$ws_opt" 0 &&
+       [ ! -s "$TMP/modprobe.calls" ] && [ ! -s "$TMP/insmod.calls" ]; then
+        ok "no WS module loading for Preflight or disabled replies ($layout)"
+    else no "inactive WS leaves modules alone" "no load attempts" "$layout"; fi
+    if ws_load "$ws_opt" 10 && ws_load "$ws_opt" 10; then
+        for mod in xt_u32 xt_conntrack xt_mark; do
+            if [ "$(grep -Fxc "$dir/$mod.ko" "$TMP/insmod.calls")" = 1 ] &&
+               [ "$(grep -Fxc "$mod" "$TMP/modprobe.calls")" = 1 ]; then
+                ok "WS loads $mod once from $layout"
+            else no "WS $mod in $layout" "one load" "$(cat "$TMP/insmod.calls")"; fi
+        done
+    else no "WS loader available" "success" "$layout"; fi
+    rm -f "$TMP/nofind"
+done
+: > "$TMP/modprobe.calls"; : > "$TMP/insmod.calls"
+: > "$TMP/proc/net/ip_tables_matches"
+printf 'mark\nu32\nconntrack\n' > "$TMP/proc/net/ip6_tables_matches"
+if ws_load "$ws_opt" 10 && [ ! -s "$TMP/modprobe.calls" ] && [ ! -s "$TMP/insmod.calls" ]; then
+    ok "WS accepts built-in matches visible in the IPv6 registry"
+else no "WS IPv6 built-ins" "no load attempts" "$(cat "$TMP/modprobe.calls")"; fi
+printf 'mark\nconntrack\n' > "$TMP/proc/net/ip_tables_matches"
+: > "$TMP/proc/net/ip6_tables_matches"
+: > "$TMP/probe-u32"
+if ws_load "$ws_opt" 10 && grep -qx u32 "$TMP/proc/net/ip_tables_matches" &&
+   [ ! -s "$TMP/insmod.calls" ]; then
+    ok "WS accepts a successful modprobe without loading a second copy"
+else no "WS modprobe" "registered u32 and no insmod" "$(cat "$TMP/insmod.calls")"; fi
+rm -f "$TMP/probe-u32" "$dir/xt_u32.ko"
+printf 'mark\nconntrack\n' > "$TMP/proc/net/ip_tables_matches"
+ws_load "$ws_opt" 10 && ok "missing xt_u32 does not abort the main firewall" \
+    || no "WS without xt_u32" "continue" "aborted"
 
 # =============================================================================
 # 1. the 4.9-ndm-5 layout: /lib/modules/<kver>
