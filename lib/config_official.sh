@@ -1800,7 +1800,9 @@ generate_nfqws2_opt_from_strategies() {
             ah_tune="$ah_tune --hostlist-auto-debug=${ZAPRET2_DIR:-/opt/zapret2}/ipset/zapret-hosts-auto-debug.log"
         fi
 
-        nfqws2_opt_lines="$nfqws2_opt_lines${ws_restore}--filter-tcp=${ah_ports} --filter-l7=tls $wl_excl --hostlist-auto=${autohostlist_file}${ah_tune} --new\\n"
+        # Сначала фильтры. Пару --lua-desync → --filter-tcp валидатор
+        # считает пропуском --new между двумя профилями.
+        nfqws2_opt_lines="$nfqws2_opt_lines--filter-tcp=${ah_ports} --filter-l7=tls ${ws_restore}$wl_excl --hostlist-auto=${autohostlist_file}${ah_tune} --new\\n"
     fi
 
     # На общем адресе может открыться и имя вне всех списков. Здесь нет

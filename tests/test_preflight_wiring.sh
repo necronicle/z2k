@@ -3,6 +3,7 @@
 set -e
 ROOT=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 TMP=$(mktemp -d)
+# Валидатор читает списки по путям из конфига после возврата из gen.
 trap 'rm -rf "$TMP"' EXIT
 LUA_FILE="$ROOT/files/lua/z2k-youtube-ws.lua"
 has() { case "$2" in *"$1"*) return 0 ;; *) echo "[FAIL] missing $1" >&2; exit 1 ;; esac; }
@@ -34,7 +35,6 @@ gen() { # $1 - тег, $2 - строка конфига, $3 - наличие lua
     else
         ( ZAPRET2_DIR="$root" generate_nfqws2_opt_from_strategies 2>/dev/null )
     fi
-    rm -rf "$root"
 }
 
 for mode in default ws-disorder ws-disorder2 ws-fake invalid; do
@@ -78,6 +78,29 @@ absent 'z2k_preflight' "$regen"
 absent 'z2k-gv-ips' "$regen"
 absent 'GooglevideoWS' "$(gen disabled Z2K_GV_SERVER_REPLY2=0 1 1)"
 echo '[PASS] migration, category and fallback'
+
+# При обновлении с включённым автохостлистом валидатор p-89.32 принимал
+# восстановление окна перед фильтром за пропущенный разделитель профилей.
+both=$(gen auto 'Z2K_AUTOHOSTLIST=1
+Z2K_GV_SERVER_REPLY2=1' 1 1)
+has '--name=GooglevideoWS ' "$both"
+detector=$(printf '%s\n' "$both" | grep -- '--hostlist-auto=')
+has '--lua-desync=z2k_restore_wscale' "$detector"
+base="$TMP/gen-auto"
+mkdir -p "$base/nfq2" "$base/files"
+ln -s "$ROOT/files/fake" "$base/files/fake"
+# Проверяем штатный валидатор без зависимости от архитектуры бинарника.
+printf '#!/bin/sh\nexit 0\n' > "$base/nfq2/nfqws2"
+chmod +x "$base/nfq2/nfqws2"
+rc=0
+report=$(ZAPRET_BASE="$base" INIT_SCRIPT="$ROOT/files/S99zapret2.new" \
+    sh "$ROOT/files/z2k-config-validator.sh" "$base/config" 2>&1) || rc=$?
+if [ "$rc" -gt 1 ]; then
+    printf '%s\n' "$report" >&2
+    exit 1
+fi
+echo '[PASS] validator accepts YouTube WS with autohostlist'
+
 . "$ROOT/lib/release_map.sh"
 has 'regen-config' "$(z2k_steps_for lib/config_official.sh)"
 z2k_is_deliverable files/lua/z2k-youtube-ws.lua
