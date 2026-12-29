@@ -785,3 +785,100 @@ apply_autocircular_strategies() {
     # вызывающий — run_full_install (--auto); раньше return 0 глушил фейл.
     apply_category_strategies_v2 "$yt_tcp" "$yt_gv" "$rkn"
 }
+
+# Общий каркас переноса номеров плеч в state.tsv: один проход по основному и
+# запасному файлу, снимок до переноса, замок, отметка «сделано». Таблицы и
+# правила переноса — у каждой версии свои (awk-программа и её -v переменные).
+#   $1 — версия (v1, v2…): имена отметки и снимка;
+#   $2 — ключи пулов, которых касается перенос (регэксп для awk);
+#   $3 — строка в журнал при фактическом переносе;
+#   остальное — аргументы awk (-v … и программа).
+_z2k_migrate_pool_renumber()
+{
+	local ver="$1" keys="$2" what="$3"; shift 3
+	local base="${EXTRA_STRATS_DIR:-$ZAPRET_BASE/extra_strats}/cache/autocircular"
+	local done_flag="${ZAPRET_BASE}/state/pool-renumber-$ver.done"
+	[ -f "$done_flag" ] && return 0
+	local fallback="${Z2K_STATE_FALLBACK:-${Z2K_AUTOCIRCULAR_FALLBACK_OVERRIDE:-/tmp}/z2k-autocircular-state.tsv}"
+
+	local f moved=0 skipped=0
+	for f in "$base/state.tsv" "$fallback"; do
+		[ -s "$f" ] || continue
+		# Снимок до переноса — одновременно и отметка «этот файл уже перенесён»:
+		# отметка на весь перенос ставится только когда оба файла отпущены, а
+		# замок на одном из них не должен на следующем старте прогнать таблицу
+		# по второму ещё раз.
+		[ -f "$f.pre-renumber-$ver" ] && continue
+		awk -F'\t' -v K="$keys" '$1 ~ "^(" K ")$" { found = 1; exit } END { exit !found }' "$f" 2>/dev/null || continue
+		if ( set -C; printf '%s' "$(date +%s 2>/dev/null || echo 0)" > "$f.lock" ) 2>/dev/null; then
+			if awk -F'\t' "$@" "$f" > "$f.mig" 2>/dev/null && [ -s "$f.mig" ]; then
+				chmod 644 "$f.mig" 2>/dev/null || true
+				chown nobody "$f.mig" 2>/dev/null || true
+				# Сначала снимок, потом подмена: без снимка не подменяем, иначе
+				# файл перенесён, а отметки о переносе нет.
+				cp -p "$f" "$f.pre-renumber-$ver" 2>/dev/null \
+					&& mv -f "$f.mig" "$f" 2>/dev/null && moved=$((moved + 1))
+			fi
+			rm -f "$f.mig" "$f.lock" 2>/dev/null
+		else
+			skipped=$((skipped + 1))
+		fi
+	done
+
+	if [ "$skipped" = "0" ]; then
+		mkdir -p "${ZAPRET_BASE}/state" 2>/dev/null
+		: > "$done_flag" 2>/dev/null
+	fi
+	[ "$moved" = "0" ] || echo "Pool strategy numbers migrated in rotation state ($what)"
+	return 0
+}
+
+# У YouTube и Googlevideo добавилось по одному первому номеру. Учитываем
+# только штатные части активного профиля. Отдельная отметка для каждого
+# ключа позволяет перенести остальные при следующей смене режима.
+_z2k_migrate_pool_renumber_v7()
+{
+    local key custom="$ZAPRET_BASE/lists/custom-strategies" yt gv last
+    for key in yt_tcp gv_tcp google_tls; do
+        [ ! -f "$ZAPRET_BASE/state/pool-renumber-v7-$key.done" ] || continue
+        case "${NFQWS2_OPT:-}" in *"key=$key:"*) ;; *) continue ;; esac
+        yt=0; gv=0
+        if [ "$key" != gv_tcp ] && ! grep -qvE '^[[:space:]]*(#|$)' "$custom/yt_tcp.txt" 2>/dev/null; then yt=1; fi
+        if [ "$key" != yt_tcp ] && ! grep -qvE '^[[:space:]]*(#|$)' "$custom/gv_tcp.txt" 2>/dev/null; then gv=1; fi
+        [ "$yt$gv" != 00 ] || continue
+
+        # Проверяем вставки именно в этом профиле, даже если опции в одну
+        # строку. В google_tls свой список YouTube может быть любой длины.
+        last=$(printf '%s\n' "$NFQWS2_OPT" | awk -v k="$key" -v yt="$yt" -v gv="$gv" '
+            {
+                for (i=1;i<=NF;i++) {
+                    if ($i=="--new") active=0
+                    if ($i ~ /^--lua-desync=circular:/) active=index($i, ":key=" k ":")
+                    if (!active || $i !~ /:strategy=[0-9]+$/) continue
+                    n=$i; sub(/^.*:strategy=/,"",n); n+=0
+                    if (n>max) max=n
+                    if ($i ~ /:seqovl_pattern=tls_clienthello_www_google_com_2:/) added[n]=1
+                }
+            }
+            END {
+                if (yt && !added[1]) exit 1
+                if (gv) {
+                    start=(k=="gv_tcp" ? 1 : (yt ? 43 : max-39))
+                    if (!added[start]) exit 1
+                    max=start+39
+                } else if (k=="yt_tcp") max=42
+                print max-yt-gv
+            }') || continue
+
+        # В общем профиле вставка в YouTube сдвигает обе части, вставка
+        # в Googlevideo — только последние 39 старых номеров.
+        _z2k_migrate_pool_renumber "v7-$key" "$key" "$key: new first strategy" \
+            -v key="$key" -v yt="$yt" -v gv="$gv" -v last="$last" '
+            BEGIN { OFS="\t" }
+            $1==key && $3~/^[1-9][0-9]*$/ && $3+0<=last {
+                $3 += yt + (gv && $3>last-39)
+            }
+            { print }'
+    done
+    return 0
+}

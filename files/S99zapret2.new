@@ -606,53 +606,6 @@ _z2k_migrate_quic_pool_key()
 # Здесь, а не шагом релиза, и до подъёма демона — по тем же причинам, что и
 # перенос ключа QUIC выше. Замок тот же; не отняли — попробуем на следующем
 # старте, отметку не ставим. Снимок до переноса остаётся рядом (.pre-renumber-v1).
-# Общий каркас переноса номеров плеч в state.tsv: один проход по основному и
-# запасному файлу, снимок до переноса, замок, отметка «сделано». Таблицы и
-# правила переноса — у каждой версии свои (awk-программа и её -v переменные).
-#   $1 — версия (v1, v2…): имена отметки и снимка;
-#   $2 — ключи пулов, которых касается перенос (регэксп для awk);
-#   $3 — строка в журнал при фактическом переносе;
-#   остальное — аргументы awk (-v … и программа).
-_z2k_migrate_pool_renumber()
-{
-	local ver="$1" keys="$2" what="$3"; shift 3
-	local base="${EXTRA_STRATS_DIR:-$ZAPRET_BASE/extra_strats}/cache/autocircular"
-	local done_flag="${ZAPRET_BASE}/state/pool-renumber-$ver.done"
-	[ -f "$done_flag" ] && return 0
-	local fallback="${Z2K_STATE_FALLBACK:-${Z2K_AUTOCIRCULAR_FALLBACK_OVERRIDE:-/tmp}/z2k-autocircular-state.tsv}"
-
-	local f moved=0 skipped=0
-	for f in "$base/state.tsv" "$fallback"; do
-		[ -s "$f" ] || continue
-		# Снимок до переноса — одновременно и отметка «этот файл уже перенесён»:
-		# отметка на весь перенос ставится только когда оба файла отпущены, а
-		# замок на одном из них не должен на следующем старте прогнать таблицу
-		# по второму ещё раз.
-		[ -f "$f.pre-renumber-$ver" ] && continue
-		awk -F'\t' -v K="$keys" '$1 ~ "^(" K ")$" { found = 1; exit } END { exit !found }' "$f" 2>/dev/null || continue
-		if ( set -C; printf '%s' "$(date +%s 2>/dev/null || echo 0)" > "$f.lock" ) 2>/dev/null; then
-			if awk -F'\t' "$@" "$f" > "$f.mig" 2>/dev/null && [ -s "$f.mig" ]; then
-				chmod 644 "$f.mig" 2>/dev/null || true
-				chown nobody "$f.mig" 2>/dev/null || true
-				# Сначала снимок, потом подмена: без снимка не подменяем, иначе
-				# файл перенесён, а отметки о переносе нет.
-				cp -p "$f" "$f.pre-renumber-$ver" 2>/dev/null \
-					&& mv -f "$f.mig" "$f" 2>/dev/null && moved=$((moved + 1))
-			fi
-			rm -f "$f.mig" "$f.lock" 2>/dev/null
-		else
-			skipped=$((skipped + 1))
-		fi
-	done
-
-	if [ "$skipped" = "0" ]; then
-		mkdir -p "${ZAPRET_BASE}/state" 2>/dev/null
-		: > "$done_flag" 2>/dev/null
-	fi
-	[ "$moved" = "0" ] || echo "Pool strategy numbers migrated in rotation state ($what)"
-	return 0
-}
-
 # 26.10.2026: пулы TCP и QUIC выстроены по качеству, голос переведён на новый блоб.
 _z2k_migrate_pool_renumber_v1()
 {
@@ -1354,13 +1307,9 @@ LUA_Z2K_QUIC_SILENCE="$ZAPRET_BASE/lua/z2k-quic-silence.lua"
 LUA_Z2K_TCP16="$ZAPRET_BASE/lua/z2k-tcp16.lua"
 [ -f "$LUA_Z2K_TCP16" ] && LUAOPT="$LUAOPT --lua-init=@$LUA_Z2K_TCP16"
 #
-# z2k-preflight.lua — проверка DPI отдельным соединением в профиле googlevideo:
-# адреса, которые режутся по ОТВЕТУ сервера, плечами не лечатся вовсе. В ротации
-# не участвует. Грузится ПОСЛЕ zapret-lib.lua и zapret-antidpi.lua (нужны blob,
-# tls_mod, resolve_multi_pos); файл проверяем на существование — без него
-# инстанс z2k_preflight в профиле валил бы движок в error на каждом пакете.
-LUA_Z2K_PREFLIGHT="$ZAPRET_BASE/lua/z2k-preflight.lua"
-[ -f "$LUA_Z2K_PREFLIGHT" ] && LUAOPT="$LUAOPT --lua-init=@$LUA_Z2K_PREFLIGHT"
+# Отдельный профиль GooglevideoWS.
+LUA_Z2K_VIDEO_WS="$ZAPRET_BASE/lua/z2k-youtube-ws.lua"
+[ -f "$LUA_Z2K_VIDEO_WS" ] && LUAOPT="$LUAOPT --lua-init=@$LUA_Z2K_VIDEO_WS"
 # z2k-quic-reject.lua — отказ QUIC для тумблеров «YouTube без QUIC» и «Весь QUIC
 # через TCP». Грузится ПОСЛЕ zapret-lib.lua (direction_cutoff_opposite,
 # payload_check, replay_first); генератор ставит z2k_quic_reject только при
@@ -1506,6 +1455,9 @@ TLS_14_BLOB="$ZAPRET_BASE/files/fake/tls_clienthello_14.bin"
 
 TLS_GOOGLE_BLOB="$ZAPRET_BASE/files/fake/tls_clienthello_www_google_com.bin"
 [ -s "$TLS_GOOGLE_BLOB" ] && NFQWS2_OPT_BASE="$NFQWS2_OPT_BASE --blob=tls_clienthello_www_google_com:@$TLS_GOOGLE_BLOB"
+
+TLS_GOOGLE2_BLOB="$ZAPRET_BASE/files/fake/tls_clienthello_www_google_com_2.bin"
+[ -s "$TLS_GOOGLE2_BLOB" ] && NFQWS2_OPT_BASE="$NFQWS2_OPT_BASE --blob=tls_clienthello_www_google_com_2:@$TLS_GOOGLE2_BLOB"
 
 TLS_STUN_BLOB="$ZAPRET_BASE/files/fake/stun.bin"
 [ -s "$TLS_STUN_BLOB" ] && NFQWS2_OPT_BASE="$NFQWS2_OPT_BASE --blob=stun:@$TLS_STUN_BLOB"
@@ -1809,6 +1761,8 @@ z2k_seed_user_exclusions()
 # Shared with the self-healer so every selected main-table WAN gets the same rules.
 # shellcheck source=lib/wan.sh
 . "$ZAPRET_BASE/lib/wan.sh"
+# shellcheck source=lib/strategies.sh
+. "$ZAPRET_BASE/lib/strategies.sh"
 
 get_default_ifaces4()
 {
@@ -2099,31 +2053,6 @@ do_nfqws()
     [ "$1" = 0 ] || { shift; run_nfqws "$@"; }
 }
 
-# Шаг z2k_preflight на IPv6 (аргумент v6) работает только там, где IPv6 идёт
-# без NAT: повторный SYN пробы движок отправляет сам, и за NAT он ушёл бы с
-# внутренним адресом устройства. У Keenetic адреса устройств по умолчанию
-# маршрутизируются как есть; если же в nat для IPv6 есть правило подмены
-# адреса — снимаем v6 со строки движка, IPv4 это не трогает.
-#
-# Штатное правило Keenetic `NETMAP ... ! --match-set _NDM_W6P_<wan> src`
-# подменой не считается: оно переводит только адреса НЕ из публичного
-# префикса провайдера, а устройства с настоящими адресами идут мимо него
-# (роутер Марка, 09.11.2026).
-z2k_preflight_v6_gate()
-{
-    case "$NFQWS2_OPT" in
-        *z2k_preflight*:v6*) ;;
-        *) return 0 ;;
-    esac
-    if [ "$DISABLE_IPV6" != "1" ] && \
-       ! ip6tables -t nat -S 2>/dev/null | grep -E -- '-j (MASQUERADE|SNAT|NETMAP)' \
-            | grep -qv -- '! --match-set _NDM_W6P'; then
-        return 0
-    fi
-    NFQWS2_OPT=$(printf '%s' "$NFQWS2_OPT" | sed 's/\(z2k_preflight:[^ ]*\):v6/\1/g')
-    echo "z2k_preflight: IPv6 за NAT или выключен — шаг только для IPv4"
-}
-
 stop_daemon_by_pidfile()
 {
     # $1 - pidfile path
@@ -2402,6 +2331,7 @@ start_daemons()
     stop_all_nfqws
     ensure_autocircular_files
     _z2k_migrate_pool_renumber_v6
+    _z2k_migrate_pool_renumber_v7
     _z2k_migrate_broad_udp_removal_v1 || return 1
     _z2k_cleanup_retired_role
     _z2k_migrate_rotator_sld || {
@@ -2427,10 +2357,6 @@ start_daemons()
             return 1
         }
     fi
-
-    z2k_preflight_v6_gate
-    # До любого запуска движка: RegisterIpset требует существующий файл.
-    z2k_gvsub_ensure_ipfile
 
     # Использовать функции из common/linux_daemons.sh
     # standard_mode_daemons вызывает do_nfqws
@@ -3110,22 +3036,6 @@ z2k_udp_masquerade_fix_start()
     for iface in $wan; do
         iptablesw -t nat -A "$Z2K_IPT_NAT_CHAIN" -o "$iface" -m mark --mark "$mark_processed" -p udp -j MASQUERADE
     done
-
-    # TCP :443 в той же цепочке — для пробного соединения (lua/z2k-preflight.lua).
-    # После пробы движок сам отправляет исходный SYN клиента. Conntrack считает его
-    # новым соединением, и без MASQUERADE он ушёл бы с адресом из локальной сети.
-    # Таблица nat видит только новые соединения, поэтому фейки плеч в рамках уже
-    # установленных соединений правило не затрагивает.
-    #
-    # Условие — шаг в СОБРАННОМ конфиге, а не значение Z2K_GV_SERVER_REPLY2: флаг,
-    # изменённый без пересборки, снял бы правило при живом шаге.
-    case "$NFQWS2_OPT" in
-        *--lua-desync=z2k_preflight*)
-            for iface in $wan; do
-                iptablesw -t nat -A "$Z2K_IPT_NAT_CHAIN" -o "$iface" -m mark --mark "$mark_processed" -p tcp --dport 443 -j MASQUERADE
-            done
-            ;;
-    esac
 }
 
 z2k_udp_masquerade_fix_stop()
@@ -3142,131 +3052,119 @@ z2k_udp_masquerade_fix_stop()
 }
 
 # ==============================================================================
-# DNS YOUTUBE И GOOGLE PLAY (z2k-detect gvsub)
-# ==============================================================================
-# Наблюдаем DNS видеокэшей и Google Play. Адреса из ответов c.youtube.com
-# сами по себе не включают preflight.
-# Узлы вне сетей Google исключаются из preflight.
-# --queue-bypass сохраняет DNS при остановленной службе.
-Z2K_GVSUB_BIN="${Z2K_GVSUB_BIN:-/opt/sbin/z2k-detect}"
-Z2K_GVSUB_QUEUE=210
-Z2K_GVSUB_CHAIN=Z2K_GVSUB
-Z2K_GVSUB_PID=/var/run/z2k-gvsub.pid
-Z2K_GVSUB_LOG=/tmp/z2k-log/gvsub.log
-Z2K_GVSUB_STATUS=/tmp/z2k-gvsub.json
-# Адреса googlevideo из ответов DNS для профиля движка (--ipset в профиле
-# googlevideo, lib/config_official.sh). Путь тот же, что в генераторе.
-Z2K_GVSUB_IPS=${Z2K_GVSUB_IPS:-/tmp/z2k-gv-ips.txt}
+# BEGIN youtube-ws-fw
+# Из очереди SYN возвращается с Window=1. Первое правило nat видит
+# изменённый пакет после mangle, до SNAT. Бит относится к соединению.
+# Обычному HTTPS остаётся его штатный предел NFQWS2_TCP_PKT_OUT.
+Z2K_WS_BIT=0x02000000/0x02000000
 
-# Пустой include-ipset движок считает совпадением со всеми адресами.
-# Неопределённые адреса /32 и /128 не бывают реальными назначениями HTTPS.
-z2k_gvsub_ip_sentinels()
+z2k_ws_remove_family()
 {
-    printf '%s\n' '0.0.0.0/32' '::/128'
+    local tool="$1" family="$2" chain
+    rm -f "/var/run/z2k-ws.$family"
+    while "$tool" -t nat -D POSTROUTING -p tcp --dport 443 --syn -j Z2K_WS_TAG 2>/dev/null; do :; done
+    while "$tool" -t mangle -D POSTROUTING -p tcp --dport 443 -m connmark --mark "$Z2K_WS_BIT" -j Z2K_WS_OUT 2>/dev/null; do :; done
+    for chain in PREROUTING FORWARD; do
+        while "$tool" -t mangle -D "$chain" -p tcp -m connmark --mark "$Z2K_WS_BIT" -j PPE 2>/dev/null; do :; done
+    done
+    "$tool" -t nat -F Z2K_WS_TAG || :
+    "$tool" -t nat -X Z2K_WS_TAG || :
+    "$tool" -t mangle -F Z2K_WS_OUT || :
+    "$tool" -t mangle -X Z2K_WS_OUT || :
 }
 
-z2k_gvsub_ensure_ipfile()
+z2k_ws_ensure_rule()
 {
-    [ -n "$Z2K_GVSUB_IPS" ] || return 0
-    # Ошибка записи не должна завершать sh (гарантия 815603e9).
-    (
-        local tmp sentinel complete=1
-        while IFS= read -r sentinel; do
-            grep -qxF "$sentinel" "$Z2K_GVSUB_IPS" 2>/dev/null || complete=0
-        done <<EOF_SENTINELS
-$(z2k_gvsub_ip_sentinels)
-EOF_SENTINELS
-        [ "$complete" = 1 ] && exit 0
-        tmp=$(mktemp "${Z2K_GVSUB_IPS}.XXXXXX") || exit 1
-        # Старые адреса сохраняем; движок видит только целый снимок.
-        if { z2k_gvsub_ip_sentinels &&
-             { [ ! -f "$Z2K_GVSUB_IPS" ] || cat "$Z2K_GVSUB_IPS"; }
-           } > "$tmp" && chmod 644 "$tmp" && mv -f "$tmp" "$Z2K_GVSUB_IPS"; then
-            exit 0
+    local tool="$1" table="$2" chain="$3"
+    shift 3
+    "$tool" -t "$table" -C "$chain" "$@" || "$tool" -t "$table" -I "$chain" "$@"
+}
+
+z2k_ws_install_family()
+{
+    local tool="$1" family="$2" wan="$3" win targets iface chain
+    if [ "$family" = 4 ]; then
+        win='0>>22&0x3C@12&0xFFFF=1'
+        targets=/proc/net/ip_tables_targets
+    else
+        # С расширениями IPv6 Lua сохраняет исходный масштаб.
+        win='52&0xFFFF=1'
+        targets=/proc/net/ip6_tables_targets
+    fi
+    "$tool" -t mangle -N Z2K_WS_OUT || "$tool" -t mangle -S Z2K_WS_OUT >/dev/null || return 1
+    z2k_ws_ensure_rule "$tool" mangle Z2K_WS_OUT -m mark ! --mark "$DESYNC_MARK/$DESYNC_MARK" \
+        -m conntrack --ctdir ORIGINAL -m connbytes --connbytes "$((NFQWS2_TCP_PKT_OUT+1)):" \
+        --connbytes-mode packets --connbytes-dir original -j NFQUEUE --queue-num "$QNUM" --queue-bypass || return 1
+    z2k_ws_ensure_rule "$tool" mangle POSTROUTING -p tcp --dport 443 -m connmark --mark "$Z2K_WS_BIT" -j Z2K_WS_OUT || return 1
+    if grep -qx PPE "$targets" 2>/dev/null; then
+        for chain in PREROUTING FORWARD; do
+            z2k_ws_ensure_rule "$tool" mangle "$chain" -p tcp -m connmark --mark "$Z2K_WS_BIT" -j PPE || return 1
+        done
+    fi
+    "$tool" -t nat -N Z2K_WS_TAG || "$tool" -t nat -S Z2K_WS_TAG >/dev/null || return 1
+    for iface in $wan; do
+        z2k_ws_ensure_rule "$tool" nat Z2K_WS_TAG -o "$iface" -p tcp -m u32 --u32 "$win" \
+            -m conntrack --ctdir ORIGINAL -j CONNMARK --set-xmark "$Z2K_WS_BIT" || return 1
+    done
+    z2k_ws_ensure_rule "$tool" nat POSTROUTING -p tcp --dport 443 --syn -j Z2K_WS_TAG || return 1
+    : > "/var/run/z2k-ws.$family"
+}
+
+z2k_ws_fw_stop()
+{
+    z2k_ws_remove_family iptablesw 4
+    z2k_ws_remove_family ip6tablesw 6
+}
+
+z2k_ws_fw_start()
+{
+    local family tool wan
+    case " $NFQWS2_OPT " in
+        *"--name=GooglevideoWS "*) ;;
+        *) z2k_ws_fw_stop; return 0 ;;
+    esac
+    if [ "$FWTYPE" != iptables ] || [ "$NFQWS2_ENABLE" != 1 ] || [ "$NFQWS2_TCP_PKT_OUT" -le 0 ]; then
+        z2k_ws_fw_stop
+        return 0
+    fi
+    for family in 4 6; do
+        wan=
+        if [ "$family" = 4 ]; then
+            tool=iptablesw
+            [ "$DISABLE_IPV4" = 1 ] || wan=$(get_wan_ifaces4)
+        else
+            tool=ip6tablesw
+            [ "$DISABLE_IPV6" = 1 ] || wan=$(get_wan_ifaces6)
         fi
-        rm -f "$tmp"
-        exit 1
-    ) 2>/dev/null || :
+        if [ -z "$wan" ]; then
+            z2k_ws_remove_family "$tool" "$family"
+        elif ! z2k_ws_install_family "$tool" "$family" "$wan"; then
+            z2k_ws_remove_family "$tool" "$family"
+            logger -t z2k "YouTube WS IPv$family: продолжение очереди недоступно, сохраняю масштаб TCP" || :
+        fi
+    done
 }
+# END youtube-ws-fw
 
-# DNS-наблюдение нужно для обхода по ответу сервера.
-# (у старого z2k-detect её нет — тогда тихо ничего не делаем).
-z2k_gvsub_enabled()
-{
-    [ "${Z2K_GV_SERVER_REPLY2:-1}" = "1" ] || return 1
-    [ "$FWTYPE" = "iptables" ] || return 1
-    [ -x "$Z2K_GVSUB_BIN" ] || return 1
-    "$Z2K_GVSUB_BIN" 2>&1 | grep -q "gvsub" || return 1
-    return 0
-}
-
+# Снять только правила и процесс предыдущих версий во время обновления.
+Z2K_GVSUB_CHAIN=Z2K_GVSUB
 z2k_gvsub_dns_rule()
 {
-    # $1 — iptablesw|ip6tablesw, $2 — -C|-I|-D, $3 — video|cache|gvt1,
-    # $4 — current|legacy, $5 — цепочка mangle (OUTPUT|FORWARD, по умолчанию OUTPUT).
-    # В OUTPUT: ! -o lo исключает ответы на собственные запросы службы через lo.
-    # В FORWARD: -o br+ ограничивает перехват ответами в сегменты LAN (ответы
-    # опубликованного из LAN DNS-сервера внешним клиентам в WAN не совпадают),
-    # а --ctstate ESTABLISHED принимает только ответы открытых изнутри обменов,
-    # так как mangle FORWARD выполняется до межсетевого экрана filter FORWARD.
-    local match=--string value=googlevideo icase=--icase chain="${5:-OUTPUT}"
-    [ "${4:-}" != legacy ] || icase=""
-    if [ "${3:-}" = cache ]; then
-        match=--hex-string
-        value='|016307796f757475626503636f6d00|'
-    elif [ "${3:-}" = gvt1 ]; then
-        match=--hex-string
-        value='|046776743103636f6d00|'
-    fi
-    # shellcheck disable=SC2086 # optional --icase, empty for legacy deletion
-    if [ "$chain" = FORWARD ]; then
-        if [ "$2" = "-I" ]; then
-            "$1" -t mangle -I FORWARD 1 -o br+ -p udp --sport 53 -m conntrack --ctstate ESTABLISHED \
-                -m string --algo bm $icase "$match" "$value" \
-                -j NFQUEUE --queue-num "$Z2K_GVSUB_QUEUE" --queue-bypass
-        else
-            "$1" -t mangle "$2" FORWARD -o br+ -p udp --sport 53 -m conntrack --ctstate ESTABLISHED \
-                -m string --algo bm $icase "$match" "$value" \
-                -j NFQUEUE --queue-num "$Z2K_GVSUB_QUEUE" --queue-bypass
-        fi
-    elif [ "$2" = "-I" ]; then
-        "$1" -t mangle -I OUTPUT 1 ! -o lo -p udp --sport 53 \
-            -m string --algo bm $icase "$match" "$value" \
-            -j NFQUEUE --queue-num "$Z2K_GVSUB_QUEUE" --queue-bypass
+    local match=--string value=googlevideo icase=--icase
+    [ "$4" != legacy ] || icase=""
+    case "$3" in
+        cache) match=--hex-string; value='|016307796f757475626503636f6d00|' ;;
+        gvt1) match=--hex-string; value='|046776743103636f6d00|' ;;
+    esac
+    if [ "$5" = FORWARD ]; then
+        "$1" -t mangle -D FORWARD -o br+ -p udp --sport 53 -m conntrack --ctstate ESTABLISHED \
+            -m string --algo bm $icase "$match" "$value" -j NFQUEUE --queue-num 210 --queue-bypass
     else
-        "$1" -t mangle "$2" OUTPUT ! -o lo -p udp --sport 53 \
-            -m string --algo bm $icase "$match" "$value" \
-            -j NFQUEUE --queue-num "$Z2K_GVSUB_QUEUE" --queue-bypass
+        "$1" -t mangle -D OUTPUT ! -o lo -p udp --sport 53 \
+            -m string --algo bm $icase "$match" "$value" -j NFQUEUE --queue-num 210 --queue-bypass
     fi
 }
 
-z2k_gvsub_fw_start()
-{
-    z2k_gvsub_legacy_purge
-    z2k_gvsub_enabled || { z2k_gvsub_fw_stop; return 0; }
-    grep -qw string /proc/net/ip_tables_matches 2>/dev/null || z2k_insmod_fw xt_string || true
-    grep -qw conntrack /proc/net/ip_tables_matches 2>/dev/null || z2k_insmod_fw xt_conntrack || true
-    local T chain kind
-    for T in iptablesw ip6tablesw; do
-        [ "$T" = ip6tablesw ] && [ "$DISABLE_IPV6" = "1" ] && continue
-        for chain in OUTPUT FORWARD; do
-            # Remove exact pre-123 match forms before adding the current rules.
-            for kind in video cache gvt1; do
-                while z2k_gvsub_dns_rule "$T" -D "$kind" legacy "$chain" 2>/dev/null; do :; done
-            done
-            for kind in video cache gvt1; do
-                z2k_gvsub_dns_rule "$T" -C "$kind" current "$chain" 2>/dev/null \
-                    || z2k_gvsub_dns_rule "$T" -I "$kind" current "$chain"
-            done
-        done
-    done
-    # Служба восстанавливает DNS-перехват после перестройки таблиц Keenetic.
-    [ -f "$Z2K_GVSUB_PID" ] && kill -HUP "$(cat "$Z2K_GVSUB_PID")" 2>/dev/null
-    return 0
-}
-
-# Upgrade cleanup only. The retired Lua refusal set no conntrack mark;
-# its raw replies used the engine's shared packet fwmark, never a CONNMARK.
 z2k_gvsub_legacy_purge()
 {
     rm -f /tmp/z2k-provider-cache.lease /tmp/z2k-provider-cache.lease.tmp \
@@ -3290,7 +3188,6 @@ z2k_gvsub_fw_stop()
     z2k_gvsub_legacy_purge
     local T chain kind shape
     for T in iptablesw ip6tablesw; do
-        [ "$T" = ip6tablesw ] && [ "$DISABLE_IPV6" = "1" ] && continue
         for chain in OUTPUT FORWARD; do
             for kind in video cache gvt1; do
                 for shape in current legacy; do
@@ -3302,43 +3199,22 @@ z2k_gvsub_fw_stop()
     return 0
 }
 
-z2k_gvsub_start()
+z2k_retire_video_dns()
 {
-    z2k_gvsub_enabled || return 0
-    z2k_gvsub_stop
-    mkdir -p "${Z2K_GVSUB_LOG%/*}" 2>/dev/null
-    # Журнал в /tmp (tmpfs): при старте обрезаем, чтобы не копился.
-    : > "$Z2K_GVSUB_LOG" 2>/dev/null
-    local _no6=""
-    [ "$DISABLE_IPV6" = "1" ] && _no6="-no-ipv6"
-    # Каркас (цепочки, очередь DNS) служба держит и сама: хук NDM чинит правила
-    # z2k только по пропаже очереди в mangle, а nat Keenetic перестраивает и
-    # отдельно (ночь на 10.11.2026). Если init её больше не знает или
-    # обход выключен — уходит и снимает каркас за собой.
-    # shellcheck disable=SC2086  # пустой $_no6 — нет аргумента
-    "$Z2K_GVSUB_BIN" gvsub -queue "$Z2K_GVSUB_QUEUE" -status "$Z2K_GVSUB_STATUS" $_no6 \
-        -owner "$0" -config "${ZAPRET2_DIR:-/opt/zapret2}/config" -ipfile "$Z2K_GVSUB_IPS" \
-        -whitelist "${ZAPRET2_DIR:-/opt/zapret2}/lists/whitelist.txt" \
-        >>"$Z2K_GVSUB_LOG" 2>&1 </dev/null &
-    echo $! > "$Z2K_GVSUB_PID"
-    echo "gvsub: наблюдение DNS YouTube и Google Play запущено (PID $!)"
-}
-
-z2k_gvsub_stop()
-{
-    local pid i=0
-    [ -f "$Z2K_GVSUB_PID" ] || return 0
-    pid=$(cat "$Z2K_GVSUB_PID" 2>/dev/null)
-    rm -f "$Z2K_GVSUB_PID"
-    [ -n "$pid" ] || return 0
-    kill "$pid" 2>/dev/null || return 0
-    # Служба завершает обработку DNS и снимает временное состояние;
-    # выходит за ~1 с (таймаут чтения очереди).
-    while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 5 ]; do sleep 1; i=$((i+1)); done
-    kill -9 "$pid" 2>/dev/null
-    # Файл состояния не удаляем: из него служба при следующем запуске берёт
-    # адреса, которые устройства держат в своём кэше DNS (10.11.2026).
-    return 0
+    local pid="" expected i=0
+    [ ! -r /var/run/z2k-gvsub.pid ] || read -r pid < /var/run/z2k-gvsub.pid
+    case "$pid" in
+        ""|0*|1|*[!0-9]*) ;;
+        *)
+            expected=$(printf '%s\ngvsub' /opt/sbin/z2k-detect)
+            if [ "$(tr '\000' '\n' 2>/dev/null < "/proc/$pid/cmdline" | head -2)" = "$expected" ]; then
+                kill "$pid" 2>/dev/null || :
+                while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 5 ]; do sleep 1; i=$((i+1)); done
+            fi ;;
+    esac
+    z2k_gvsub_fw_stop
+    rm -f /var/run/z2k-gvsub.pid /tmp/z2k-gvsub.json /tmp/z2k-gvsub.json.neutral \
+        /tmp/z2k-gv-ips.txt /tmp/z2k-log/gvsub.log
 }
 # ==============================================================================
 # СНЯТИЕ СТАРОГО RST-ФИЛЬТРА (DROP_DPI_RST) — только уборка, ставить нечего.
@@ -3598,6 +3474,13 @@ z2k_fw_snapshot()
     tables="iptables.nat"
     [ "$DISABLE_IPV4" = 1 ] || tables="$tables iptables.mangle"
     [ "$DISABLE_IPV6" = 1 ] || ! command -v ip6tables >/dev/null || tables="$tables ip6tables.mangle"
+    # IPv6 NAT используется только для метки WS. На ядрах без ip6table_nat
+    # основной снимок должен по-прежнему собираться.
+    if [ -n "$wan6" ] && [ -f /var/run/z2k-ws.6 ]; then
+        tables="$tables ip6tables.nat"
+    elif [ "$1" = save ]; then
+        rm -f "$dir/ip6tables.nat"
+    fi
     if [ "$1" = save ]; then
         rm -f "$dir/key"
     else
@@ -3611,7 +3494,7 @@ z2k_fw_snapshot()
             logger -t z2k "$item: чтение не удалось, ремонт отложен"
             exit 1
         }
-        # DNS (210), other queues and firmware rules can reappear before
+        # Other queues and firmware rules can reappear before
         # nfqws2. A saved table is not proof that the engine has its hooks.
         # Check both families before planning any positional repairs.
         if [ "$table" = mangle ] && [ "${NFQWS2_ENABLE:-0}" = 1 ]; then
@@ -3659,13 +3542,9 @@ z2k_fw_snapshot()
         base="$dir/$item"
         if [ "$1" = save ]; then
             # A failed initial installation must not become the reference.
-            if [ "$table" = nat ] && [ -n "$wan4" ]; then
+            if [ "$item" = iptables.nat ] && [ -n "$wan4" ]; then
                 grep -qx -- '-A POSTROUTING -j zapret2_nat' "$base.live" || exit 1
                 grep -q '^-A zapret2_nat .* -p udp .*MASQUERADE$' "$base.live" || exit 1
-                case "${NFQWS2_OPT:-}" in
-                    *--lua-desync=z2k_preflight*)
-                        grep -q '^-A zapret2_nat .*--dport 443 .*MASQUERADE$' "$base.live" || exit 1 ;;
-                esac
             fi
             mv "$base.live" "$base" || exit 1
             continue
@@ -3680,8 +3559,6 @@ z2k_fw_snapshot()
             if ($2=="FORWARD" && / -j Z2K_MSS$/) return 1
             if ($2 !~ /^(INPUT|FORWARD|POSTROUTING|OUTPUT)$/ || / --comment /) return 0
             if ($2=="POSTROUTING" && / -j CONNMARK --set-xmark 0x20000000\/0x20000000$/) return 1
-            if (/ --sport 53 / && / -m string / && /googlevideo|016307796f757475626503636f6d00|046776743103636f6d00/)
-                return / -j NFQUEUE --queue-num 210 --queue-bypass$/
             return / --match-set nozapret6? / && $0 ~ (" -j NFQUEUE --queue-num " q " --queue-bypass$")
         }
         { old=(FILENAME==ARGV[1]); c=$2 }
@@ -3808,10 +3685,8 @@ start_fw()
         ( sh "${ZAPRET2_DIR:-/opt/zapret2}/z2k-warp.sh" enable --if-idle >/dev/null 2>&1 ) &
     fi
 
-    # Последним: цепочки подмены обязаны стоять ПЕРВЫМИ в PREROUTING, а
-    # PPE-разгрузка выше вставляет свои правила в начало mangle.
+    z2k_ws_fw_start
     if [ "$repaired" = 0 ]; then
-        z2k_gvsub_fw_start
         z2k_fw_snapshot save || :
     fi
 
@@ -3829,7 +3704,7 @@ stop_fw()
     z2k_rst_filter_purge
     # Использовать официальную функцию
     z2k_connmark_init
-    z2k_gvsub_fw_stop
+    z2k_ws_fw_stop
     z2k_udp_masquerade_fix_stop
     z2k_policy_connmark_stop
     zapret_unapply_firewall || rc=1
@@ -4122,6 +3997,7 @@ start()
 {
     local state="${1:-}"
     # ДО проверки ENABLED: мина наша независимо от того, включён ли обход.
+    z2k_retire_video_dns
     _z2k_disarm_stock_lighttpd
 
     if [ "$ENABLED" != "1" ]; then
@@ -4195,8 +4071,6 @@ start()
     # блокировку на живой службе, а не на поднимающейся.
     _z2k_scheduler_sync
 
-    z2k_gvsub_start
-
     echo "zapret2 service started"
     return 0
 }
@@ -4213,8 +4087,7 @@ stop()
     traffic_debug_tcpdump_stop
     # Orchestrator stop removed: upstream daemon удалён 2026-05-07.
 
-    # Раньше остальных: служба отпускает придержанные ответы DNS и снимает подмены.
-    z2k_gvsub_stop
+    [ ! -f /var/run/z2k-gvsub.pid ] || z2k_retire_video_dns
 
     # 1. Остановить daemon процессы
     stop_daemons

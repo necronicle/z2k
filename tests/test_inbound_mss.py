@@ -81,7 +81,7 @@ z2k_wan_ifaces() { echo ppp1; }
         # Only unrelated platform operations are stubbed; stop_fw and its sweep run.
         self.prefix += '\n'.join(n + '() { :; }' for n in (
             'linux_fwtype', 'z2k_rst_filter_purge', 'z2k_connmark_init',
-            'z2k_gvsub_fw_stop', 'z2k_udp_masquerade_fix_stop',
+            'z2k_ws_fw_stop', 'z2k_udp_masquerade_fix_stop',
             'z2k_policy_connmark_stop', 'z2k_conntrack_tune_stop',
             'zapret_unapply_firewall')) + '\nZAPRET2_DIR=/nonexistent\n'
 

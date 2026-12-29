@@ -14,9 +14,14 @@ const TOGGLE_DEFS = [
     desc: "Голос Discord и STUN, в том числе в звонках других приложений." },
   // Отдельной карточкой под категориями: это не сервис, который можно выбрать, а
   // приём внутри YouTube, и без категории YouTube ему не к чему применяться.
-  { key: "gv_preflight", name: "Видео YouTube: обход по ответу сервера", video: true,
-    desc: "Помогает, когда не начинаются ролики YouTube или загрузки Google Play: провайдер режет ответ сервера Google. Роутер сначала сам проходит проверку отдельным соединением и только потом отдаёт соединение устройству. Соединение с Google начинается примерно на полсекунды позже.",
-    extra: '<div class="t-desc yt-off-note" hidden>Недоступно: обход YouTube выключен.</div>' },
+  { key: "gv_preflight", name: "Видео YouTube (WS)", video: true,
+    desc: "Отдельный режим для видео с googlevideo.com по TCP. При первом подключении приложение может повторить запрос. Если видео зависает, попробуйте другой режим. При выключении снова работает обычный подбор стратегий.",
+    extra: `<div class="t-desc yt-off-note" hidden>Для этого режима включите YouTube.</div>
+            <select id="youtube-ws-mode" aria-label="Режим YouTube WS" class="t-sub-select" disabled>
+              <option value="ws-disorder">WS Disorder</option>
+              <option value="ws-disorder2">WS Disorder 2</option>
+              <option value="ws-fake">WS Fake</option>
+            </select>` },
   { key: "yt_quic_off", name: "YouTube без QUIC", video: true,
     desc: "Включите, если видео YouTube подолгу висит на старте. Роутер сразу отказывает YouTube в QUIC, и браузер или приложение без ожидания переходит на обычное соединение, где работает обход видео.",
     extra: '<div class="t-desc yt-off-note" hidden>Недоступно: обход YouTube выключен.</div>' },
@@ -187,7 +192,7 @@ const TOGGLE_API_NAME = {
 
 // Без категории YouTube профилей YouTube нет, и включённый тумблер обещал бы
 // то, чего не происходит. Само значение при этом хранится и вернётся вместе с ней.
-function syncGvPreflight(youtubeOn) {
+function syncVideoControls(youtubeOn) {
   for (const key of ["gv_preflight", "yt_quic_off"]) {
     const row = $app.querySelector(`[data-key="${key}"]`);
     if (!row) continue;
@@ -195,6 +200,9 @@ function syncGvPreflight(youtubeOn) {
     const note = row.querySelector(".yt-off-note");
     if (note) note.hidden = youtubeOn;
   }
+  const mode = $app.querySelector("#youtube-ws-mode");
+  const ws = $app.querySelector('[data-key="gv_preflight"] input');
+  if (mode && ws) setLockAware(mode, !youtubeOn || !ws.checked);
 }
 
 function toggleRows(defs) {
@@ -367,6 +375,7 @@ export async function renderToggles() {
       // Селектор времени — тот же класс: не зная состояния, панель не знает
       // и текущего часа, а запись вслепую затёрла бы выбранный.
       setLockAware($app.querySelector("#au-hour"), true);
+      setLockAware($app.querySelector("#youtube-ws-mode"), true);
       errBox.hidden = false;
       errBox.innerHTML = `
         <p class="desc" style="color:var(--bad)">Не удалось прочитать состояние: ${errHtml(e)}.
@@ -414,7 +423,32 @@ export async function renderToggles() {
       }
     });
     wireAuHour(s.toggles && s.toggles.au_hour, auBox);
-    syncGvPreflight(s.toggles.category_youtube === "1");
+    const wsMode = $app.querySelector("#youtube-ws-mode");
+    if (wsMode) {
+      wsMode.value = s.toggles.youtube_ws_mode || "ws-disorder";
+      wsMode.onchange = async () => {
+        const value = wsMode.value;
+        if (value === s.toggles.youtube_ws_mode) return;
+        setLockAware(wsMode, true);
+        try {
+          const result = await apiPost("/youtube/ws-mode", { value });
+          openJobModal("Меняю режим YouTube WS", result.job, {
+            tolerateOutage: true,
+            onDone: (data) => {
+              const outcome = jobOutcome(data);
+              if (outcome === JOB_FAIL) toast("Не удалось применить режим WS", "bad");
+              else if (jobUnresolved(outcome)) toast(unresolvedMsg(outcome), "bad");
+              if (wsMode.isConnected) loadTogglesState();
+            },
+          });
+        } catch (e) {
+          wsMode.value = s.toggles.youtube_ws_mode || "ws-disorder";
+          toastErr("Не удалось сохранить режим WS. ", e);
+          if (wsMode.isConnected) loadTogglesState();
+        }
+      };
+    }
+    syncVideoControls(s.toggles.category_youtube === "1");
     // TG-tunnel state pill + button enable/disable matching reality.
     const tgRunning = s.tunnel && s.tunnel.running === true;
     badge.hidden = false;
@@ -657,7 +691,7 @@ async function toggleClick(key, box) {
     category_youtube: "YouTube",
     category_rkn: "RKN",
     category_discord_voice: "Discord Voice / STUN",
-    gv_preflight: "обход по ответу сервера для видео YouTube",
+    gv_preflight: "WS для видео YouTube",
     yt_quic_off: "YouTube без QUIC",
     quic_off: "весь QUIC через TCP",
     customd: "custom.d",
@@ -707,7 +741,10 @@ async function toggleClick(key, box) {
       // Чекбокс мог вернуться в прежнее положение (провал или resync) —
       // строка с временем обязана поехать за ним.
       if (key === "auto_update") auHourSync(box);
-      if (key === "category_youtube") syncGvPreflight(box.checked);
+      if (key === "category_youtube" || key === "gv_preflight") {
+        const yt = $app.querySelector('[data-key="category_youtube"] input');
+        if (yt) syncVideoControls(yt.checked);
+      }
       if (restarts && !jobUnresolved(outcome)) setTimeout(refreshStatus, 500);
     },
   });

@@ -61,14 +61,14 @@ ZAPRET_BASE="$ZAPRET2_DIR"
 for fn in _z2k_disarm_stock_lighttpd load_modules z2k_restore_busybox_links z2k_connmark_init \
     z2k_sweep_stale_wan_nfqueue z2k_ensure_user_exclude_file z2k_seed_local_exclusions \
     z2k_seed_user_exclusions z2k_policy_connmark_start z2k_udp_masquerade_fix_start \
-    z2k_rst_filter_purge z2k_gvsub_fw_start z2k_gvsub_fw_stop z2k_udp_masquerade_fix_stop \
+    z2k_rst_filter_purge z2k_ws_fw_start z2k_ws_fw_stop z2k_udp_masquerade_fix_stop \
     z2k_policy_connmark_stop z2k_sweep_orphan_nfqueue ensure_autohostlist_files \
     sync_autohostlist_to_rkn ensure_traffic_debug_files traffic_debug_prepare \
     traffic_debug_rotate traffic_debug_enable_nfqws2_log _z2k_whitelist_keenetic \
     _z2k_whitelist_tiktok _z2k_cleanup_retired_role _z2k_migrate_quic_pool_key \
     _z2k_migrate_pool_renumber_v1 _z2k_migrate_pool_renumber_v2 _z2k_migrate_pool_renumber_v3 \
     _z2k_migrate_pool_renumber_v5 _z2k_migrate_custom_voice_blob_v1 \
-    _z2k_restore_state_after_rerun_v1 _z2k_scheduler_sync z2k_gvsub_start z2k_gvsub_stop \
+    _z2k_restore_state_after_rerun_v1 _z2k_scheduler_sync z2k_retire_video_dns \
     z2k_fracsleep_avail usleep logger; do
     eval "$fn() { :; }"
 done
@@ -223,7 +223,7 @@ for caller in hook poller; do
     rm "$TMP/rules"
     mkfifo "$TMP/release"
     case "$caller" in
-        hook) table=mangle type=iptables HOLD_REPAIR=1 GVSUB_PID="$TMP/no-gvsub" sh "$ROOT/files/000-zapret2.sh" ;;
+        hook) table=mangle type=iptables HOLD_REPAIR=1 sh "$ROOT/files/000-zapret2.sh" ;;
         poller) HOLD_REPAIR=1 NF_SYSCTL_DIR="$Z2K_NF_SYSCTL" sh "$ROOT/files/z2k-nfqueue-selfheal.sh" & poller_pid=$! ;;
     esac
     wait_until test -f "$TMP/entry"
@@ -239,7 +239,7 @@ reset 1
 run start
 rm "$TMP/rules"
 mkfifo "$TMP/release"
-table=mangle type=iptables HOLD_APPLY=1 GVSUB_PID="$TMP/no-gvsub" sh "$ROOT/files/000-zapret2.sh"
+table=mangle type=iptables HOLD_APPLY=1 sh "$ROOT/files/000-zapret2.sh"
 wait_until test -f "$TMP/applying"
 (export OBSERVE_LOCK_WAIT=1; run stop; : > "$TMP/stopped") & stop_pid=$!
 wait_until stop_waited_or_finished

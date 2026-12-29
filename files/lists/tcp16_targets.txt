@@ -14,7 +14,8 @@
 #
 # Источник: runnin4ik/dpi-detector, файл tcp16.json (лицензия MIT).
 # Снимок 2026-08-30.
-# id	asn	conf	провайдер	ip	порт
+# Адреса AS15169 получены из DNS 2026-12-29. Кэши GGC в сетях операторов эта проба не охватывает.
+# id	asn	conf	провайдер	ip	порт	имя_для_SNI
 HE-01	24940	*	Hetzner	91.98.156.82	443	
 HE-02	24940	*	Hetzner	46.62.154.37	443	
 HE-02H	24940	*	Hetzner HTTP	185.189.229.124	80	
@@ -68,6 +69,8 @@ FST-04	54113	-	Fastly GitHub 109	185.199.109.133	443	release-assets.githubuserco
 FST-05	54113	-	Fastly GitHub 110	185.199.110.133	443	release-assets.githubusercontent.com
 FST-06	54113	-	Fastly GitHub 111	185.199.111.133	443	release-assets.githubusercontent.com
 FST-07	54113	-	Fastly Gog	151.101.1.55	443	gog.com
+YT-01	15169	-	Google (YouTube)	142.251.152.17	443	redirector.googlevideo.com
+YT-02	15169	-	Google (YouTube)	142.251.154.4	443	www.youtube.com
 GC-01	396982	-	Google Cloud	147.189.239.240	443	
 GC-02	396982	-	Google Cloud	35.227.66.60	443	
 GCR-01	199524	-	Gcore 1	62.112.221.146	443	

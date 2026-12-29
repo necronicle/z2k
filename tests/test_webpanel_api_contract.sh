@@ -285,7 +285,7 @@ assert_eq "customd читает последнее значение и инве�
 assert_eq "пустое последнее значение даёт умолчание" "1" "$(jget "$OUT" 'd["toggles"]["dynamic_ttl"]')"
 assert_eq "некорректный час нормализуется до 02" "02" "$(jget "$OUT" 'd["toggles"]["au_hour"]')"
 assert_eq "оба флага QUIC прочитаны" "['1', '1']" "$(jget "$OUT" '[d["toggles"][k] for k in ("quic_off", "yt_quic_off")]')"
-assert_eq "проверка ответа сервера и автообновление могут быть выключены" "['0', '0']" \
+assert_eq "YouTube WS и автообновление могут быть выключены" "['0', '0']" \
     "$(jget "$OUT" '[d["toggles"][k] for k in ("gv_preflight", "auto_update")]')"
 printf '\n' >> "$CONFIG_FILE"
 
@@ -297,6 +297,19 @@ for val in 0 1; do
     _w=0; while [ ! -f "/tmp/z2k-job-$_jid.exit" ] && [ "$_w" -lt 10 ]; do sleep 1; _w=$((_w + 1)); done
     OUT=$(cgi GET /status "" | cgi_body)
     assert_eq "nightly switch persisted $val" "$val" "$(jget "$OUT" 'd["toggles"]["media_nightly"]')"
+done
+assert_eq "WS defaults to disorder" ws-disorder "$(jget "$OUT" 'd["toggles"]["youtube_ws_mode"]')"
+printf 'value=invalid' > "$SB/ws.body"
+resp=$(cgi POST /youtube/ws-mode "" "$SB/ws.body")
+assert_eq "WS rejects invalid mode" 1 "$(printf '%s' "$resp" | grep -c '400 Bad Request')"
+for val in ws-fake ws-disorder2 ws-disorder; do
+    printf 'value=%s' "$val" > "$SB/ws.body"
+    js=$(cgi POST /youtube/ws-mode "" "$SB/ws.body" | cgi_body)
+    _jid=$(jget "$js" 'd["job"]'); JOB_IDS="$JOB_IDS $_jid"
+    _w=0; while [ ! -f "/tmp/z2k-job-$_jid.exit" ] && [ "$_w" -lt 10 ]; do sleep 1; _w=$((_w + 1)); done
+    OUT=$(cgi GET /status "" | cgi_body)
+    assert_eq "WS mode persisted $val" "$val" "$(jget "$OUT" 'd["toggles"]["youtube_ws_mode"]')"
+    assert_eq "WS mode does not enable disabled switch" 0 "$(jget "$OUT" 'd["toggles"]["gv_preflight"]')"
 done
 for category in youtube rkn discord_voice; do
  assert_eq "category $category defaults on" "1" "$(jget "$OUT" 'd["toggles"]["category_'"$category"'"]')"

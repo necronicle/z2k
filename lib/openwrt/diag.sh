@@ -7,6 +7,25 @@ echo '=== Z2K OpenWrt beta ==='
 "$Z/z2k.sh" version
 "$Z/z2k.sh" platform
 printf 'Linux %s · firewall4\n' "$(uname -r)"
+if [ -r "$Z/config" ]; then
+    if grep -q -- '--name=GooglevideoWS .*--lua-desync=z2k_ws_window:' "$Z/config"; then
+        mode=$(sed -n 's/^Z2K_YOUTUBE_WS_MODE=//p' "$Z/config" | head -1)
+        case "$mode" in ws-fake|ws-disorder2) ;; *) mode=ws-disorder ;; esac
+        echo "Видео YouTube (WS) в конфиге — включён · $mode · googlevideo.com · TCP/443"
+        for family in 4 6; do
+            grep -qx "DISABLE_IPV$family=1" "$Z/config" && continue
+            if [ -e "/var/run/z2k-ws.$family" ]; then
+                echo "IPv$family — очередь ACK настроена, scale=1"
+            else
+                echo "IPv$family — очередь ACK не настроена, исходный масштаб"
+            fi
+        done
+    elif grep -q -- '--lua-desync=z2k_preflight' "$Z/config"; then
+        echo 'Видео YouTube (WS) в конфиге — старый профиль'
+    else
+        echo 'Видео YouTube (WS) в конфиге — выключен'
+    fi
+fi
 for svc in z2k z2k-panel z2k-scheduler z2k-telegram z2k-rt z2k-warp; do
     s=/etc/init.d/$svc
     [ -x "$s" ] || continue

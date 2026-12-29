@@ -9,10 +9,21 @@ if nft list table inet z2k >/dev/null 2>&1 && ! nft list chain inet z2k owned_by
     exit 1
 fi
 if [ "$1" = stop ]; then
+    rm -f /var/run/z2k-ws.4 /var/run/z2k-ws.6
     if nft list table inet z2k >/dev/null 2>&1; then nft delete table inet z2k; fi
     exit 0
 fi
 . "$Z/config"
+# При flow offload следующие ACK пройдут мимо netfilter. Не меняем
+# глобальную настройку пользователя и оставляем исходный масштаб TCP.
+ws=0
+case "$NFQWS2_OPT" in
+    *"--name=GooglevideoWS "*)
+        if [ "$(uci -q get 'firewall.@defaults[0].flow_offloading' 2>/dev/null)" != 1 ] &&
+           [ "$(uci -q get 'firewall.@defaults[0].flow_offloading_hw' 2>/dev/null)" != 1 ]; then
+            ws=1
+        fi ;;
+esac
 interfaces() {
     # Явный выбор пользователя имеет приоритет. В остальных случаях — текущие
     # маршруты по умолчанию, в том числе несколько uplink и PPPoE.
@@ -37,6 +48,11 @@ rules() {
         case "$ports" in *[!0-9,-]*) return 1 ;; esac
         for n in "$out" "$in" "$QNUM"; do case "$n" in ''|*[!0-9]*) return 1 ;; esac; done
         [ "$out" = 0 ] || echo "add rule inet z2k outgoing meta nfproto ipv$family oifname @wan$family ct direction original $proto dport { $ports } ct original packets 1-$out counter queue num $QNUM bypass"
+        if [ "$proto" = tcp ] && [ "$ws" = 1 ] && [ "$out" -gt 0 ]; then
+            # Только SYN с окном 1 после NFQUEUE. Другие биты ct mark сохраняются.
+            echo "add rule inet z2k ws_mark meta nfproto ipv$family oifname @wan$family ct direction original meta mark & $DESYNC_MARK == 0 tcp dport 443 tcp flags & (syn|ack|rst|fin) == syn tcp window 1 ct mark set ct mark | 0x02000000"
+            echo "add rule inet z2k outgoing meta nfproto ipv$family oifname @wan$family ct direction original tcp dport 443 ct mark & 0x02000000 != 0 ct original packets > $out counter queue num $QNUM bypass"
+        fi
         [ "$in" = 0 ] || echo "add rule inet z2k incoming meta nfproto ipv$family iifname @wan$family ct direction reply $proto sport { $ports } ct reply packets 1-$in counter queue num $QNUM bypass"
     done
 }
@@ -50,6 +66,7 @@ trap 'rm -f "$file"' EXIT
     echo 'add set inet z2k wan4 { type ifname; }'
     echo 'add set inet z2k wan6 { type ifname; }'
     echo 'add chain inet z2k outgoing { type filter hook postrouting priority mangle; policy accept; }'
+    [ "$ws" = 0 ] || echo 'add chain inet z2k ws_mark { type filter hook postrouting priority -145; policy accept; }'
     echo 'add chain inet z2k incoming { type filter hook prerouting priority mangle; policy accept; }'
     # auto-merge нужен для пересекающихся пользовательских подсетей.
     for family in 4 6; do
@@ -71,7 +88,16 @@ trap 'rm -f "$file"' EXIT
     [ "${DISABLE_IPV6:-0}" = 1 ] || rules 6
 } > "$file"
 case "$1" in
-    apply) nft -f "$file" ;;
+    apply)
+        nft -f "$file"
+        rm -f /tmp/z2k-gv-ips.txt
+        for family in 4 6; do
+            if grep -q "z2k ws_mark meta nfproto ipv$family " "$file"; then
+                : > "/var/run/z2k-ws.$family"
+            else
+                rm -f "/var/run/z2k-ws.$family"
+            fi
+        done ;;
     check) nft -c -f "$file" ;;
     *) exit 2 ;;
 esac

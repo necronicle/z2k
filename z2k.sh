@@ -1185,6 +1185,7 @@ download_fake_blobs() {
 tls_clienthello_max_ru.bin
 tls_clienthello_14.bin
 tls_clienthello_www_google_com.bin
+tls_clienthello_www_google_com_2.bin
 tls_clienthello_www_sferum_ru.bin
 tls_clienthello_sochi_park.bin
 stun2.bin
@@ -1394,16 +1395,13 @@ download_init_script() {
         die "Ошибка загрузки files/lua/z2k-tcp16.lua"
     fi
 
-    # z2k-preflight.lua — проверка DPI отдельным соединением в профиле
-    # googlevideo. Профиль ссылается на функцию по имени (z2k_preflight),
-    # поэтому файл обязан приехать вместе с конфигом: без него движок падает
-    # в error() на каждом пакете профиля.
-    url="${GITHUB_RAW}/files/lua/z2k-preflight.lua"
-    output="${lua_dir}/z2k-preflight.lua"
+    # Отдельный профиль GooglevideoWS.
+    url="${GITHUB_RAW}/files/lua/z2k-youtube-ws.lua"
+    output="${lua_dir}/z2k-youtube-ws.lua"
     if z2k_fetch "$url" "$output"; then
-        print_success "Загружено: files/lua/z2k-preflight.lua"
+        print_success "Загружено: files/lua/z2k-youtube-ws.lua"
     else
-        die "Ошибка загрузки files/lua/z2k-preflight.lua"
+        die "Ошибка загрузки files/lua/z2k-youtube-ws.lua"
     fi
 
     # z2k-quic-reject.lua — отказ QUIC для «YouTube без QUIC» и «Весь QUIC через

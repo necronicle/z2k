@@ -3687,12 +3687,6 @@ is_nfqws2_running() {
 }
 is_nfqws2_running || exit 0
 
-# DNS-наблюдение YouTube/Play (служба z2k-detect gvsub): Keenetic пересобирает
-# таблицы целиком. Сигнал службе восстанавливает DNS-очередь сразу,
-# до HOOK_SETTLE и start_fw; повторная установка правил идемпотентна.
-GVSUB_PID="${GVSUB_PID:-/var/run/z2k-gvsub.pid}"
-[ -f "$GVSUB_PID" ] && kill -HUP "$(cat "$GVSUB_PID" 2>/dev/null)" 2>/dev/null
-
 # --- Журнал событий NDM -------------------------------------------------------
 # Одна строка на событие, в tmpfs (/tmp — RAM, не флешка). Планировщик режет
 # каждый файл в /tmp/z2k-log до 1000 строк (rotate_all_logs), NDM даёт ~280
@@ -3761,7 +3755,6 @@ nfq_rules_present() {
     _q=$(sed -n 's/^QNUM=//p' "$ZAPRET_CONFIG" | tail -n 1 | tr -d "\"'")
     case "$_q" in ''|*[!0-9]*) _q=200 ;; esac
     _dump=$(iptables -w -t mangle -S 2>/dev/null) || return 1
-    # gvsub can restore all six DNS rules while the engine has none.
     _n=$(printf '%s\n' "$_dump" | grep -Ec "^-A (POSTROUTING|INPUT|FORWARD) .* -j NFQUEUE --queue-num $_q( |$)") || return 1
     case "$_n" in ''|*[!0-9]*) return 1 ;; esac
     nfq_rules_count="$_n"
@@ -5600,10 +5593,16 @@ _z2k_foreign_engine() {
 # она не может быть чужой. Вызывать, пока конфиг на месте: в нём номер очереди.
 _z2k_sweep_our_rules() {
     local _q _tool _t _ch _r _p
-    # Служба DNS-наблюдения YouTube/Play (z2k-detect gvsub) — до правил: она
-    # держит очередь ответов DNS (210) и при живом процессе вернула бы каркас.
+    # Уборка службы DNS, оставшейся от старой установки.
     _p=$(cat /var/run/z2k-gvsub.pid 2>/dev/null)
-    [ -n "$_p" ] && kill "$_p" 2>/dev/null
+    case "$_p" in
+        ""|0*|1|*[!0-9]*) ;;
+        *)
+            if [ "$(tr '\000' '\n' 2>/dev/null < "/proc/$_p/cmdline" | head -2)" = "$(printf '%s\ngvsub' /opt/sbin/z2k-detect)" ]; then
+                kill "$_p" 2>/dev/null
+            fi ;;
+    esac
+    rm -f /var/run/z2k-ws.4 /var/run/z2k-ws.6 /tmp/z2k-log/gvsub.log
     rm -f /var/run/z2k-gvsub.pid /tmp/z2k-gvsub.json /tmp/z2k-gvsub.json.neutral /tmp/z2k-gv-ips.txt
     _q=$(sed -n 's/^QNUM=//p' "${ZAPRET2_DIR:-/opt/zapret2}/config" 2>/dev/null | tail -n 1 | tr -d "\"'")
     case "$_q" in ''|*[!0-9]*) _q=200 ;; esac
@@ -5617,7 +5616,8 @@ _z2k_sweep_our_rules() {
                     | awk -v q="$_q" '
                         $1!="-A" {next}
                         / --comment / && !/ --comment "?z2k-inbound-mss"? -j TCPMSS / {next}
-                        / -j (Z2K_GVSUB_Q|Z2K_GVSUB|Z2K_MSS)$/ ||
+                        / -j (Z2K_GVSUB_Q|Z2K_GVSUB|Z2K_MSS|Z2K_WS_TAG|Z2K_WS_OUT)$/ ||
+                        / -p tcp -m connmark --mark 0x0?2000000\/0x0?2000000 -j PPE$/ ||
                         / --comment "?z2k-inbound-mss"? -j TCPMSS / ||
                         / --match-set z2k_(tg_dc6?|tpws6?|lan4|warp6?|warp_(src|excl|xdns)6?|warp_lan6) / ||
                         ($2=="POSTROUTING" && / -j CONNMARK --set-xmark 0x20000000\/0x20000000$/) ||
@@ -5630,6 +5630,14 @@ _z2k_sweep_our_rules() {
                         "$_tool" -w -t "$_t" $_r 2>/dev/null
                     done
             done
+            if [ "$_t" = nat ]; then
+                "$_tool" -w -t nat -F Z2K_WS_TAG 2>/dev/null
+                "$_tool" -w -t nat -X Z2K_WS_TAG 2>/dev/null
+            fi
+            if [ "$_t" = mangle ]; then
+                "$_tool" -w -t mangle -F Z2K_WS_OUT 2>/dev/null
+                "$_tool" -w -t mangle -X Z2K_WS_OUT 2>/dev/null
+            fi
             if [ "$_t" = mangle ]; then
                 "$_tool" -w -t mangle -F Z2K_MSS 2>/dev/null
                 "$_tool" -w -t mangle -X Z2K_MSS 2>/dev/null

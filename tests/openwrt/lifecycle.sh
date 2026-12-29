@@ -257,7 +257,7 @@ wait_for probe
 seq_after=$(awk '$1==200 {print $8}' /proc/net/netfilter/nfnetlink_queue)
 [ "$seq_after" -gt "$seq_before" ] || fail 'NFQUEUE did not process traffic'
 nft list chain inet z2k outgoing | grep -Eq 'tcp dport .*counter packets [1-9].*queue .*200'
-z2k diag | grep -Eq 'правил очереди 4 пакетов [1-9][0-9]*$' || fail 'diagnostics missed active queue rules'
+z2k diag | grep -Eq 'правил очереди [45] пакетов [1-9][0-9]*$' || fail 'diagnostics missed active queue rules'
 kill "$server"
 wait "$server" || :
 step "panel service control"
@@ -278,7 +278,7 @@ wait_for /etc/init.d/z2k-rt running tunnel
 wait_for test -s /var/run/z2k-rt.child
 kill -0 "$(cat /var/run/z2k-rt.child)"
 absent test -e /tmp/hosts/z2k-rt
-[ -s /tmp/z2k-gv-ips.txt ]
+[ ! -e /tmp/z2k-gv-ips.txt ]
 # Проверяем именно применение списков без внешней сети.
 apply_lists() (
     Z2K_UL_SOURCE_ONLY=1
@@ -680,7 +680,7 @@ wait_for /etc/init.d/z2k-rt running tunnel
 wait_for test -s /var/run/z2k-rt.child
 wait_for dns_has i.ytimg.com 192.0.2.22
 [ -f /tmp/z2k-media/receipt ]
-[ -s /tmp/z2k-gv-ips.txt ]
+[ ! -e /tmp/z2k-gv-ips.txt ]
 sh "$z/z2k-ytimg-refresh.sh" restore 192.0.2.22 -
 step "WARP transport order through the panel"
 api warp/transport -d 'value=h2&client=owtest&seq=11' | grep -q '"ok":true'

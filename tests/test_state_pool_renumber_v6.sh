@@ -8,6 +8,7 @@ Z2K_STATE_FALLBACK=$tmp/fallback.tsv
 state=$ZAPRET_BASE/extra_strats/cache/autocircular/state.tsv
 custom=$ZAPRET_BASE/lists/custom-strategies/discord_udp.txt
 mkdir -p "$(dirname "$state")" "$(dirname "$custom")"
+. "$root/lib/strategies.sh"
 awk '/^_z2k_migrate_pool_renumber(_v6)?\(\)/,/^}/' "$root/files/S99zapret2.new" > "$tmp/migration"
 . "$tmp/migration"
 # Exercise the guard using the shipped profile as the generator assembles it.

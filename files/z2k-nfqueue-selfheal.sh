@@ -217,28 +217,31 @@ nfq_missing() {   # $1 = iptables|ip6tables ; $2 = -4|-6
         log "WARN: $1 -w -t mangle -S failed — can't verify NFQUEUE this tick (broken iptables / -w unsupported?), skipping"
         return 1
     }
-    # A partial loss of the static MSS chain or preflight NAT does not
+    # A partial loss of the MSS, NAT or WS continuation rules does not
     # necessarily change the NFQUEUE count. Compare only our own entries.
     local state="${Z2K_FW_STATE:-/var/run/z2k-fw-static}" nat
     if [ -s "$state/key" ] && [ -r "$state/$1.mangle" ]; then
         if ! printf '%s\n' "$_dump" | awk '
-            /^-N Z2K_MSS$/ || /^-A Z2K_MSS / || /^-A FORWARD .* -j Z2K_MSS$/ {
+            /^-N Z2K_MSS$/ || /^-A Z2K_MSS / || /^-A FORWARD .* -j Z2K_MSS$/ ||
+            /^-N Z2K_WS_OUT$/ || /^-A Z2K_WS_OUT / || /^-A POSTROUTING .* -j Z2K_WS_OUT$/ ||
+            / -p tcp -m connmark --mark 0x0?2000000\/0x0?2000000 -j PPE$/ {
                 if(FILENAME==ARGV[1]) need[$0]++; else need[$0]--
             }
             END{for(i in need) if(need[i]>0) exit 1}
         ' "$state/$1.mangle" -; then
-            nfq_why="$2: неполная цепочка Z2K_MSS"
+            nfq_why="$2: неполные правила MSS или YouTube WS"
             return 0
         fi
-        if [ "$1" = iptables ] && [ -r "$state/iptables.nat" ] &&
-           nat=$(iptables -w -t nat -S 2>/dev/null) &&
+        if [ -r "$state/$1.nat" ] &&
+           nat=$("$1" -w -t nat -S 2>/dev/null) &&
            ! printf '%s\n' "$nat" | awk '
-            /^-N zapret2_nat$/ || /^-A zapret2_nat / || /^-A POSTROUTING -j zapret2_nat$/ {
+            /^-N zapret2_nat$/ || /^-A zapret2_nat / || /^-A POSTROUTING -j zapret2_nat$/ ||
+            /^-N Z2K_WS_TAG$/ || /^-A Z2K_WS_TAG / || /^-A POSTROUTING .* -j Z2K_WS_TAG$/ {
                 if(FILENAME==ARGV[1]) need[$0]++; else need[$0]--
             }
             END{for(i in need) if(need[i]>0) exit 1}
-        ' "$state/iptables.nat" -; then
-            nfq_why="IPv4: неполная цепочка zapret2_nat"
+        ' "$state/$1.nat" -; then
+            nfq_why="$2: неполные правила NAT или YouTube WS"
             return 0
         fi
     fi

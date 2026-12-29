@@ -146,22 +146,15 @@ def pool():
 
 def attribution():
     results = []
-    path = Path('/tmp/z2k-gvsub.json.neutral')
     for family in [4, 6]:
-        key = socket.inet_pton(socket.AF_INET6 if family == 6 else socket.AF_INET,
-                               'fd77:2::2' if family == 6 else '10.77.2.2').hex()
-        for kind in ['silence', 'bad', 'reject', 'late-bad', 'late-reject']:
-            path.write_text((kind+' '+key+'\n') if kind in ['bad', 'reject'] else '')
+        for kind in ['silence', 'legacy-address']:
+            # An old DNS verdict must have no influence on QUIC scoring.
+            path = Path('/tmp/z2k-gvsub.json.neutral')
+            key = socket.inet_pton(socket.AF_INET6 if family == 6 else socket.AF_INET,
+                                   'fd77:2::2' if family == 6 else '10.77.2.2').hex()
+            path.write_text(('bad ' + key + '\n') if kind == 'legacy-address' else '')
             name = f'attribution-{family}-{kind}'
             logfile = OUT/(name+'.log')
-            ipt = 'ip6tables' if family == 6 else 'iptables'
-            target = 'fd77:2::2' if family == 6 else '10.77.2.2'
-            rule = ['-p', 'udp', '-d', target, '--dport', '443', '-j', 'REJECT',
-                    '--reject-with', 'icmp6-port-unreachable' if family == 6 else 'icmp-port-unreachable']
-            rejecting = False
-            if kind == 'reject':
-                run(ipt, '-A', 'FORWARD', *rule)
-                rejecting = True
             with logfile.open('w') as log:
                 args = base_args()+['--payload=all', '--lua-desync=circular:key=quic:fails=3:time=60:nld=2:failure_detector=z2k_fail_quic_silence',
                                     '--lua-desync=pass:strategy=1', '--lua-desync=pass:strategy=2']
@@ -173,30 +166,14 @@ def attribution():
                 time.sleep(.15)
                 try:
                     send(initials(False), family, 30000+len(results))
-                    if kind == 'late-reject':
-                        run(ipt, '-A', 'FORWARD', *rule)
-                        rejecting = True
-                        send(initials(False), family, 30000+len(results))
-                    if kind.startswith('late-'):
-                        path.write_text(kind[5:]+' '+key+'\n')
                     time.sleep(5.3)
                 finally:
                     p.terminate(); p.wait(3)
                     cap.terminate(); cap.wait(3)
-                    if rejecting:
-                        run(ipt, '-D', 'FORWARD', *rule)
-            if rejecting:
-                from scapy.layers.inet import ICMP
-                from scapy.layers.inet6 import ICMPv6DestUnreach
-                capture = rdpcap(str(OUT/(name+'.pcap')))
-                assert any(ICMP in x or ICMPv6DestUnreach in x for x in capture), name+' no local ICMP reject'
             text = logfile.read_text()
             votes = len(re.findall(r'automate: failure counter [1-9]', text))
             # Keep the complete core log as evidence of exact vote accounting.
-            if kind == 'silence':
-                assert votes == 1, name+' did not produce exactly one vote'
-            else:
-                assert 'failure counter' not in text, name+' counted a neutral failure'
+            assert votes == 1, name+' did not produce exactly one vote'
             results.append({'case': name, 'ok': True, 'votes': votes})
             (OUT/'attribution.json').write_text(json.dumps(results, indent=2))
             print(name, 'PASS', flush=True)

@@ -872,61 +872,48 @@ print_tcp16() {
     fi
 }
 
-# Видео YouTube: обход по ответу сервера (googlevideo). Три звена, и каждое ломает
-# механизм молча: выключатель, инстанс в профиле и правило NAT для повторного
-# SYN. Печатаем все три: расхождение между ними — сразу диагноз, а не повод
-# просить у человека ещё один лог.
-print_preflight() {
-    printf '\n=== видео YouTube: обход по ответу сервера (googlevideo) ===\n'
-    local cfg="${ZAPRET2_DIR}/config"
-    local lua="${ZAPRET2_DIR}/lua/z2k-preflight.lua"
-    local flag; flag=$(sed -n 's/^Z2K_GV_SERVER_REPLY2=//p' "$cfg" 2>/dev/null | tail -n 1 | tr -d "\"' ")
-    case "$flag" in
-        0) printf 'выключатель       : ВЫКЛЮЧЕН (Z2K_GV_SERVER_REPLY2=0)\n' ;;
-        1) printf 'выключатель       : включён\n' ;;
-        *) printf 'выключатель       : ключа нет — по умолчанию включён\n' ;;
-    esac
-    if [ -f "$lua" ]; then
-        printf 'файл механизма    : есть\n'
-    else
-        printf 'файл механизма    : ФАЙЛА НЕТ (%s) — обновление не доставило\n' "$lua"
+# Читаем только режим и профиль. IP и имена отдельных клиентов в отчёт не попадают.
+print_video_ws() {
+    printf '\n=== Видео YouTube (WS) ===\n'
+    local cfg="$ZAPRET2_DIR/config" enabled=1 family mode
+    [ -r "$cfg" ] || { echo 'Конфиг недоступен'; return; }
+    if [ "$(safe_read Z2K_CATEGORY_YOUTUBE "$cfg" 1)" = 0 ]; then
+        echo 'YouTube выключен'
+        enabled=0
+    elif [ "$(safe_read Z2K_GV_SERVER_REPLY2 "$cfg" 1)" = 0 ]; then
+        echo 'WS выключен'
+        enabled=0
     fi
-    local in_cfg=0 in_nat=0
-    grep -qE -- '--lua-desync=z2k_preflight(:|[[:space:]]|$)' "$cfg" 2>/dev/null && in_cfg=1
-    printf 'в конфиге         : %s\n' "$([ "$in_cfg" = 1 ] && echo 'да' || echo 'НЕТ')"
-    # Правило ставит S99 на старте, а без него повторный SYN уходит с локальным адресом.
-    if command -v iptables >/dev/null 2>&1; then
-        iptables -w -t nat -S 2>/dev/null \
-            | grep -qE -- '-p tcp .*--dport 443 -j MASQUERADE' && in_nat=1
-        printf 'правило NAT       : %s\n' "$([ "$in_nat" = 1 ] && echo 'есть' || echo 'НЕТ')"
-    else
-        printf 'правило NAT       : не проверено (нет iptables)\n'
+    mode=$(awk '
+        /^NFQWS2_OPT="/ {opt=1}
+        !opt || /^[[:space:]]*#/ {next}
+        /--lua-desync=(z2k_preflight|z2k_ws)([:"[:space:]]|$)/ {old=1}
+        /--name=GooglevideoWS / && /--lua-desync=z2k_ws_window:/ {
+            n++
+            if (/--lua-desync=fake:/) mode="ws-fake"
+            else if (/1,sld\+2,/) mode="ws-disorder2"
+            else if (/1,midsld-1:/) mode="ws-disorder"
+        }
+        /"$/ && !/^NFQWS2_OPT="$/ {opt=0}
+        END {print old ? "old" : (n==1 ? mode : (n ? "invalid" : ""))}
+    ' "$cfg")
+    if [ "$mode" = old ]; then
+        echo 'Остался старый профиль. Пересоберите конфиг.'
+    elif [ "$mode" = invalid ] || { [ "$enabled" = 0 ] && [ -n "$mode" ]; } ||
+         { [ "$enabled" = 1 ] && [ "$mode" != "$(safe_read Z2K_YOUTUBE_WS_MODE "$cfg" ws-disorder)" ]; }; then
+        echo 'РАСХОЖДЕНИЕ между настройкой и профилем WS. Пересоберите конфиг.'
+    elif [ "$enabled" = 1 ]; then
+        printf 'WS включён · %s · googlevideo.com · TCP/443\n' "$mode"
+        [ -s "$ZAPRET2_DIR/lua/z2k-youtube-ws.lua" ] || echo 'Модуль WS отсутствует'
+        for family in 4 6; do
+            [ "$(safe_read "DISABLE_IPV$family" "$cfg" 0)" != 1 ] || continue
+            if [ -e "/var/run/z2k-ws.$family" ]; then
+                echo "IPv$family — очередь ACK настроена, scale=1"
+            else
+                echo "IPv$family — очередь ACK не настроена, исходный масштаб"
+            fi
+        done
     fi
-    if [ "$in_cfg" = "1" ] && [ "$in_nat" = "0" ] && command -v iptables >/dev/null 2>&1; then
-        printf 'вердикт           : РАСХОЖДЕНИЕ — шаг в конфиге есть, а правила NAT нет.\n'
-        printf '                    Повторный SYN уйдёт с локальным адресом, и видео\n'
-        printf '                    встанет. Лечится перезапуском службы.\n'
-    elif [ "$flag" != "0" ] && [ "$in_cfg" = "0" ] && [ -f "$lua" ]; then
-        printf 'вердикт           : РАСХОЖДЕНИЕ — файл есть и выключатель включён,\n'
-        printf '                    а шага в конфиге нет: конфиг собран раньше файла.\n'
-        printf '                    Лечится пересборкой конфига и перезапуском службы.\n'
-    fi
-}
-
-# DNS-наблюдение YouTube/Google Play: IP preflight.
-print_gvsub() {
-    printf '\n=== DNS YouTube и Google Play ===\n'
-    local pid; pid=$(cat /var/run/z2k-gvsub.pid 2>/dev/null)
-    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
-        printf 'служба            : работает (PID %s)\n' "$pid"
-    else
-        printf 'служба            : НЕ РАБОТАЕТ\n'
-    fi
-    printf 'очередь DNS:\n'
-    iptables -w -t mangle -S OUTPUT 2>/dev/null | grep -- '--queue-num 210'
-    local f=/tmp/z2k-gvsub.json
-    [ ! -f "$f" ] || { printf '%s:\n' "$f"; sed 's/^/    /' "$f"; }
-    tail -n 20 /tmp/z2k-log/gvsub.log 2>/dev/null | sed 's/^/    журнал: /'
 }
 
 # Число записей в каталоге (0, если его нет). Глоб, а не `ls | grep -c`.
@@ -1949,8 +1936,7 @@ Z2K_DIAG_LOGS="/opt/var/log/z2k-auto-update.log /opt/var/log/z2k-scheduler.log
 /tmp/z2k-warp/warpd.log /tmp/z2k-log/z2k-rt-proxy.log /tmp/z2k-log/z2k-http-tunnel.log
 /tmp/z2k-log/z2k-insta-refresh.log /tmp/z2k-log/z2k-webpanel-error.log
 /tmp/z2k-log/z2k-webpanel-sup.log /tmp/z2k-log/z2k-webpanel-startcheck.log
-/tmp/z2k-log/z2k-webpanel-wait.log /tmp/z2k-log/ndm-hook.log
-/tmp/z2k-log/gvsub.log"
+/tmp/z2k-log/z2k-webpanel-wait.log /tmp/z2k-log/ndm-hook.log"
 
 print_logs() {
     printf '\n=== errors across all logs ===\n'
@@ -2129,8 +2115,7 @@ case "$MODE" in
         print_tunnel
         print_warp
         print_tcp16
-        print_preflight
-        print_gvsub
+        print_video_ws
         print_rotator
         print_logs
         printf '\n=== end of diag ===\n'

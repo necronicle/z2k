@@ -48,12 +48,6 @@ is_nfqws2_running() {
 }
 is_nfqws2_running || exit 0
 
-# DNS-наблюдение YouTube/Play (служба z2k-detect gvsub): Keenetic пересобирает
-# таблицы целиком. Сигнал службе восстанавливает DNS-очередь сразу,
-# до HOOK_SETTLE и start_fw; повторная установка правил идемпотентна.
-GVSUB_PID="${GVSUB_PID:-/var/run/z2k-gvsub.pid}"
-[ -f "$GVSUB_PID" ] && kill -HUP "$(cat "$GVSUB_PID" 2>/dev/null)" 2>/dev/null
-
 # --- Журнал событий NDM -------------------------------------------------------
 # Одна строка на событие, в tmpfs (/tmp — RAM, не флешка). Планировщик режет
 # каждый файл в /tmp/z2k-log до 1000 строк (rotate_all_logs), NDM даёт ~280
@@ -122,7 +116,6 @@ nfq_rules_present() {
     _q=$(sed -n 's/^QNUM=//p' "$ZAPRET_CONFIG" | tail -n 1 | tr -d "\"'")
     case "$_q" in ''|*[!0-9]*) _q=200 ;; esac
     _dump=$(iptables -w -t mangle -S 2>/dev/null) || return 1
-    # gvsub can restore all six DNS rules while the engine has none.
     _n=$(printf '%s\n' "$_dump" | grep -Ec "^-A (POSTROUTING|INPUT|FORWARD) .* -j NFQUEUE --queue-num $_q( |$)") || return 1
     case "$_n" in ''|*[!0-9]*) return 1 ;; esac
     nfq_rules_count="$_n"

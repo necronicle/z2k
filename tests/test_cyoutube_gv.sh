@@ -1,5 +1,5 @@
 #!/bin/sh
-# Execute generator, geosite postprocessing and init DNS rules without router writes.
+# Execute generator, geosite postprocessing without router writes.
 set -eu
 ROOT=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 TMP=$(mktemp -d)
@@ -7,7 +7,7 @@ trap 'rm -rf "$TMP"' EXIT INT TERM
 ZAPRET2_DIR="$TMP/router"; EXTRA="$ZAPRET2_DIR/extra_strats"; TMP_DIR="$TMP/work"
 export ZAPRET2_DIR
 mkdir -p "$EXTRA/TCP/YT" "$EXTRA/TCP/YT_GV" "$EXTRA/UDP/YT" "$TMP_DIR" "$ZAPRET2_DIR/lua" "$ZAPRET2_DIR/lists"
-cp "$ROOT/files/lua/z2k-preflight.lua" "$ZAPRET2_DIR/lua/"
+cp "$ROOT/files/lua/z2k-youtube-ws.lua" "$ZAPRET2_DIR/lua/"
 # Keep the previously shipped GV entry until update-lists runs.
 printf 'googlevideo.com\nc.youtube.com\n' > "$EXTRA/TCP/YT_GV/List.txt"
 printf 'youtube.com\nrr1---sn-test.c.youtube.com\n' > "$EXTRA/TCP/YT/List.txt"
@@ -16,7 +16,6 @@ printf 'youtube.com\ngooglevideo.com\n' > "$EXTRA/UDP/YT/List.txt"
 . "$ROOT/lib/utils.sh" 2>/dev/null
 # shellcheck disable=SC1091
 . "$ROOT/lib/config_official.sh"
-Z2K_GVSUB_IPS="$TMP/ips"; export Z2K_GVSUB_IPS
 printf 'ENABLED=1\nZ2K_GV_SERVER_REPLY2=1\nZ2K_REFACTOR_PHASE3=0\n' > "$ZAPRET2_DIR/config"
 create_official_config "$ZAPRET2_DIR/config" > "$TMP/generate.log" 2>&1
 # Inspect actual generated profiles and apply domain suffix rules in order.
@@ -40,12 +39,10 @@ for host in ['rr1---sn-test.c.youtube.com','rr17.sn-test.c.youtube.com','c.youtu
     tcp=[p for p in profiles if any(t.startswith('--filter-tcp=') for t in p) and matches(p,host)]
     assert tcp,host
     p=tcp[0];video=host.endswith('.googlevideo.com')
-    assert any(('key=gv_tcp' if video else 'key=yt_tcp') in t for t in p),(host,p)
-    assert any('z2k_preflight:' in t for t in p)==video,host
-    if host.endswith('c.youtube.com'):
-        # Even if a previous DNS answer cached this IP, the SNI rule wins.
-        ip_profile=next(q for q in profiles if any(t.startswith('--ipset=') and t.endswith('/ips') for t in q))
-        assert profiles.index(p) < profiles.index(ip_profile),host
+    assert any(('--name=GooglevideoWS' if video else 'key=yt_tcp') in t for t in p),(host,p)
+    assert any('z2k_ws_window:' in t for t in p)==video,host
+    if video: assert not any('circular' in t for t in p)
+assert not any(any(t.startswith('--ipset=') for t in p) for p in profiles if '--name=GooglevideoWS' in p)
 udp=[p for p in profiles if '--filter-udp=443' in p]
 assert any(matches(p,'rr1---sn-test.c.youtube.com') and any('key=quic' in t for t in p) for p in udp),udp
 print('PASS: actual generator routes c.youtube.com to YT with a stale GV list; UDP/YT still covers it')
@@ -80,12 +77,3 @@ cmp "$TMP/want" "$EXTRA/TCP/RKN/List.txt"
 create_official_config "$ZAPRET2_DIR/config" > "$TMP/generate.log" 2>&1
 python3 "$TMP/check_profiles.py" "$ZAPRET2_DIR/config"
 echo 'PASS: recurring list cleanup, suffix boundaries, GV upgrade, local additions, idempotence, UDP unchanged and RKN overlap'
-# Init rule uses exact DNS wire suffix, in both families, with bypass and lo exclusion.
-eval "$(awk '$0=="z2k_gvsub_dns_rule()"{p=1} p{print} p&&/^}/{exit}' "$ROOT/files/S99zapret2.new")"
-Z2K_GVSUB_QUEUE=210
-capture() { printf '%s\n' "$*"; }
-for op in -C -I -D; do
-    got=$(z2k_gvsub_dns_rule capture "$op" cache)
-    case "$got" in *'! -o lo -p udp --sport 53 -m string --algo bm --icase --hex-string |016307796f757475626503636f6d00| -j NFQUEUE --queue-num 210 --queue-bypass') :;; *) echo "FAIL: $got"; exit 1;; esac
-done
-echo 'PASS: init DNS cache rule check/insert/delete'

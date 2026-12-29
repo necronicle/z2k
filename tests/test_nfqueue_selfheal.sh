@@ -139,6 +139,13 @@ echo saved >"$TMP/state/key"
 echo "-N Z2K_MSS" >"$TMP/state/iptables.mangle"
 reset; NFQ=6 run
 n=$(count); [ "$n" = 1 ] && ok "MSS loss only" || no "MSS repair" 1 "$n"
+echo "-A Z2K_WS_OUT -j NFQUEUE --queue-num 200 --queue-bypass" >"$TMP/state/iptables.mangle"
+reset; NFQ=6 run
+n=$(count); [ "$n" = 1 ] && ok "missing WS continuation" || no "WS queue repair" 1 "$n"
+: >"$TMP/state/iptables.mangle"
+echo "-A Z2K_WS_TAG -o wan0 -j CONNMARK" >"$TMP/state/iptables.nat"
+reset; NFQ=6 run
+n=$(count); [ "$n" = 1 ] && ok "missing WS marker" || no "WS marker repair" 1 "$n"
 : >"$TMP/state/iptables.mangle"
 echo "-A POSTROUTING -j zapret2_nat" >"$TMP/state/iptables.nat"
 reset; NFQ=6 run

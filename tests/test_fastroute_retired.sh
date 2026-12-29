@@ -210,10 +210,10 @@ stop_daemons() { rm -f "$PIDDIR/nfqws2_1.pid"; }
 linux_fwtype() { :; }
 traffic_debug_tcpdump_stop() { :; }
 sync_autohostlist_to_rkn() { :; }
-z2k_gvsub_stop() { :; }
+z2k_retire_video_dns() { :; }
 z2k_rst_filter_purge() { :; }
 z2k_connmark_init() { :; }
-z2k_gvsub_fw_stop() { :; }
+z2k_ws_fw_stop() { :; }
 z2k_udp_masquerade_fix_stop() { :; }
 z2k_policy_connmark_stop() { :; }
 zapret_unapply_firewall() { :; }

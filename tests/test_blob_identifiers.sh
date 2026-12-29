@@ -42,7 +42,7 @@ done
 assert_eq "все идентификаторы начинаются с буквы или _" "" "$_bad"
 
 # --- 2. Ни одной мёртвой регистрации -----------------------------------------
-# Ссылка — это `blob=<id>` где-то ещё, кроме самой строки регистрации.
+# Ссылка может указывать и на шаблон перекрытия, и на запасной блоб.
 #
 # ИСТОЧНИК СТРАТЕГИЙ — strats_new2.txt, а НЕ extra_strats/*/Strategy.txt:
 # Strategy.txt это производная копия одной строки оттуда, которую пишет
@@ -50,7 +50,7 @@ assert_eq "все идентификаторы начинаются с букв�
 # Тест, смотревший туда, объявлял мёртвыми одиннадцать живых блобов.
 _dead=""
 for id in $IDS; do
-    _n=$(grep -rho "blob=${id}\([^A-Za-z0-9_]\|\$\)" \
+    _n=$(grep -rhoE "(blob|seqovl_pattern|pattern|fallback)=${id}([^A-Za-z0-9_]|$)" \
             "$ROOT/strats_new2.txt" "$ROOT/lib/config_official.sh" \
             "$ROOT/lib/strategies.sh" "$ROOT/files/lua" 2>/dev/null | wc -l | tr -d ' ')
     [ "${_n:-0}" -eq 0 ] && _dead="$_dead $id"

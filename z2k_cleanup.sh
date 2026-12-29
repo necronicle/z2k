@@ -572,11 +572,16 @@ for chain in $chains_raw; do
     iptables -t raw -X "$chain" 2>/dev/null && log_info "  Удалена raw/$chain"
 done
 
-# Служба подмены адресов googlevideo (z2k-detect gvsub): сначала процесс — живой
-# он вернул бы свой каркас, — потом её цепочки Z2K_GVSUB. Крючки на них и очередь
-# ответов DNS снимает подметание ниже (в них есть Z2K и NFQUEUE).
+# Уборка службы DNS, оставшейся от старой установки.
 _gvsub_pid=$(cat /var/run/z2k-gvsub.pid 2>/dev/null)
-[ -n "$_gvsub_pid" ] && kill "$_gvsub_pid" 2>/dev/null && log_info "  Остановлена служба подмены адресов"
+case "$_gvsub_pid" in
+    ""|0*|1|*[!0-9]*) ;;
+    *)
+        if [ "$(tr '\000' '\n' 2>/dev/null < "/proc/$_gvsub_pid/cmdline" | head -2)" = "$(printf '%s\ngvsub' /opt/sbin/z2k-detect)" ]; then
+            kill "$_gvsub_pid" 2>/dev/null
+        fi ;;
+esac
+rm -f /var/run/z2k-ws.4 /var/run/z2k-ws.6 /tmp/z2k-log/gvsub.log
 rm -f /var/run/z2k-gvsub.pid /tmp/z2k-gvsub.json /tmp/z2k-gvsub.json.neutral /tmp/z2k-gv-ips.txt
 
 # Снимаем только точные переходы, наборы и очереди Z2K.
@@ -591,7 +596,8 @@ for fw_tool in iptables ip6tables; do
                 | awk -v q="${_q:-200}" '
                         $1!="-A" {next}
                         / --comment / && !/ --comment "?z2k-inbound-mss"? -j TCPMSS / {next}
-                        / -j (Z2K_GVSUB_Q|Z2K_GVSUB|Z2K_MSS)$/ ||
+                        / -j (Z2K_GVSUB_Q|Z2K_GVSUB|Z2K_MSS|Z2K_WS_TAG|Z2K_WS_OUT)$/ ||
+                        / -p tcp -m connmark --mark 0x0?2000000\/0x0?2000000 -j PPE$/ ||
                         / --comment "?z2k-inbound-mss"? -j TCPMSS / ||
                         / --match-set z2k_(tg_dc6?|tpws6?|lan4|warp6?|warp_(src|excl|xdns)6?|warp_lan6) / ||
                         ($2=="POSTROUTING" && / -j CONNMARK --set-xmark 0x20000000\/0x20000000$/) ||
@@ -605,6 +611,14 @@ for fw_tool in iptables ip6tables; do
                         && log_info "  Удалено правило $parent из $table ($fw_tool)"
                 done
         done
+        if [ "$table" = nat ]; then
+            "$fw_tool" -w -t nat -F Z2K_WS_TAG 2>/dev/null
+            "$fw_tool" -w -t nat -X Z2K_WS_TAG 2>/dev/null
+        fi
+        if [ "$table" = mangle ]; then
+            "$fw_tool" -w -t mangle -F Z2K_WS_OUT 2>/dev/null
+            "$fw_tool" -w -t mangle -X Z2K_WS_OUT 2>/dev/null
+        fi
         if [ "$table" = mangle ]; then
             "$fw_tool" -w -t mangle -F Z2K_MSS 2>/dev/null
             "$fw_tool" -w -t mangle -X Z2K_MSS 2>/dev/null && log_info "  Удалена mangle/Z2K_MSS ($fw_tool)"

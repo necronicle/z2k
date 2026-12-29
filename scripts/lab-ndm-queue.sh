@@ -16,16 +16,18 @@ eval "$(sed -n '/^z2k_udp_masquerade_fix_start()/,/^}/p' files/S99zapret2.new)"
 ZAPRET2_DIR=/tmp FWTYPE=iptables DISABLE_IPV4=0 DISABLE_IPV6=0 QNUM=200
 NFQWS2_ENABLE=1 NFQWS2_PORTS_TCP=443 NFQWS2_PORTS_UDP=443
 NFQWS2_TCP_PKT_OUT=20 NFQWS2_TCP_PKT_IN=10 NFQWS2_UDP_PKT_OUT=8 NFQWS2_UDP_PKT_IN=8
-NFQWS2_OPT=--lua-desync=z2k_preflight Z2K_IPT_NAT_CHAIN=zapret2_nat DESYNC_MARK=0x40000000
+NFQWS2_OPT="--name=GooglevideoWS --filter-tcp=443" Z2K_IPT_NAT_CHAIN=zapret2_nat DESYNC_MARK=0x40000000
 echo ENABLED=1 >/tmp/config
 get_wan_ifaces4() { echo eth3; }
 get_wan_ifaces6() { echo eth3; }
+eval "$(sed -n '/^# BEGIN youtube-ws-fw$/,/^# END youtube-ws-fw$/p' files/S99zapret2.new)"
+ip6tablesw() { ip6tables -w "$@" 2>/dev/null; }
 iptablesw() { iptables -w "$@" 2>/dev/null; }
 logger() { echo "$*" >&2; }
 on_off_function() { local add="$1"; shift 3; "$add" "$@"; }
 for name in linux_fwtype z2k_connmark_init z2k_conntrack_tune_start z2k_sweep_stale_wan_nfqueue \
     z2k_ensure_user_exclude_file z2k_seed_local_exclusions z2k_seed_user_exclusions z2k_fw_is_iptables \
-    exists z2k_policy_connmark_start z2k_rst_filter_purge z2k_gvsub_fw_start ipt_print_op; do
+    exists z2k_policy_connmark_start z2k_rst_filter_purge z2k_retire_video_dns ipt_print_op; do
     eval "$name() { :; }"
 done
 zapret_apply_firewall() {
@@ -70,7 +72,8 @@ for t in iptables ip6tables; do
     test "$(counts "$t")" = "2 4 6"
     # Losing just one outbound rule leaves five engine and six DNS rules.
     # An incomplete installation must never be accepted as the new baseline.
-    "$t" -t mangle -D POSTROUTING 1
+    "$t" -t mangle -S POSTROUTING | grep ' --queue-num 200 ' | head -1 | sed 's/^-A /-D /' |
+        while read -r rule; do "$t" -t mangle $rule; done
     test "$(counts "$t")" = "1 4 6"
     if z2k_fw_snapshot save; then
         echo "accepted incomplete $t snapshot" >&2
@@ -97,5 +100,17 @@ for t in iptables ip6tables; do
     "$t" -t mangle -S Z2K_MSS | grep -q TCPMSS
     apply
     test "$(counts "$t")" = "2 4 6"
+    "$t" -t mangle -S POSTROUTING | grep -q -- '-j Z2K_WS_OUT'
+    "$t" -t mangle -F Z2K_WS_OUT
+    "$t" -t nat -F Z2K_WS_TAG
+    apply
+    test "$("$t" -t mangle -S Z2K_WS_OUT | grep -c ' --queue-num 200 ')" = 1
+    test "$("$t" -t nat -S Z2K_WS_TAG | grep -c ' -j CONNMARK ')" = 1
     kill -0 "$pid"
+done
+z2k_ws_fw_stop
+for t in iptables ip6tables; do
+    for table in mangle nat; do
+        if "$t" -t "$table" -S | grep -q Z2K_WS; then exit 1; fi
+    done
 done

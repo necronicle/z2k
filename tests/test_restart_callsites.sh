@@ -623,14 +623,14 @@ el=$(val "$out" elapsed)
 # The removed duplicate must not have cost coverage: ensure_autocircular_files
 # still has to run BEFORE the daemon is spawned on every path that spawns one.
 FNS_START="$TMP/fns_start.sh"
-load_fns "$FNS_START" start start_daemons stop_daemons restart_daemons restart z2k_gvsub_ensure_ipfile z2k_gvsub_ip_sentinels
+load_fns "$FNS_START" start start_daemons stop_daemons restart_daemons restart
 export FNS_START
 cat > "$TMP/c_start.sh" <<'EOF'
 . "$FNS_START"
 TRACE="$TMP/trace.log"; : > "$TRACE"
 t() { printf '%s\n' "$1" >> "$TRACE"; }
 ENABLED=1; INIT_APPLY_FW=1
-Z2K_GVSUB_IPS="${2-}"
+z2k_retire_video_dns() { t clean_legacy; }
 load_modules()                    { t load_modules; }
 stop()                            { t stop; }
 start_fw()                        { t start_fw; }
@@ -647,11 +647,6 @@ _z2k_migrate_broad_udp_removal_v1() { return 0; }
 _z2k_cleanup_retired_role() { :; }
 ensure_autocircular_files()       { t ensure_autocircular_files; }
 standard_mode_daemons() {
-    if [ -n "$Z2K_GVSUB_IPS" ] &&
-       grep -qxF '0.0.0.0/32' "$Z2K_GVSUB_IPS" 2>/dev/null &&
-       grep -qxF '::/128' "$Z2K_GVSUB_IPS" 2>/dev/null; then
-        t IPS_READY
-    fi
     t SPAWN
 }
 custom_runner()                   { t "custom_runner $1"; }
@@ -682,46 +677,6 @@ for verb in start start_daemons restart_daemons; do
     else
         no "$verb: the post-spawn repair pass still runs after the spawn (INVARIANT)" "spawn<repair" "spawn=$s repair=$r"
     fi
-done
-
-# Исполняем все пути запуска: к моменту SPAWN файл уже безопасен.
-for verb in start start_daemons restart restart_daemons; do
-    for state in missing empty legacy; do
-        ips="$TMP/gvsub-start-ips"
-        rm -f "$ips"
-        case "$state" in
-            empty) : > "$ips" ;;
-            legacy) printf '1.1.1.1\n' > "$ips" ;;
-        esac
-        tr_out=$(sh "$TMP/c_start.sh" "$verb" "$ips" 2>&1 | tail -1)
-        e=$(idx "$tr_out" IPS_READY); s=$(idx "$tr_out" SPAWN)
-        if [ -n "$e" ] && [ -n "$s" ] && [ "$e" -lt "$s" ]; then
-            ok "$verb: $state ipset contains sentinels before SPAWN"
-        else
-            no "$verb: $state ipset contains sentinels before SPAWN" "ready<spawn" "$tr_out"
-        fi
-        if [ "$state" = legacy ]; then
-            grep -qxF '1.1.1.1' "$ips" && ok "$verb: preserves legacy IP" \
-                || no "$verb: preserves legacy IP" '1.1.1.1' "$(cat "$ips")"
-        fi
-    done
-done
-
-# 10.11.2026, ci_local: a failed ':' redirection must not terminate the shell
-# before SPAWN. Use invalid parents so this also fails reliably when run as root.
-: > "$TMP/gvsub-not-a-directory"
-for verb in start start_daemons restart_daemons; do
-    for path_case in empty missing-parent not-a-directory; do
-        case "$path_case" in
-            empty) ips= ;;
-            missing-parent) ips="$TMP/gvsub-missing/ips" ;;
-            not-a-directory) ips="$TMP/gvsub-not-a-directory/ips" ;;
-        esac
-        tr_out=$(sh "$TMP/c_start.sh" "$verb" "$ips" 2>&1 | tail -1)
-        s=$(idx "$tr_out" SPAWN)
-        [ -n "$s" ] && ok "$verb: reaches SPAWN with $path_case Z2K_GVSUB_IPS" \
-            || no "$verb: reaches SPAWN with $path_case Z2K_GVSUB_IPS" SPAWN "$tr_out"
-    done
 done
 
 printf '\nPASSED: %d\nFAILED: %d\n' "$PASS" "$FAIL"

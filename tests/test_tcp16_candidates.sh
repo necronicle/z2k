@@ -125,6 +125,22 @@ fi
 eq "мишени подкастовой сети на месте" "2" \
     "$(awk -F'\t' '$2=="20860" && $7=="audio.thisisdistorted.com"' "$TARGETS" | wc -l | tr -d ' ')"
 
+# Проверка Google Cloud (AS396982) не измеряет сеть YouTube. Обе мишени
+# должны находиться по своим адресам в поставляемой карте AS15169.
+eq "YouTube и Googlevideo в пробе и карте AS15169" "1" \
+    "$(awk -F'\t' '
+        NR == FNR { if ($1 == 15169) nets[$2] = 1; next }
+        $2 == 15169 && $6 == 443 {
+            split($5, ip, "[.]")
+            if ((ip[1] "." ip[2] ".0.0/16") in nets) addr[$7] = $5
+        }
+        END {
+            yt = addr["www.youtube.com"]
+            gv = addr["redirector.googlevideo.com"]
+            print (yt != "" && gv != "" && yt != gv && ("2a00:1450::/32" in nets))
+        }
+    ' "$HERE/files/lists/tcp16_nets.txt" "$TARGETS")"
+
 # Хост подкастов обязан попадать в профиль: без этого подстановка имени не
 # применяется, сколько бы карта ни знала.
 eq "домен подкастов в дополнительных" "1" \

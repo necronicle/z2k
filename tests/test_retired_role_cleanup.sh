@@ -43,13 +43,12 @@ z2k_daemon_fail_reset() { :; }
 stop_all_nfqws() { :; }
 ensure_autocircular_files() { :; }
 _z2k_migrate_pool_renumber_v6() { :; }
+_z2k_migrate_pool_renumber_v7() { :; }
 _z2k_migrate_broad_udp_removal_v1() { :; }
 _z2k_migrate_rotator_sld() { :; }
 _z2k_migrate_gv_named_state_v1() { :; }
 _z2k_retire_cf_extra_state() { :; }
 ensure_autohostlist_files() { :; }
-z2k_preflight_v6_gate() { :; }
-z2k_gvsub_ensure_ipfile() { :; }
 # Subshell exits at the launch boundary; unknown retired action is a failure.
 standard_mode_daemons() {
     case "$NFQWS2_OPT $NFQWS2_OPT_BASE" in *z2k_client_guard*|*z2k-client-role.lua*) exit 1 ;; esac
