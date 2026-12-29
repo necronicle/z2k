@@ -46,6 +46,8 @@ github.com.example.org
 notchatgpt.com
 EOF
 printf 'WWW.GOOGLE.COM\r\nwww.google.com.\n' >> "$TMP/input"
+printf 'API.GitHub.com.\r\nstream.Meet.Google.com.\r\nMEET.Google.com.\r\n' >> "$TMP/input"
+printf 'api.claude.ai\t# drop\n  Meet.Google.com\t# keep\n' >> "$TMP/input"
 cat > "$TMP/expected" <<'EOF'
 meet.google.com
 googlevideo.com
@@ -57,6 +59,7 @@ cloudflare-dns.com.example.org
 github.com.example.org
 notchatgpt.com
 EOF
+printf 'MEET.Google.com.\r\n  Meet.Google.com\t# keep\n' >> "$TMP/expected"
 filter_google_domains "$TMP/input" > "$TMP/output"
 cmp -s "$TMP/expected" "$TMP/output" && ok 'suffix boundaries, Meet, case, CRLF and separate Google domains' || bad 'domain filter'
 for f in "$EXTRA/TCP/RKN/List.txt" "$EXTRA/TCP/YT/List.txt" "$EXTRA/TCP/YT_GV/List.txt" "$EXTRA/UDP/YT/List.txt" "$ZAPRET2_DIR/lists/extra-domains.txt" "$ZAPRET2_DIR/lists/autohostlist-domains.txt"; do

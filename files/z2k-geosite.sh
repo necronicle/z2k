@@ -586,23 +586,12 @@ _z2k_geosite_reject() {
 # already installed lists and future upstream downloads. Match domain suffixes
 # on label boundaries so unrelated names are left alone.
 filter_google_domains() {
-    awk '
-        function excluded(d, base) {
-            return d == base || (length(d) > length(base) &&
-                substr(d, length(d) - length(base), 1) == "." &&
-                substr(d, length(d) - length(base) + 1) == base)
-        }
-        {
-            d = tolower($1)
-            sub(/\r$/, "", d)
-            sub(/\.$/, "", d)
-            if ((d == "google.com" || d ~ /\.google\.com$/) && d != "meet.google.com") next
-            if (excluded(d, "chatgpt.com") || excluded(d, "claude.ai") ||
-                excluded(d, "github.com") || excluded(d, "cloudflareclient.com") ||
-                excluded(d, "cloudflare-dns.com")) next
-            print
-        }
-    ' "$1"
+    awk '{
+        d = tolower($1)
+        if (d ~ /(^|[.])(google[.]com|chatgpt[.]com|claude[.]ai|github[.]com|cloudflareclient[.]com|cloudflare-dns[.]com)[.]?\r?$/ &&
+            d !~ /^meet[.]google[.]com[.]?\r?$/) next
+        print
+    }' "$1"
 }
 
 # For night-time fetches, record each publication before moving the candidate.
