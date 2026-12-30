@@ -173,15 +173,15 @@ out=$(dash "$ENGINE" --prev "$SB/prev" --candidate "$SB/cand" \
       --from p-1 --to p-2 --updater candidate 2>&1)
 rc=$?
 assert_eq "репетиция с настоящим генератором проходит" "0" "$rc"
-assert_eq "репетиция проверила отдельный WS до validate/S99" "1" \
-    "$(printf '%s\n' "$out" | grep -c '^PASS: create_official_config generates independent GooglevideoWS')"
+assert_eq "репетиция проверила WS с авторотацией до validate/S99" "1" \
+    "$(printf '%s\n' "$out" | grep -c '^PASS: create_official_config uses WS and the regular Googlevideo pool together')"
 # Мутация генератора теряет отдельный профиль.
 sed 's/--name=GooglevideoWS /--name=Missing /g' "$SB/cand/lib/config_official.sh" > "$SB/broken-generator"
 cp "$SB/broken-generator" "$SB/cand/lib/config_official.sh"
 out=$(dash "$ENGINE" --prev "$SB/prev" --candidate "$SB/cand" \
       --from p-1 --to p-2 --updater candidate 2>&1)
 rc=$?
-assert_eq "репетиция отвергает генератор без отдельного WS" "1" "$rc"
+assert_eq "репетиция отвергает генератор без профиля WS" "1" "$rc"
 rm -rf "$SB/cand/lib" "$SB/cand/files/lua/z2k-youtube-ws.lua"
 
 # ── Обрыв посреди доставки ───────────────────────────────────────────────────

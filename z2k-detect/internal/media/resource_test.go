@@ -17,7 +17,7 @@ func TestPublicResources(t *testing.T) {
 		{"fbcdn.net", `"https:\/\/img.fbcdn.net\/file.jpg?x=3&amp;y=2"`, "https://img.fbcdn.net/file.jpg?x=3&y=2"},
 		{"cdninstagram.com", `"https://a.cdninstagram.com/i.webp"`, "https://a.cdninstagram.com/i.webp"},
 	} {
-		got, _ := resource([]byte(tt.page), tt.kind)
+		got, _ := resource([]byte(tt.page), tt.kind, false)
 		if got != tt.want {
 			t.Errorf("%q: %q != %q", tt.kind, got, tt.want)
 		}

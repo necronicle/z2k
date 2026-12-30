@@ -792,6 +792,8 @@ apply_autocircular_strategies() {
 #   $1 — версия (v1, v2…): имена отметки и снимка;
 #   $2 — ключи пулов, которых касается перенос (регэксп для awk);
 #   $3 — строка в журнал при фактическом переносе;
+#   необязательный --from-snapshot <версия> ограничивает перенос файлами,
+#   для которых успел отработать незавершённый предыдущий перенос;
 #   остальное — аргументы awk (-v … и программа).
 _z2k_migrate_pool_renumber()
 {
@@ -801,9 +803,11 @@ _z2k_migrate_pool_renumber()
 	[ -f "$done_flag" ] && return 0
 	local fallback="${Z2K_STATE_FALLBACK:-${Z2K_AUTOCIRCULAR_FALLBACK_OVERRIDE:-/tmp}/z2k-autocircular-state.tsv}"
 
-	local f moved=0 skipped=0
+	local f moved=0 skipped=0 prior=""
+	if [ "${1:-}" = --from-snapshot ]; then prior=$2; shift 2; fi
 	for f in "$base/state.tsv" "$fallback"; do
 		[ -s "$f" ] || continue
+		[ -z "$prior" ] || [ -f "$f.pre-renumber-$prior" ] || continue
 		# Снимок до переноса — одновременно и отметка «этот файл уже перенесён»:
 		# отметка на весь перенос ставится только когда оба файла отпущены, а
 		# замок на одном из них не должен на следующем старте прогнать таблицу
@@ -838,6 +842,7 @@ _z2k_migrate_pool_renumber()
 # ключа позволяет перенести остальные при следующей смене режима.
 _z2k_migrate_pool_renumber_v7()
 {
+    case "${NFQWS2_OPT:-}" in *:seqovl_pattern=tls_clienthello_www_google_com_2:*) ;; *) return 0 ;; esac
     local key custom="$ZAPRET_BASE/lists/custom-strategies" yt gv last
     for key in yt_tcp gv_tcp google_tls; do
         [ ! -f "$ZAPRET_BASE/state/pool-renumber-v7-$key.done" ] || continue
@@ -877,6 +882,76 @@ _z2k_migrate_pool_renumber_v7()
             BEGIN { OFS="\t" }
             $1==key && $3~/^[1-9][0-9]*$/ && $3+0<=last {
                 $3 += yt + (gv && $3>last-39)
+            }
+            { print }'
+    done
+    return 0
+}
+
+# В p-89.31–37 перед каждым штатным списком стояла дополнительная
+# стратегия. Возвращаем номера только там, где v7 действительно была.
+_z2k_migrate_pool_renumber_v8()
+{
+    local key custom="$ZAPRET_BASE/lists/custom-strategies" yt gv last gv_start
+    local base="${EXTRA_STRATS_DIR:-$ZAPRET_BASE/extra_strats}/cache/autocircular"
+    local fallback="${Z2K_STATE_FALLBACK:-${Z2K_AUTOCIRCULAR_FALLBACK_OVERRIDE:-/tmp}/z2k-autocircular-state.tsv}"
+    for key in yt_tcp gv_tcp google_tls; do
+        [ ! -f "$ZAPRET_BASE/state/pool-renumber-v8-$key.done" ] || continue
+        case "${NFQWS2_OPT:-}" in *"key=$key:"*) ;; *) continue ;; esac
+        set --
+        if [ ! -f "$ZAPRET_BASE/state/pool-renumber-v7-$key.done" ]; then
+            # Если один файл был занят, v7 оставила снимок только у второго.
+            [ -f "$base/state.tsv.pre-renumber-v7-$key" ] || [ -f "$fallback.pre-renumber-v7-$key" ] || continue
+            set -- --from-snapshot "v7-$key"
+        fi
+        yt=0; gv=0
+        if [ "$key" != gv_tcp ] && ! grep -qvE '^[[:space:]]*(#|$)' "$custom/yt_tcp.txt" 2>/dev/null; then yt=1; fi
+        if [ "$key" != yt_tcp ] && ! grep -qvE '^[[:space:]]*(#|$)' "$custom/gv_tcp.txt" 2>/dev/null; then gv=1; fi
+        [ "$yt$gv" != 00 ] || continue
+
+        # Свою часть YouTube не меняем, даже если её последний номер
+        # совпадает со снятой стратегией. Она задаёт смещение всей части GV.
+        gv_start=1
+        if [ "$key" = google_tls ]; then
+            gv_start=42
+            if [ "$yt" = 0 ]; then
+                gv_start=$(awk '
+                    !/^[[:space:]]*#/ {
+                        for (i=1;i<=NF;i++) if ($i ~ /:strategy=[0-9]+/) {
+                            n=$i; sub(/^.*:strategy=/,"",n)
+                            if (n+0>max) max=n+0
+                        }
+                    }
+                    END { if (!max) exit 1; print max+1 }' "$custom/yt_tcp.txt") || continue
+            fi
+        fi
+        # Старый конфиг может ещё лежать на месте. Находим именно начало
+        # новых штатных частей в активном профиле, включая :fool после номера.
+        last=$(printf '%s\n' "$NFQWS2_OPT" | awk -v k="$key" -v yt="$yt" -v gv="$gv" -v start="$gv_start" '
+            {
+                for (i=1;i<=NF;i++) {
+                    if ($i=="--new") active=0
+                    if ($i ~ /^--lua-desync=circular:/) active=index($i, ":key=" k ":")
+                    if (!active || $i !~ /:strategy=[0-9]+(:|$)/) continue
+                    n=$i; sub(/^.*:strategy=/,"",n); n+=0
+                    if (n>max) max=n
+                    if (n==1 && index($i,":pos=1,midsld:strategy=")) yt_first=1
+                    if (n==start && index($i,":blob=rdp:tcp_seq=-3000:strategy=")) gv_first=1
+                }
+            }
+            END {
+                if ((yt && !yt_first) || (gv && !gv_first)) exit 1
+                if (gv) max=start+38
+                print max+yt+gv
+            }') || continue
+
+        _z2k_migrate_pool_renumber "v8-$key" "$key" "$key: remove first strategy" "$@" \
+            -v key="$key" -v yt="$yt" -v gv="$gv" -v last="$last" '
+            BEGIN { OFS="\t"; first_gv=last-39 }
+            $1==key && $3~/^[1-9][0-9]*$/ && $3+0<=last {
+                n=$3+0
+                if ((yt && n==1) || (gv && n==first_gv)) $5="auto"
+                $3=n-(yt && n>1)-(gv && n>first_gv)
             }
             { print }'
     done

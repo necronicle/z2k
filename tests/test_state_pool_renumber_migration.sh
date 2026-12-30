@@ -138,9 +138,9 @@ yt_max=$(grep 'key=yt_tcp' "$ROOT/strats_new2.txt" | grep -o ':strategy=[0-9]*' 
 # 30.10.2026: в yt и gv дописаны плечи гугловой строки референсного набора,
 # которых у нас не было (yt 34..41, gv 34..39). Таблицы v1 это не касается — в
 # неё входят только выпущенные номера.
-[ "$yt_max" = 42 ] && ok "yt pool has 42 arms" || no "yt pool has 42 arms (got $yt_max)"
+[ "$yt_max" = 41 ] && ok "yt pool has 41 arms" || no "yt pool has 41 arms (got $yt_max)"
 gv_max=$(grep 'key=gv_tcp' "$ROOT/strats_new2.txt" | grep -o ':strategy=[0-9]*' | sed 's/.*=//' | sort -n | tail -1)
-[ "$gv_max" = 40 ] && ok "gv pool has 40 arms" || no "gv pool has 40 arms (got $gv_max)"
+[ "$gv_max" = 39 ] && ok "gv pool has 39 arms" || no "gv pool has 39 arms (got $gv_max)"
 # Пул quic после v1 пересобирался (v2, v4, v5); его размер против своей
 # таблицы проверяет tests/test_state_pool_renumber_v5.sh.
 

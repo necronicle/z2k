@@ -20,46 +20,95 @@ sed -n '/^args=.*key=quic:/s/^args=//p' "$root/quic_strats.ini" > "$tmp/extra_st
 safe_config_read() {
     case "$1" in
         Z2K_REFACTOR_PHASE3) echo "$merge" ;;
+        Z2K_YOUTUBE_VIDEO_ENABLED) echo 1 ;;
+        Z2K_YOUTUBE_VIDEO_METHOD) echo "$video" ;;
         *) printf '%s\n' "${3:-}" ;;
     esac
 }
-first='--lua-desync=fake:blob=0x0F:repeats=11:tcp_ts=-600000:ip_id=zero:strategy=1 --lua-desync=z2k_tls_repeat:blob=fake_default_tls:repeats=7:tcp_ts=-600000:tls_mod=rnd,dupsid,sni=www.google.com:ip_id=zero:strategy=1 --lua-desync=multisplit:pos=1,midsld-1,endhost-1:seqovl=717:seqovl_pattern=tls_clienthello_www_google_com_2:ip_id=zero:strategy=1'
 check_pool() {
-    awk -v key="$1" -v last="$2" -v expect="$first" '
+    awk -v key="$1" -v last="$2" '
         index($0, "key=" key ":") {
             profiles++
             if (index($0,"--lua-desync=z2k_ws")) bad=1
             if ((index($0,"--lua-desync=z2k_preflight")>0) != (key=="gv_tcp" || key=="google_tls")) bad=1
             if ((index($0,":gvonly")>0) != (key=="google_tls")) bad=1
-            id=0; first=""; second=""
+            if (index($0,"--lua-desync=z2k_tls_repeat:") || index($0,":seqovl_pattern=tls_clienthello_www_google_com_2:")) bad=1
+            id=0
             for (i=1; i<=NF; i++) {
                 if ($i !~ /:strategy=[0-9]+(:|$)/) continue
                 n=$i; sub(/.*:strategy=/,"",n); sub(/:.*/,"",n)
                 if (n!=id && n!=id+1) bad=1
                 id=n
-                if (id==1) first=first (first?" ":"") $i
-                if (id==43) second=second (second?" ":"") $i
             }
-            if (first!=expect || id!=last) bad=1
-            if (key=="google_tls") {
-                gsub(/:strategy=43/,":strategy=1",second)
-                if (second!=expect) bad=1
-            }
+            if (id!=last) bad=1
+            yt="--lua-desync=multidisorder:payload=tls_client_hello:dir=out:pos=1,midsld:strategy=1 "
+            gv="--lua-desync=fake:payload=tls_client_hello:dir=out:blob=rdp:tcp_seq=-3000:strategy="
+            parts="--lua-desync=multidisorder:payload=tls_client_hello:dir=out:pos=2,5,105,host+5,sld-1,endsld-5,endsld:strategy="
+            offset=(key=="google_tls"?41:0)
+            if (key!="gv_tcp" && (!index($0,yt) || !index($0,parts "7 "))) bad=1
+            if (key!="yt_tcp" && (!index($0,gv (offset+1) ":fool=z2k_dynamic_ttl ") || !index($0,parts (offset+25) " "))) bad=1
         }
         END {
             if (!profiles || bad) {print "[FAIL]",key,"profiles",profiles,"last",id; exit 1}
             print "[PASS]",key,profiles,"profiles,",last,"strategies"
         }' "$tmp/flat"
 }
+video=preflight
 for merge in 0 1; do
     generate_nfqws2_opt_from_strategies > "$tmp/config.opt"
     awk -f "$root/tests/lib/nfqws2_flatten.awk" "$tmp/config.opt" > "$tmp/flat"
     if [ "$merge" = 1 ]; then
-        check_pool google_tls 82
+        check_pool google_tls 80
     else
-        check_pool yt_tcp 42
-        check_pool gv_tcp 40
+        check_pool yt_tcp 41
+        check_pool gv_tcp 39
     fi
+done
+video=ws
+for merge in 0 1; do
+    generate_nfqws2_opt_from_strategies > "$tmp/config.opt"
+    awk -f "$root/tests/lib/nfqws2_flatten.awk" "$tmp/config.opt" > "$tmp/flat"
+    # The early WS profile must have the exact circular plan, including
+    # ranges, signature, TLS payload guard and ALL choices, once per packet.
+    awk -v key="$(if [ "$merge" = 1 ]; then echo google_tls; else echo gv_tcp; fi)" '
+        index($0, "key=" key ":") {
+            plan=substr($0,index($0,"--out-range="))
+            if (index($0,"--name=GooglevideoWS ")) {
+                n++
+                if (index($0,"--filter-l7=") || !index($0,"--lua-desync=z2k_ws_window:") ||
+                    index($0,"z2k_ws_retry") || index($0,"--lua-desync=circular:") < index($0,"z2k_ws_window:")) bad=1
+                ws=plan
+            } else stock=plan
+        }
+        END {
+            if (n!=1 || bad || stock=="" || stock!=ws) {print "[FAIL] WS lost",key; exit 1}
+            print "[PASS] WS shares the complete",key,"plan"
+        }' "$tmp/flat"
+    if [ "$merge" = 0 ]; then
+        ( cd "$root"
+          export Z2K_MEDIA_DIR="$tmp" Z2K_STATE_DIR_OVERRIDE="$tmp" Z2K_AUTOCIRCULAR_FALLBACK_OVERRIDE="$tmp"
+          "${LUA:-lua}" tests/test_youtube_ws_flow.lua "$tmp/flat" )
+    fi
+done
+# A custom GV pool keeps its numbering, even when merged with stock YT.
+mkdir -p "$tmp/lists/custom-strategies"
+printf '%s\n' '--filter-tcp=443 --filter-l7=tls --payload=tls_client_hello --out-range=-s34228 --lua-desync=circular:fails=3:time=60:key=gv_tcp:nld=2 --lua-desync=multisplit:pos=17:ip_id=zero:strategy=1' > "$tmp/lists/custom-strategies/gv_tcp.txt"
+for merge in 0 1; do
+    generate_nfqws2_opt_from_strategies > "$tmp/config.opt"
+    awk -f "$root/tests/lib/nfqws2_flatten.awk" "$tmp/config.opt" | awk -v merged="$merge" '
+        /--name=GooglevideoWS / {
+            n++
+            key=merged ? "google_tls" : "gv_tcp"
+            slot=merged ? 42 : 1
+            if (!index($0, "key=" key ":") ||
+                !index($0 " ", "--lua-desync=multisplit:pos=17:ip_id=zero:strategy=" slot " ")) bad=1
+            if (merged && index($0, ":strategy=43")) bad=1
+            if (!merged && index($0, ":strategy=2")) bad=1
+        }
+        END {
+            if (n!=1 || bad) {print "[FAIL] custom GV in WS",key; exit 1}
+            print "[PASS] WS uses custom GV in",key,"at slot",slot
+        }'
 done
 blob=tls_clienthello_www_google_com_2
 [ "$(wc -c < "$root/files/fake/$blob.bin")" -eq 717 ]

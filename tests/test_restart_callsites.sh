@@ -644,6 +644,8 @@ traffic_debug_enable_nfqws2_log() { t traffic_debug_enable_nfqws2_log; }
 traffic_debug_tcpdump_start()     { t traffic_debug_tcpdump_start; }
 _z2k_migrate_rotator_sld()        { t migrate_rotator_sld; }
 _z2k_migrate_gv_named_state_v1()  { t migrate_gv_named_state; }
+_z2k_migrate_pool_renumber_v7()   { t pool_v7; }
+_z2k_migrate_pool_renumber_v8()   { t pool_v8; }
 _z2k_migrate_pool_renumber_v6() { return 0; }
 _z2k_migrate_broad_udp_removal_v1() { return 0; }
 _z2k_cleanup_retired_role() { :; }
@@ -669,6 +671,13 @@ for verb in start start_daemons restart_daemons; do
         ok "$verb: ensure_autocircular_files runs before the daemon is spawned"
     else
         no "$verb: ensure_autocircular_files runs before the daemon is spawned" "ensure<spawn" "ensure=$e spawn=$s"
+    fi
+    v7=$(idx "$tr_out" pool_v7); v8=$(idx "$tr_out" pool_v8)
+    if [ -n "$e" ] && [ -n "$v7" ] && [ -n "$v8" ] && [ -n "$s" ] && \
+       [ "$e" -lt "$v7" ] && [ "$v7" -lt "$v8" ] && [ "$v8" -lt "$s" ]; then
+        ok "$verb migrates YouTube and Googlevideo before startup"
+    else
+        no "$verb pool migration order" "ensure<v7<v8<spawn" "$tr_out"
     fi
     c=$(cnt "$tr_out" ensure_autocircular_files)
     [ "$c" = 1 ] && ok "$verb: ensure_autocircular_files runs exactly once (duplicate gone)" \

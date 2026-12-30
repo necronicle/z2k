@@ -544,18 +544,18 @@ test_gv_preflight_flag() {
         > "$root/extra_strats/TCP/RKN/Strategy.txt"
     { echo "ENABLED=1"; if [ -n "$file_line" ]; then echo "$file_line"; fi; } > "$root/config"
     ( ZAPRET2_DIR="$root" create_official_config "$root/config" >/dev/null 2>&1 )
-    grep -E '^Z2K_GV_SERVER_REPLY2=' "$root/config" | head -1
+    grep -E '^Z2K_YOUTUBE_VIDEO_ENABLED=' "$root/config" | head -1
     rm -rf "$root"
 }
-GVPF_OUT=$(test_gv_preflight_flag "off" "Z2K_GV_SERVER_REPLY2=0")
-assert_contains "Z2K_GV_SERVER_REPLY2=0 survives regen" "Z2K_GV_SERVER_REPLY2=0" "$GVPF_OUT"
-GVPF_OUT=$(test_gv_preflight_flag "on" "Z2K_GV_SERVER_REPLY2=1")
-assert_contains "Z2K_GV_SERVER_REPLY2=1 survives regen" "Z2K_GV_SERVER_REPLY2=1" "$GVPF_OUT"
+GVPF_OUT=$(test_gv_preflight_flag "off" "Z2K_YOUTUBE_VIDEO_ENABLED=0")
+assert_contains "Z2K_YOUTUBE_VIDEO_ENABLED=0 survives regen" "Z2K_YOUTUBE_VIDEO_ENABLED=0" "$GVPF_OUT"
+GVPF_OUT=$(test_gv_preflight_flag "on" "Z2K_YOUTUBE_VIDEO_ENABLED=1")
+assert_contains "Z2K_YOUTUBE_VIDEO_ENABLED=1 survives regen" "Z2K_YOUTUBE_VIDEO_ENABLED=1" "$GVPF_OUT"
 # Отсутствующий ключ фиксируется: будущая смена умолчания не меняет выбор.
 GVPF_OUT=$(test_gv_preflight_flag "absent" "")
-assert_eq "Z2K_GV_SERVER_REPLY2 absent -> frozen =1" "Z2K_GV_SERVER_REPLY2=1" "$GVPF_OUT"
-GVPF_OUT=$(test_gv_preflight_flag "junk" "Z2K_GV_SERVER_REPLY2=maybe")
-assert_eq "Z2K_GV_SERVER_REPLY2 junk -> existing key untouched" "Z2K_GV_SERVER_REPLY2=maybe" "$GVPF_OUT"
+assert_eq "Z2K_YOUTUBE_VIDEO_ENABLED absent -> off" "Z2K_YOUTUBE_VIDEO_ENABLED=0" "$GVPF_OUT"
+GVPF_OUT=$(test_gv_preflight_flag "junk" "Z2K_YOUTUBE_VIDEO_ENABLED=maybe")
+assert_eq "Z2K_YOUTUBE_VIDEO_ENABLED junk -> existing key untouched" "Z2K_YOUTUBE_VIDEO_ENABLED=maybe" "$GVPF_OUT"
 
 printf "\n--- Z2K_PADENCAP: padencap autoinjector flag ---\n"
 

@@ -15,13 +15,11 @@ const TOGGLE_DEFS = [
   // Отдельной карточкой под категориями: это не сервис, который можно выбрать, а
   // приём внутри YouTube, и без категории YouTube ему не к чему применяться.
   { key: "gv_preflight", name: "Видео YouTube", video: true,
-    desc: "Preflight делает пробное подключение перед обычной стратегией Googlevideo. Если ролики зависают, попробуйте один из режимов WS. В них авторотация для видео по TCP не применяется. Выключите переключатель, чтобы оставить только обычную стратегию.",
+    desc: "Если ролики идут нормально, оставьте галку снятой. При зависании на старте попробуйте WS. Он временно уменьшает окно TCP и может снизить скорость видео. Если стало хуже, снимите галку или попробуйте Preflight с отдельным пробным подключением. В обоих режимах работает стратегия Googlevideo или авторотация.",
     extra: `<div class="t-desc yt-off-note" hidden>Для этого режима включите YouTube.</div>
             <select id="youtube-ws-mode" aria-label="Режим видео YouTube" class="t-sub-select" disabled>
-              <option value="preflight">Preflight (по умолчанию)</option>
-              <option value="ws-disorder">WS Disorder</option>
-              <option value="ws-disorder2">WS Disorder 2</option>
-              <option value="ws-fake">WS Fake</option>
+              <option value="ws">WS (по умолчанию)</option>
+              <option value="preflight">Preflight</option>
             </select>` },
   { key: "yt_quic_off", name: "YouTube без QUIC", video: true,
     desc: "Включите, если видео YouTube подолгу висит на старте. Роутер сразу отказывает YouTube в QUIC, и браузер или приложение без ожидания переходит на обычное соединение, где работает обход видео.",
@@ -42,7 +40,7 @@ const TOGGLE_DEFS = [
   { key: "autohostlist", name: "Автохостлист",
     desc: "Обычно обходятся только домены из списков. С этой опцией движок сам замечает, что домен не открывается, и добавляет его — найденное попадает в основной список и подхватывается штатно. Плюс: сайты вне списков начинают работать без ручных добавлений. Минус: движок судит по поведению соединения и иногда ошибается, в список может попасть домен, который просто лежал сам по себе. Это смена принципа отбора трафика целиком, поэтому по умолчанию выключено." },
   { key: "media_nightly", name: "Ночные замеры YouTube и Instagram",
-    desc: "Роутер проверяет загрузку ночью. После двух ночей ухудшения роутер сравнит стратегии. Если найдёт лучшую, закрепит её. Иначе покажет предупреждение. Ручной запуск доступен в разделе «Стратегии → Тестирование»." },
+    desc: "Замок остаётся закрытым. После двух ночей с плохой загрузкой роутер сравнит стратегии и может закрепить другой номер, даже если прежний вы выбрали вручную. Ручное сравнение доступно в «Стратегиях» → «Тестирование»." },
   // Час не зашит в текст: он настраивается ниже, и описание, называющее
   // «02:00» у человека, выбравшего 05:00, врало бы прямо над селектором.
   { key: "auto_update", name: "Автообновление",
@@ -426,7 +424,7 @@ export async function renderToggles() {
     wireAuHour(s.toggles && s.toggles.au_hour, auBox);
     const wsMode = $app.querySelector("#youtube-ws-mode");
     if (wsMode) {
-      wsMode.value = s.toggles.youtube_ws_mode || "preflight";
+      wsMode.value = s.toggles.youtube_ws_mode || "ws";
       wsMode.onchange = async () => {
         const value = wsMode.value;
         if (value === s.toggles.youtube_ws_mode) return;
@@ -443,7 +441,7 @@ export async function renderToggles() {
             },
           });
         } catch (e) {
-          wsMode.value = s.toggles.youtube_ws_mode || "preflight";
+          wsMode.value = s.toggles.youtube_ws_mode || "ws";
           toastErr("Не удалось сохранить режим видео YouTube. ", e);
           if (wsMode.isConnected) loadTogglesState();
         }

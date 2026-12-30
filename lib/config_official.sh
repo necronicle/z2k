@@ -45,15 +45,13 @@ EOF_SENTINELS
     ) 2>/dev/null || :
 }
 
-# До p-89.35 генератор записывал Z2K_YOUTUBE_WS_MODE даже без ручного
-# выбора. Для всех прежних установок начинаем с Preflight. Новый ключ
-# переживает пересборку и переустановку вместе с остальными настройками.
+# Новая пара ключей нужна для разового перехода на выключенный режим.
+# Старый установщик может вернуть прежние флаги поверх свежего конфига.
+# Не используем их как запасные значения, даже если они остались в копии.
 z2k_youtube_video_mode() {
-    local mode
-    mode=$(safe_config_read "Z2K_YOUTUBE_VIDEO_MODE" "$1" "preflight")
-    case "$mode" in
-        preflight|ws-disorder|ws-disorder2|ws-fake) printf '%s' "$mode" ;;
-        *) printf '%s' preflight ;;
+    case "$(safe_config_read "Z2K_YOUTUBE_VIDEO_METHOD" "$1" "ws")" in
+        preflight) printf '%s' preflight ;;
+        *) printf '%s' ws ;;
     esac
 }
 
@@ -1437,24 +1435,15 @@ generate_nfqws2_opt_from_strategies() {
     fi
 
 
-    # Отдельный профиль выигрывает у RKN, Google TLS и авторотации.
-    # Регистрация по имени нужна уже на SYN, фильтр L7 здесь помешал бы.
-    local video_dir="${ZAPRET2_DIR:-/opt/zapret2}" video_mode=off ws_actions
+    # Для WS движку нужно узнать имя из кэша уже на SYN. Собираем
+    # профиль после подготовки обычного пула и ставим его перед RKN.
+    local video_dir="${ZAPRET2_DIR:-/opt/zapret2}" video_mode=off
     if [ "$category_youtube" != 0 ] &&
-       [ "$(safe_config_read "Z2K_GV_SERVER_REPLY2" "$video_dir/config" "1")" = 1 ]; then
+       [ "$(safe_config_read "Z2K_YOUTUBE_VIDEO_ENABLED" "$video_dir/config" "0")" = 1 ]; then
         video_mode=$(z2k_youtube_video_mode "$video_dir/config")
     fi
-    if [ "${video_mode#ws-}" != "$video_mode" ] && [ -s "$video_dir/lua/z2k-youtube-ws.lua" ]; then
+    if [ "$video_mode" = ws ] && [ -s "$video_dir/lua/z2k-youtube-ws.lua" ]; then
         ws_restore="--lua-desync=z2k_restore_wscale "
-        case "$video_mode" in
-            ws-fake)
-                ws_actions="--lua-desync=fake:blob=0x00000000:tcp_seq=-10000:tcp_ack=-66000:ip_id=zero:repeats=5 --lua-desync=multidisorder:pos=1,midsld:ip_id=zero" ;;
-            ws-disorder2)
-                ws_actions="--lua-desync=multidisorder:pos=1,sld+2,midsld+2,endhost-3:ip_id=zero" ;;
-            *)
-                ws_actions="--lua-desync=multidisorder:pos=1,midsld-1:ip_id=zero" ;;
-        esac
-        nfqws2_opt_lines="--name=GooglevideoWS --filter-tcp=443 --hostlist-domains=googlevideo.com $wl_excl --payload=all --in-range=-s1 --lua-desync=z2k_ws_retry --lua-desync=z2k_ws_compensate --in-range=x --lua-desync=z2k_ws_window:wsize=1:scale=1 --payload=tls_client_hello $ws_actions --new\\n"
     fi
 
     # --------------------------------------------------------------------------
@@ -1702,6 +1691,20 @@ generate_nfqws2_opt_from_strategies() {
         # manifest, и т.д.). Расширяется добавлением строк в файл.
         add_hostlist_line "${extra_strats_dir}/TCP/YT_GV/List.txt" "$wl_excl --hostlist=${extra_strats_dir}/TCP/YT_GV/List.txt $gv_ip_tcp --new"
         add_hostlist_line "${extra_strats_dir}/TCP/YT/List.txt" "$wl_excl --hostlist-exclude=${extra_strats_dir}/TCP/YT_GV/List.txt --hostlist=${extra_strats_dir}/TCP/YT/List.txt $youtube_tcp --new"
+    fi
+
+    if [ -n "$ws_restore" ]; then
+        # Только googlevideo.com:443. Фильтр L7 отсеял бы SYN. Берём
+        # из готового профиля весь план вместе с диапазонами circular,
+        # номерами, детектором ошибок и пользовательскими параметрами.
+        local ws_plan="$youtube_gv_tcp"
+        if [ "$Z2K_REFACTOR_PHASE3" = 1 ]; then ws_plan=$merged_google_tls; fi
+        ws_plan=$(printf '%s\n' "$ws_plan" | awk '{
+            for (i=1;i<=NF;i++) if ($i !~ /^--filter-(tcp|l7)=/) {
+                printf "%s%s", sep, $i; sep=" "
+            }
+        }')
+        nfqws2_opt_lines="--name=GooglevideoWS --filter-tcp=443 --hostlist-domains=googlevideo.com $wl_excl --payload=all --in-range=-s1 --lua-desync=z2k_ws_compensate --in-range=x --lua-desync=z2k_ws_window:wsize=1:scale=1 $ws_plan --new\\n$nfqws2_opt_lines"
     fi
 
     # QUIC — общий профиль: ютуб плюс весь набор списков РКН и список Discord.
@@ -2027,7 +2030,7 @@ Z2K_DYNAMIC_TTL 1 0
 Z2K_INSTA_DNS 1 0
 Z2K_REDIRECTOR_DNS 1 0
 Z2K_SNI_STALL 1 0
-Z2K_GV_SERVER_REPLY2 1 0
+Z2K_YOUTUBE_VIDEO_ENABLED 0 0
 Z2K_QUIC_OFF 0 0
 Z2K_YT_QUIC_OFF 0 0
 Z2K_PPE_DEOFFLOAD_QUIC 1 0
@@ -2119,53 +2122,11 @@ z2k_migrate_toggle_values() {
 
 _z2k_migrate_toggle_values() {
     local cfg="$1" state="${2:-$(dirname "$1")/state}"
-    local marker="$state/toggle-values-v1.done" tmp key def off value prior reply_generation=-1 reply_default=1 reply_key tag
+    local marker="$state/toggle-values-v1.done" tmp key def off value prior
     [ -f "$cfg" ] || return 0
     mkdir -p "$state" || return 1
     tmp="${cfg}.toggles.$$"
     cp -p "$cfg" "$tmp" || return 1
-    # Preserve the switch that was effective in the SOURCE release, not stale
-    # aliases intentionally ignored by that release. p-87.21..23 defaulted to
-    # OFF, p-87.24 renamed to SERVER_REPLY (ON), p-87.27 to SERVER_REPLY2 (ON).
-    prior="$(dirname "$cfg")/lib/config_official.sh"
-    if grep -q 'safe_config_read "Z2K_GV_SERVER_REPLY2"' "$prior" 2>/dev/null; then reply_generation=2
-    elif grep -q 'safe_config_read "Z2K_GV_SERVER_REPLY"' "$prior" 2>/dev/null; then reply_generation=1
-    elif grep -q 'safe_config_read "Z2K_GV_PREFLIGHT"' "$prior" 2>/dev/null; then reply_generation=0
-    fi
-    # A patch can have replaced the source library before this gate runs.
-    tag=$(cat "$(dirname "$cfg")/.z2k-installed-tag" 2>/dev/null) || tag=""
-    if [ -n "$tag" ]; then
-        reply_generation=$(printf '%s\n' "$tag" | awk -v fallback="$reply_generation" '
-            /^[pr]-[0-9]+[.][0-9]+$/ {
-                sub(/^[pr]-/, ""); split($0,v,"."); found=1
-                if (v[1]<87 || (v[1]==87 && v[2]<21)) print -2
-                else if (v[1]==87 && v[2]<24) print 0
-                else if (v[1]==87 && v[2]<27) print 1
-                else print 2
-            }
-            END { if (!found) print fallback }
-        ')
-    fi
-    if ! grep -q '^Z2K_GV_SERVER_REPLY2=' "$cfg"; then
-        value=""
-        case "$reply_generation" in
-            -2) value=0 ;; # feature did not exist
-            0|1)
-                reply_key=Z2K_GV_PREFLIGHT; reply_default=0
-                [ "$reply_generation" = 0 ] || { reply_key=Z2K_GV_SERVER_REPLY; reply_default=1; }
-                reply_default=$(z2k_prior_toggle_default "$cfg" "$reply_key" "$reply_default" "$reply_default")
-                value=$(safe_config_read "$reply_key" "$cfg" "$reply_default")
-                case "$value" in 0|1) ;; *) value=0 ;; esac
-                ;;
-            -1) # untagged config-only recovery: newest explicit alias wins
-                for prior in Z2K_GV_SERVER_REPLY Z2K_GV_PREFLIGHT; do
-                    value=$(safe_config_read "$prior" "$cfg" "")
-                    case "$value" in 0|1) break ;; *) value="" ;; esac
-                done
-                ;;
-        esac
-        [ -z "$value" ] || printf '\nZ2K_GV_SERVER_REPLY2=%s\n' "$value" >> "$tmp" || return 1
-    fi
     while read -r key def off; do
         grep -q "^${key}=" "$tmp" && continue
         # Nightly measurements default on for existing installations as well.
@@ -2387,7 +2348,6 @@ _z2k_generate_config() {
     local saved_POLICY_EXCLUDE="0"
     local _pn_q="" _pe_q=""   # те же значения, экранированные под одинарные кавычки
     local saved_Z2K_SNI_STALL="1"
-    local saved_Z2K_GV_SERVER_REPLY2=""
     local saved_Z2K_QUIC_OFF="" saved_Z2K_YT_QUIC_OFF=""
     local saved_Z2K_PPE_DEOFFLOAD_QUIC="1"
     # Вход в панель по паролю. Умолчание 0 — выключено; панель годами ставили
@@ -2470,9 +2430,6 @@ _z2k_generate_config() {
         # Прежний ключ режима видео управляет WS в профиле Googlevideo.
         # Ключ обязан сохраняться здесь и выводиться ниже: после обновления
         # новый выбор человека не должен теряться при пересборке.
-        # Missing values were frozen by z2k_migrate_toggle_values above.
-        saved_Z2K_GV_SERVER_REPLY2=$(safe_config_read "Z2K_GV_SERVER_REPLY2" "$config_file" "")
-        case "$saved_Z2K_GV_SERVER_REPLY2" in 0|1|"") ;; *) saved_Z2K_GV_SERVER_REPLY2="" ;; esac
         # Compatibility only: preserve an existing inert key, never create a toggle.
         # Тумблеры QUIC сохраняются тем же механизмом.
         saved_Z2K_QUIC_OFF=$(safe_config_read "Z2K_QUIC_OFF" "$config_file" "")
@@ -2799,8 +2756,6 @@ CONFIG
 
     local video_mode
     video_mode=$(z2k_youtube_video_mode "$_cfg_target")
-    local _gv_video_line="# Z2K_GV_SERVER_REPLY2 не задан: действует умолчание версии"
-    [ -n "$saved_Z2K_GV_SERVER_REPLY2" ] && _gv_video_line="Z2K_GV_SERVER_REPLY2=${saved_Z2K_GV_SERVER_REPLY2}"
     local _quic_off_line="# Z2K_QUIC_OFF не задан: действует умолчание версии"
     [ -n "$saved_Z2K_QUIC_OFF" ] && _quic_off_line="Z2K_QUIC_OFF=${saved_Z2K_QUIC_OFF}"
     local _yt_quic_off_line="# Z2K_YT_QUIC_OFF не задан: действует умолчание версии"
@@ -2900,10 +2855,10 @@ Z2K_PPE_DEOFFLOAD_QUIC=${saved_Z2K_PPE_DEOFFLOAD_QUIC}
 # Обход обрыва на 16 КБ (подстановка белого имени по сети, см. state/tcp16_*).
 # 0 — выключить механизм, даже если проба нашла блок.
 Z2K_SNI_STALL=${saved_Z2K_SNI_STALL}
-# Видео YouTube по TCP. При Z2K_GV_SERVER_REPLY2=0 работает обычный пул.
-# preflight перед авторотацией или отдельный ws-disorder, ws-disorder2, ws-fake.
-Z2K_YOUTUBE_VIDEO_MODE=${video_mode}
-${_gv_video_line}
+# Видео YouTube по TCP. При значении 0 работает обычная стратегия Googlevideo.
+# При значении 1 вместе с ней используется выбранный режим (ws или preflight).
+Z2K_YOUTUBE_VIDEO_ENABLED=0
+Z2K_YOUTUBE_VIDEO_METHOD=${video_mode}
 # QUIC мимо обхода: роутер отказывает QUIC, браузер и приложения сразу идут по TCP.
 # Z2K_YT_QUIC_OFF=1 — только YouTube («YouTube без QUIC»), Z2K_QUIC_OFF=1 — весь
 # QUIC («Весь QUIC через TCP»). Пока ключа нет — выключено (умолчание версии).

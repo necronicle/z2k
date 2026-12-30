@@ -8,10 +8,10 @@ echo '=== Z2K OpenWrt beta ==='
 "$Z/z2k.sh" platform
 printf 'Linux %s · firewall4\n' "$(uname -r)"
 if [ -r "$Z/config" ]; then
-    if grep -q -- '--name=GooglevideoWS .*--lua-desync=z2k_ws_window:' "$Z/config"; then
-        mode=$(sed -n 's/^Z2K_YOUTUBE_VIDEO_MODE=//p' "$Z/config" | head -1)
-        case "$mode" in ws-fake|ws-disorder2) ;; *) mode=ws-disorder ;; esac
-        echo "Видео YouTube (WS) в конфиге — включён · $mode · googlevideo.com · TCP/443"
+    if grep -q -- '--name=GooglevideoWS .*--lua-desync=z2k_ws_retry' "$Z/config"; then
+        echo 'Видео YouTube — остался старый профиль. Пересоберите конфиг.'
+    elif grep -q -- '--name=GooglevideoWS .*--lua-desync=z2k_ws_window:' "$Z/config"; then
+        echo 'Видео YouTube — WS и обычная стратегия · googlevideo.com · TCP/443'
         for family in 4 6; do
             grep -qx "DISABLE_IPV$family=1" "$Z/config" && continue
             if [ -e "/var/run/z2k-ws.$family" ]; then

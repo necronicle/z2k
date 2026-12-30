@@ -31,7 +31,6 @@ const names = {
 const abbr = { rkn_tcp: "RKN", yt_tcp: "YouTube", gv_tcp: "Googlevideo", quic: "QUIC", discord_udp: "Discord" };
 const types = { rkn_tcp: "TCP", yt_tcp: "TCP", gv_tcp: "TCP", quic: "UDP", discord_udp: "UDP" };
 const colors = { rkn_tcp: "globe", yt_tcp: "yt", gv_tcp: "video", quic: "quic", discord_udp: "mic" };
-const wsNames = { "ws-disorder": "WS Disorder", "ws-disorder2": "WS Disorder 2", "ws-fake": "WS Fake" };
 const profileOrder = ["yt_tcp", "gv_tcp", "rkn_tcp", "quic", "discord_udp"];
 Object.assign(drawings, {
   yt: "M2 8C2 4.8 4 4.5 12 4.5S22 4.8 22 8V16C22 19.2 20 19.5 12 19.5S2 19 2 16ZM10 9 15 12 10 15Z",
@@ -242,7 +241,7 @@ function components(section, summary) {
     }
     if (!loaded) {
       loaded = true;
-      fillSummary(summary, status).catch(() => {
+      fillSummary(summary).catch(() => {
         loaded = false;
         fallback();
       });
@@ -279,11 +278,10 @@ function components(section, summary) {
     aurora($("#lights"), rows, running);
   });
 }
-async function fillSummary(section, status) {
+async function fillSummary(section) {
   const [state, live] = await Promise.all([apiGet("/state"), apiGet("/pools")]);
   if (!section.isConnected) return;
-  const entries = (state.entries || []).filter((e) => !hiddenStrategyPool(e.key)),
-    t = status.toggles || {};
+  const entries = (state.entries || []).filter((e) => !hiddenStrategyPool(e.key));
   const count = entries.filter((e) => e.host !== "nohost").length;
   const fixed = entries.filter((e) => e.mode === "frozen" && e.host !== "nohost").length;
   $(".metrics", section).innerHTML =
@@ -300,12 +298,6 @@ async function fillSummary(section, status) {
     .map((k) => {
       const list = entries.filter((e) => e.key === k),
         total = Number(live.pools[k]);
-      const special =
-        k === "gv_tcp" &&
-        t.category_youtube === "1" &&
-        t.gv_preflight === "1" &&
-        Object.hasOwn(wsNames, t.youtube_ws_mode) &&
-        wsNames[t.youtube_ws_mode];
       const active = Number.isInteger(total) && total > 0;
       const registered = list.filter((e) => e.host !== "nohost"),
         held = registered.filter((e) => e.mode === "frozen").length,
@@ -322,18 +314,16 @@ async function fillSummary(section, status) {
           ).join("") +
           "</span>"
         : "";
-      const label =
-        special ||
-        (!active
-          ? "Вне ротации"
-          : k === "discord_udp"
-            ? list.length
-              ? "Стратегия " + list[0].strategy
-              : "До звонка"
-            : list.length + " " + plural(list.length));
+      const label = !active
+        ? "Вне ротации"
+        : k === "discord_udp"
+          ? list.length
+            ? "Стратегия " + list[0].strategy
+            : "До звонка"
+          : list.length + " " + plural(list.length);
       return (
-        '<a class="profile" href="' +
-        (special ? '#/toggles" data-jump="#youtube-ws-mode' : '#/state" data-pool-ref="' + k) +
+        '<a class="profile" href="#/state" data-pool-ref="' +
+        k +
         '">' +
         '<span class="profile-name" data-group="' +
         k +

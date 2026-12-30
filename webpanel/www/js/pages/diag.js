@@ -164,7 +164,7 @@ function mediaPanel() {
     const base = domain.value.trim().toLowerCase().replace(/[.]$/, "").split(".").slice(-2).join(".");
     hint.textContent = one.checked
       ? "Укажите домен из списков обработки. Проверяем только его главную страницу по HTTPS. Для " + (base || "домена") + " и поддоменов действует общий выбор. Замок перейдёт только к лучшей стратегии. В ночное расписание адрес не добавится."
-      : "Тестер закрепит стратегии для сайтов, превью, видео и CDN. Снять замок можно в «Авторотации». Тест заменит стратегию под замком только при подтверждённом улучшении.";
+      : "Тестер закрепит стратегии для сайтов, превью, видео и CDN. Снять замок можно в «Авторотации». Для видео по TCP каждый финалист загружает до 32 МиБ частями по 8 МиБ. Тест заменит стратегию под замком только при подтверждённом улучшении.";
   }
   one.onchange = all.onchange = domain.oninput = explain;
   explain();
@@ -240,7 +240,9 @@ function mediaPanel() {
         const [target, strategy, total, round, , done] = data.progress.trim().split(" ");
         summary = target === "waiting-tcp16" ? "В очереди · ждём завершения проверки 16 КБ" : "Подготовка проверки…";
         if (target && +total > 0) {
-          if (+round > 0) {
+          if (round === "3") {
+            summary = title(target) + " · длинная загрузка · стратегия №" + strategy;
+          } else if (+round > 0) {
             summary = title(target) + " · проверяем финалистов · повтор " + round + " из 2";
           } else if (+done > 0) {
             summary = title(target) + " · проверено " + done + " из " + total + " · стратегия №" + strategy;

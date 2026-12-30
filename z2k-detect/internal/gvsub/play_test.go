@@ -83,7 +83,7 @@ func TestPlayWantedIgnoresRetiredKey(t *testing.T) {
 	for _, old := range []string{"0", "1", ""} {
 		for _, reply := range []string{"0", "1"} {
 			for _, provider := range []string{"0", "1"} {
-				body := "Z2K_GV_SERVER_REPLY2=" + reply + "\nZ2K_PROVIDER_CACHE=" + provider + "\n"
+				body := "Z2K_YOUTUBE_VIDEO_ENABLED=" + reply + "\nZ2K_YOUTUBE_VIDEO_METHOD=preflight\nZ2K_PROVIDER_CACHE=" + provider + "\n"
 				if old != "" {
 					body += "Z2K_GV_SUBST=" + old + "\n"
 				}
@@ -167,16 +167,35 @@ func TestObserverOnlyForActivePreflight(t *testing.T) {
 	}{
 		{"preflight", "1", true},
 		{"preflight", "0", false},
+		{"ws", "1", false},
 		{"ws-disorder", "1", false},
 		{"ws-disorder2", "1", false},
 		{"ws-fake", "1", false},
 	} {
-		body := "Z2K_GV_SERVER_REPLY2=1\nZ2K_YOUTUBE_VIDEO_MODE=" + tc.mode + "\nZ2K_CATEGORY_YOUTUBE=" + tc.yt + "\n"
+		body := "Z2K_YOUTUBE_VIDEO_ENABLED=1\nZ2K_YOUTUBE_VIDEO_METHOD=" + tc.mode + "\nZ2K_CATEGORY_YOUTUBE=" + tc.yt + "\n"
 		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
 			t.Fatal(err)
 		}
 		if got := wanted(Config{ConfigPath: path}); got != tc.want {
 			t.Errorf("mode=%s, youtube=%s: wanted=%v, want %v", tc.mode, tc.yt, got, tc.want)
+		}
+	}
+}
+
+func TestObserverIgnoresOldPreferenceAndRequiresOptIn(t *testing.T) {
+	path := t.TempDir() + "/config"
+	for _, config := range []string{
+		"Z2K_CATEGORY_YOUTUBE=1\n",
+		"Z2K_GV_SERVER_REPLY2=1\nZ2K_YOUTUBE_VIDEO_MODE=preflight\n",
+		"Z2K_YOUTUBE_VIDEO_ENABLED=1\n",
+		"Z2K_YOUTUBE_VIDEO_METHOD=preflight\n",
+		"Z2K_YOUTUBE_VIDEO_ENABLED=0\nZ2K_YOUTUBE_VIDEO_METHOD=preflight\n",
+	} {
+		if err := os.WriteFile(path, []byte(config), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if wanted(Config{ConfigPath: path}) {
+			t.Errorf("unexpected observer for %q", config)
 		}
 	}
 }

@@ -14,6 +14,7 @@ const engines = useWebKit
 
 async function scenario(browser, width, openwrt) {
   const phone = width <= 920;
+  const videoOn = width !== 390;
   const page = await browser.newPage({ viewport: { width, height: 820 }, isMobile: phone, hasTouch: phone });
   page.setDefaultTimeout(8000);
   const issues = [];
@@ -49,9 +50,16 @@ async function scenario(browser, width, openwrt) {
     if (api === "/status" && !available) return route.fulfill({ status: 503, body: "" });
     if (api === "/strategy/catalog") return route.fulfill({ contentType: "text/plain", body: await catalog });
     const data = {
-      "/status": { installed: true, service: "active", toggles: {}, tunnel: { running: true } },
+      "/status": {
+        installed: true,
+        service: "active",
+        toggles: { category_youtube: "1", gv_preflight: videoOn ? "1" : "0", youtube_ws_mode: "ws" },
+        tunnel: { running: true },
+      },
+      "/policy/status": { policies: [] },
+      "/auth/session-ttl": { ttl: 3600 },
       "/tcp16": { measured: "0" },
-      "/diag/media": { running: false, result: "" },
+      "/diag/media": { running: true, result: "", progress: "video 25 39 3 49 39", percent: 45 },
       "/strategy/pick": { result: "" },
       "/update/status": { installed: "p-1.7", available: "p-1.7", behind: 0 },
       "/state": {
@@ -61,7 +69,7 @@ async function scenario(browser, width, openwrt) {
           { key: "discord_udp", host: "nohost", mode: "auto", strategy: 1 },
         ],
       },
-      "/pools": { pools: { yt_tcp: 2, discord_udp: 1 } },
+      "/pools": { pools: { yt_tcp: 2, gv_tcp: 39, discord_udp: 1 } },
       "/job": {
         status: finished ? "done" : "running",
         done: finished,
@@ -105,6 +113,7 @@ async function scenario(browser, width, openwrt) {
     await at(".profile").first().waitFor();
     assert.equal(requests.filter((x) => x === "/status").length, 1);
     assert.deepEqual(await at(".metrics b").allTextContents(), ["1", "0"]);
+    assert.equal(await at('.profile[data-pool-ref="gv_tcp"]').getAttribute("href"), "#/state");
     assert.equal(await text("#service-label"), "работает");
     assert.equal(await at("#nord-version span").textContent(), "p-1.7");
     assert.equal(await at(".device-host").textContent(), new URL(address).hostname);
@@ -143,6 +152,11 @@ async function scenario(browser, width, openwrt) {
         (name) => document.body.dataset.page === name && !document.documentElement.classList.contains("nord-transition"),
         route
       );
+      if (route === "testing") {
+        await page.waitForFunction(() => document.querySelector("#media-status")?.textContent.includes("№25"));
+        assert.match(await text("#media-status"), /длинная загрузка/);
+        assert.match(await text("#media-hint"), /32 МиБ/);
+      }
       assert.equal(await page.evaluate(() => scrollY), 100, "Прокрутка на вкладке " + route);
       assert.ok(Math.abs((await tabTop()) - top) <= 1, "Сместилось меню на вкладке " + route);
     }
@@ -162,6 +176,11 @@ async function scenario(browser, width, openwrt) {
     await at('#log-view[data-stage="ok"]').waitFor();
     await at("#shut-log").click();
     assert.equal(await page.evaluate(() => sessionStorage.getItem("z2k_apply_job")), null);
+    await page.evaluate(() => (location.hash = "#/toggles"));
+    await page.waitForFunction(() => document.querySelector("#youtube-ws-mode")?.value === "ws");
+    assert.deepEqual(await at("#youtube-ws-mode option").evaluateAll((items) => items.map((o) => o.value)), ["ws", "preflight"]);
+    assert.equal(await at('[data-key="gv_preflight"] input').isChecked(), videoOn);
+    assert.equal(await at("#youtube-ws-mode").isEnabled(), videoOn);
     assert.deepEqual(issues, []);
     console.log("PASS", useWebKit ? "WebKit" : "Chrome", width, openwrt ? "OpenWrt" : "Keenetic");
   } catch (error) {

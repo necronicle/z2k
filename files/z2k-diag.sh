@@ -880,7 +880,7 @@ print_video_ws() {
     if [ "$(safe_read Z2K_CATEGORY_YOUTUBE "$cfg" 1)" = 0 ]; then
         echo 'YouTube выключен'
         enabled=0
-    elif [ "$(safe_read Z2K_GV_SERVER_REPLY2 "$cfg" 1)" = 0 ]; then
+    elif [ "$(safe_read Z2K_YOUTUBE_VIDEO_ENABLED "$cfg" 0)" != 1 ]; then
         echo 'Видео YouTube выключено'
         enabled=0
     fi
@@ -891,14 +891,14 @@ print_video_ws() {
         /--lua-desync=z2k_preflight:/ {preflight=1}
         /--name=GooglevideoWS / && /--lua-desync=z2k_ws_window:/ {
             n++
-            if (/--lua-desync=fake:/) mode="ws-fake"
-            else if (/1,sld\+2,/) mode="ws-disorder2"
-            else if (/1,midsld-1:/) mode="ws-disorder"
+            if (/--lua-desync=z2k_ws_retry([ :]|$)/) legacy=1
+            mode="ws"
         }
         /"$/ && !/^NFQWS2_OPT="$/ {opt=0}
         END {
             if (old) print "old"
             else if (preflight && n) print "invalid"
+            else if (legacy) print "old"
             else if (preflight) print "preflight"
             else if (n==1) print mode
             else if (n) print "invalid"
@@ -907,7 +907,7 @@ print_video_ws() {
     if [ "$mode" = old ]; then
         echo 'Остался старый профиль. Пересоберите конфиг.'
     elif [ "$mode" = invalid ] || { [ "$enabled" = 0 ] && [ -n "$mode" ]; } ||
-         { [ "$enabled" = 1 ] && [ "$mode" != "$(safe_read Z2K_YOUTUBE_VIDEO_MODE "$cfg" preflight)" ]; }; then
+         { [ "$enabled" = 1 ] && [ "$mode" != "$(safe_read Z2K_YOUTUBE_VIDEO_METHOD "$cfg" ws)" ]; }; then
         echo 'РАСХОЖДЕНИЕ между настройкой и профилем видео YouTube. Пересоберите конфиг.'
     elif [ "$mode" = preflight ]; then
         echo 'Preflight включён · перед обычной стратегией · TCP/443'
@@ -923,7 +923,7 @@ print_video_ws() {
             fi
         fi
     elif [ "$enabled" = 1 ]; then
-        printf 'WS включён · %s · googlevideo.com · TCP/443\n' "$mode"
+        echo 'WS включён · обычная стратегия · googlevideo.com · TCP/443'
         [ -s "$ZAPRET2_DIR/lua/z2k-youtube-ws.lua" ] || echo 'Модуль WS отсутствует'
         for family in 4 6; do
             [ "$(safe_read "DISABLE_IPV$family" "$cfg" 0)" != 1 ] || continue

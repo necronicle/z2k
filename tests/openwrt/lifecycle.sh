@@ -257,10 +257,10 @@ wait_for probe
 seq_after=$(awk '$1==200 {print $8}' /proc/net/netfilter/nfnetlink_queue)
 [ "$seq_after" -gt "$seq_before" ] || fail 'NFQUEUE did not process traffic'
 nft list chain inet z2k outgoing | grep -Eq 'tcp dport .*counter packets [1-9].*queue .*200'
-# Четыре основных правила IPv4 и одна очередь ответов Preflight после DNAT.
+# Четыре основных правила IPv4 без дополнительных очередей для видео.
 z2k diag > /tmp/initial.diag
-grep -q 'Видео YouTube — Preflight' /tmp/initial.diag || fail 'expected Preflight by default'
-grep -Eq 'правил очереди 5 пакетов [1-9][0-9]*$' /tmp/initial.diag || {
+grep -q 'Видео YouTube выключено' /tmp/initial.diag || fail 'expected video option off by default'
+grep -Eq 'правил очереди 4 пакетов [1-9][0-9]*$' /tmp/initial.diag || {
     grep 'правил очереди' /tmp/initial.diag
     fail 'diagnostics missed active queue rules'
 }
@@ -483,21 +483,29 @@ cp -p /tmp/saved.conf "$z/state/snapshot/config"
 printf 'y\n' | z2k rollback
 if grep -qx temporary.example "$z/lists/whitelist.txt"; then fail 'snapshot not restored'; fi
 wait_for status_is active
-step "YouTube video default, manual WS and return to Preflight"
-grep -qx 'Z2K_YOUTUBE_VIDEO_MODE=preflight' "$z/config"
-grep -q -- '--lua-desync=z2k_preflight:.*key=gv_tcp' "$z/config"
-nft list chain inet z2k preflight_reply | grep -q 'tcp sport 443 .*queue .*200'
+step "YouTube video off by default, enable WS, switch to Preflight and back"
+grep -qx 'Z2K_YOUTUBE_VIDEO_ENABLED=0' "$z/config"
+grep -qx 'Z2K_YOUTUBE_VIDEO_METHOD=ws' "$z/config"
+grep -q -- 'key=gv_tcp:' "$z/config"
+absent grep -qE -- 'z2k_preflight:|z2k_ws_window:' "$z/config"
+absent nft list chain inet z2k preflight_reply
 absent nft list chain inet z2k ws_mark
-for mode in ws-disorder2 preflight ws-disorder; do
-    job youtube/ws-mode "value=$mode"
+for mode in ws preflight ws; do
+    if grep -qx 'Z2K_YOUTUBE_VIDEO_ENABLED=0' "$z/config"; then
+        job toggle/gv-preflight value=1
+    else
+        job youtube/ws-mode "value=$mode"
+    fi
     wait_for status_is active
-    grep -qx "Z2K_YOUTUBE_VIDEO_MODE=$mode" "$z/config"
+    grep -qx 'Z2K_YOUTUBE_VIDEO_ENABLED=1' "$z/config"
+    grep -qx "Z2K_YOUTUBE_VIDEO_METHOD=$mode" "$z/config"
     if [ "$mode" = preflight ]; then
         grep -q -- '--lua-desync=z2k_preflight:' "$z/config"
+        nft list chain inet z2k preflight_reply | grep -q 'tcp sport 443 .*queue .*200'
         absent nft list chain inet z2k ws_mark
         absent test -f /var/run/z2k-ws.4
     else
-        grep -q -- '--name=GooglevideoWS ' "$z/config"
+        grep -q -- '--name=GooglevideoWS .*z2k_ws_window:.*key=gv_tcp:.*:strategy=1' "$z/config"
         absent grep -q -- '--lua-desync=z2k_preflight:' "$z/config"
         absent nft list chain inet z2k preflight_reply
     fi
@@ -761,8 +769,9 @@ preserved() {
     grep -q '^TG_PROXY_USER_DISABLED=1$' "$z/config" || fail telegram
     grep -qx 'Z2K_CATEGORY_DISCORD_VOICE=0' "$z/config" || fail category
     grep -qx 'Z2K_DYNAMIC_TTL=0' "$z/config" || fail ttl
-    grep -qx 'Z2K_YOUTUBE_VIDEO_MODE=ws-disorder' "$z/config" || fail 'update reset manual WS selection'
-    grep -q -- '--name=GooglevideoWS ' "$z/config" || fail 'update lost WS profile'
+    grep -qx 'Z2K_YOUTUBE_VIDEO_ENABLED=1' "$z/config" || fail 'update reset video switch'
+    grep -qx 'Z2K_YOUTUBE_VIDEO_METHOD=ws' "$z/config" || fail 'update reset manual WS selection'
+    grep -q -- '--name=GooglevideoWS .*z2k_ws_window:.*key=gv_tcp:.*:strategy=1' "$z/config" || fail 'update lost WS profile'
     absent grep -q -- '--lua-desync=z2k_preflight:' "$z/config"
     grep -q '^example.test$' "$z/lists/whitelist.txt" || fail whitelist
     [ -f "$z/lists/rt-bridge.txt" ] && [ ! -s "$z/lists/rt-bridge.txt" ] || fail 'update reset RuTracker fallback'

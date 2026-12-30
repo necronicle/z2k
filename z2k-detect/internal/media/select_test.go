@@ -210,3 +210,115 @@ func TestNoSocketIsNotMissingReceipt(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// Strategy 1 wins every handshake and short load. Only a longer
+// transfer exposes the slow stream or a disconnect after the first 8 MiB.
+func TestVideoFinalists(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		problem string
+		want    int
+		status  string
+		tries   int
+	}{
+		{"late slowdown", "", 2, "improved", 1},
+		{"noise below ten percent", "tie", 1, "retained", 1},
+		{"two late failures", "read", 2, "improved", 2},
+		{"one late failure", "once", 1, "retained", 2},
+		{"no receipt on lock recheck", "no-recheck", 0, "incomplete", 2},
+		{"incomparable video sizes", "changed", 0, "unconfirmed", 1},
+		{"expired resource", "http", 0, "pending-resource", 1},
+		{"missing receipt", "unconfirmed", 0, "unconfirmed", 1},
+		{"all disconnected", "all", 0, "no-confirmed-pair", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			target := Target{Kind: "video", Pool: "gv_tcp", IP: netip.MustParseAddr("192.0.2.14"), URL: "https://rr1.googlevideo.com/videoplayback"}
+			s := Search{Current: 1, Locked: true, Count: 5, Groups: [][]Target{{target}}, Budget: 192 << 20}
+			calls := map[int]int{}
+			s.Measure = func(_ context.Context, got Target, n int, v uint16) Result {
+				if got.IP != target.IP || got.URL != target.URL || got.Pool != target.Pool {
+					t.Fatal("changed stream")
+				}
+				calls[n]++
+				r := Result{Key: "googlevideo.com|4", Count: 5, TLS: tls.VersionName(v), Duration: time.Duration(10*n) * time.Millisecond, Bytes: 65536}
+				if !got.longVideo {
+					return r
+				}
+				if v != tls.VersionTLS13 || n > 3 {
+					t.Fatalf("unexpected long load %d %d", n, v)
+				}
+				r.Duration = time.Duration(n) * time.Second
+				r.Bytes = 32 << 20
+				if tc.problem == "all" {
+					r.Bytes = 8 << 20
+					r.Error = "read"
+					return r
+				}
+				if n == 1 {
+					r.Duration = 10 * time.Second
+					switch tc.problem {
+					case "tie":
+						r.Duration = 2200 * time.Millisecond
+					case "changed":
+						r.Bytes = 16 << 20
+					case "no-recheck":
+						r.Error = "read"
+						if calls[n] == 8 {
+							r.Error = "unconfirmed"
+						}
+						r.Bytes = 8 << 20
+					case "once":
+						if calls[n] == 7 {
+							r.Error = "read"
+							r.Bytes = 8 << 20
+						}
+					case "http":
+						r.Status = 403
+						r.Error = "http"
+						r.Bytes = 0
+					case "read", "unconfirmed":
+						r.Error = tc.problem
+						r.Bytes = 8 << 20
+					}
+				}
+				return r
+			}
+			got := s.Run(context.Background())
+			if got.Status != tc.status || got.Winner != tc.want || calls[1] != 6+tc.tries || calls[4] != 2 || calls[5] != 2 {
+				t.Fatalf("status %s winner %d calls %v", got.Status, got.Winner, calls)
+			}
+		})
+	}
+}
+
+func TestSegmentedVideoScopeAndBudget(t *testing.T) {
+	for _, tc := range []struct {
+		pool, kind string
+		budget     int
+		want       string
+		loads      int
+	}{
+		{"gv_tcp", "video", 192 << 20, "confirmed", 4},
+		{"gv_tcp", "video", 10 << 20, "incomplete", 0},
+		{"gv_tcp", "video", 34 << 20, "incomplete", 1},
+		{"gv_tcp", "domain", 3 << 20, "confirmed", 0},
+		{"quic", "video", 3 << 20, "confirmed", 0},
+		{"yt_tcp", "site", 3 << 20, "confirmed", 0},
+	} {
+		s := Search{Current: 5, Count: 5, Groups: [][]Target{{{Kind: tc.kind, Pool: tc.pool, IP: netip.MustParseAddr("2001:db8::1")}}}, Budget: tc.budget}
+		long := map[int]int{}
+		s.Measure = func(_ context.Context, g Target, n int, v uint16) Result {
+			r := Result{Count: 5, Key: "test.com|6", TLS: tls.VersionName(v), Bytes: 65536, Duration: time.Duration(n) * time.Millisecond}
+			if g.longVideo {
+				long[n]++
+				r.Duration = time.Duration(6-n) * time.Second
+				r.Bytes = 32 << 20
+			}
+			return r
+		}
+		got := s.Run(context.Background())
+		if got.Status != tc.want || len(long) != tc.loads || long[4] != 0 || (tc.loads == 4 && got.Winner != 5) || (tc.want == "incomplete" && got.Winner != 0) {
+			t.Fatalf("%+v -> %s %d calls %v", tc, got.Status, got.Winner, long)
+		}
+	}
+}

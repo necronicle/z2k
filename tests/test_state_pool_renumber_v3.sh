@@ -80,13 +80,11 @@ cp "$STATE" "$TMP/once"
 _z2k_migrate_pool_renumber_v3
 if cmp -s "$TMP/once" "$STATE"; then ok "повторный прогон под отметкой ничего не меняет"; else no "повторный прогон под отметкой ничего не меняет"; fi
 
-# v3 выдаёт номера до вставки первой стратегии в v7.
+# Таблицы обязаны соответствовать пулам: максимум нового номера = размер пула.
 for p in rkn:57 yt:41 gv:39; do
     k=${p%%:*}; want=${p#*:}
     got=$(grep "key=${k}_tcp" "$ROOT/strats_new2.txt" | grep -o ':strategy=[0-9]*' | sed 's/.*=//' | sort -n | tail -1)
-    current=$want
-    [ "$k" = rkn ] || current=$((want + 1))
-    [ "$got" = "$current" ] && ok "в пуле $k $current плеч" || no "в пуле $k $current плеч (got $got)"
+    [ "$got" = "$want" ] && ok "в пуле $k $want плеч" || no "в пуле $k $want плеч (got $got)"
     mx=$(awk "/^_z2k_migrate_pool_renumber_v3/,/^}/" "$ROOT/files/S99zapret2.new" | grep -o "local ${k}_map='[^']*'" | tr ',' '\n' | sed -n 's/.*=\([0-9]*\)$/\1/p' | sort -n | tail -1)
     [ "$mx" = "$want" ] && ok "таблица $k ведёт в 1..$want" || no "таблица $k ведёт в 1..$want (max $mx)"
 done

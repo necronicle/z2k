@@ -62,7 +62,7 @@ func serverReplyConfigured(path string) bool {
 	if err != nil {
 		return false
 	}
-	enabled, youtube, mode := "1", "1", "preflight"
+	enabled, youtube, mode := "0", "1", "ws"
 	for _, line := range strings.Split(string(b), "\n") {
 		key, value, ok := strings.Cut(line, "=")
 		if !ok {
@@ -70,11 +70,11 @@ func serverReplyConfigured(path string) bool {
 		}
 		value = strings.Trim(strings.TrimSpace(value), "\"'")
 		switch key {
-		case "Z2K_GV_SERVER_REPLY2":
+		case "Z2K_YOUTUBE_VIDEO_ENABLED":
 			enabled = value
 		case "Z2K_CATEGORY_YOUTUBE":
 			youtube = value
-		case "Z2K_YOUTUBE_VIDEO_MODE":
+		case "Z2K_YOUTUBE_VIDEO_METHOD":
 			mode = value
 		}
 	}

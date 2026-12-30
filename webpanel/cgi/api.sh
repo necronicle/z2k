@@ -288,7 +288,7 @@ case "$method $path" in
             IFS= read -r enabled
         } <<EOF_FLAGS
 $(read_flags "$CONFIG_FILE" '\n' DISABLE_CUSTOM=1 Z2K_CATEGORY_YOUTUBE=1 Z2K_CATEGORY_RKN=1 \
-    Z2K_CATEGORY_DISCORD_VOICE=1 Z2K_GV_SERVER_REPLY2=1 Z2K_YOUTUBE_VIDEO_MODE=preflight Z2K_YT_QUIC_OFF=0 Z2K_QUIC_OFF=0 \
+    Z2K_CATEGORY_DISCORD_VOICE=1 Z2K_YOUTUBE_VIDEO_ENABLED=0 Z2K_YOUTUBE_VIDEO_METHOD=ws Z2K_YT_QUIC_OFF=0 Z2K_QUIC_OFF=0 \
     Z2K_DYNAMIC_TTL=1 Z2K_AUTO_UPDATE_ENABLED=1 Z2K_MEDIA_NIGHTLY=1 Z2K_AU_HOUR=02 \
     Z2K_AUTOHOSTLIST=0 GAME_WARP_ENABLED=0 ENABLED=1)
 EOF_FLAGS
@@ -313,8 +313,8 @@ EOF_FLAGS
         printf ',"category_youtube":'; json_string "$category_youtube"
         printf ',"category_rkn":'; json_string "$category_rkn"
         printf ',"category_discord_voice":'; json_string "$category_discord_voice"
-        printf ',"gv_preflight":'; json_string "${gv_preflight:-1}"
-        case "$youtube_ws_mode" in ws-disorder|ws-disorder2|ws-fake) ;; *) youtube_ws_mode=preflight ;; esac
+        printf ',"gv_preflight":'; json_string "${gv_preflight:-0}"
+        case "$youtube_ws_mode" in preflight) ;; *) youtube_ws_mode=ws ;; esac
         printf ',"youtube_ws_mode":'; json_string "$youtube_ws_mode"
         printf ',"yt_quic_off":'; json_string "${yt_quic_off:-0}"
         printf ',"quic_off":'; json_string "${quic_off:-0}"
@@ -360,7 +360,8 @@ EOF_FLAGS
         body=$(read_body)
         val=$(form_value "$body" "value")
         case "$val" in
-            preflight|ws-disorder|ws-disorder2|ws-fake) ;;
+            preflight|ws) ;;
+            ws-disorder|ws-disorder2|ws-fake) val=ws ;; # Уже открытая вкладка старой панели
             *) json_fail "400 Bad Request" "Неизвестный режим видео YouTube" ;;
         esac
         job_id=$(svc_action_async "Меняю режим видео YouTube" "set_youtube_ws_mode $val")
@@ -1573,7 +1574,8 @@ EOF_FLAGS
                 $1==p[1] && $3>0 && p[3]>0 {
                     n=p[3]+0; k=n<4?n:4
                     step=p[6]+0
-                    if (p[4]=="apply") step=n+2*k
+                    rounds=($1=="video" || $1=="video-v6") ? 3 : 2
+                    if (p[4]=="apply") step=n+rounds*k
                     else if (p[4]+0>0) step=n+(p[4]-0.5)*k
                     done=$2+step
                     printf ",\"percent\":%d",100*done/$3

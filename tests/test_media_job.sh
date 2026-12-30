@@ -92,6 +92,8 @@ touch "$Z2K_MEDIA_ROOT/seed" "$Z2K_MEDIA_ROOT/retry"
 printf 'rkn_tcp\tinstagram.com|4\t1\t100\tfrozen\n' > "$STATE_FILE"
 sh files/z2k-media-test.sh auto
 awk 'NF!=4 || $2>= $3 || (NR>1 && $2<=last) {bad=1} {last=$2} END {exit bad || NR!=12}' "$Z2K_MEDIA_ROOT/plan"
+# One TCP video finalist needs a continuous load in addition to the two repeats.
+awk '$1=="video"{off=$2;next} off {exit $2-off!=5}' "$Z2K_MEDIA_ROOT/plan"
 grep -Fq 'preview applied 1' "$Z2K_MEDIA_ROOT/result"
 grep -Fq 'site applied 2' "$Z2K_MEDIA_ROOT/result"
 grep -q '^site confirmed .* previous 1$' "$Z2K_MEDIA_ROOT/result"

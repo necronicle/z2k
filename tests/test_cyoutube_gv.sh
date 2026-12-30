@@ -16,7 +16,7 @@ printf 'youtube.com\ngooglevideo.com\n' > "$EXTRA/UDP/YT/List.txt"
 . "$ROOT/lib/utils.sh" 2>/dev/null
 # shellcheck disable=SC1091
 . "$ROOT/lib/config_official.sh"
-printf 'ENABLED=1\nZ2K_GV_SERVER_REPLY2=1\nZ2K_YOUTUBE_VIDEO_MODE=ws-disorder\nZ2K_REFACTOR_PHASE3=0\n' > "$ZAPRET2_DIR/config"
+printf 'ENABLED=1\nZ2K_YOUTUBE_VIDEO_ENABLED=1\nZ2K_YOUTUBE_VIDEO_METHOD=ws\nZ2K_REFACTOR_PHASE3=0\n' > "$ZAPRET2_DIR/config"
 create_official_config "$ZAPRET2_DIR/config" > "$TMP/generate.log" 2>&1
 # Inspect actual generated profiles and apply domain suffix rules in order.
 cat > "$TMP/check_profiles.py" <<'PY'
@@ -41,7 +41,7 @@ for host in ['rr1---sn-test.c.youtube.com','rr17.sn-test.c.youtube.com','c.youtu
     p=tcp[0];video=host.endswith('.googlevideo.com')
     assert any(('--name=GooglevideoWS' if video else 'key=yt_tcp') in t for t in p),(host,p)
     assert any('z2k_ws_window:' in t for t in p)==video,host
-    if video: assert not any('circular' in t for t in p)
+    if video: assert sum('circular:' in t and 'key=gv_tcp:' in t for t in p)==1
 assert not any(any(t.startswith('--ipset=') for t in p) for p in profiles if '--name=GooglevideoWS' in p)
 udp=[p for p in profiles if '--filter-udp=443' in p]
 assert any(matches(p,'rr1---sn-test.c.youtube.com') and any('key=quic' in t for t in p) for p in udp),udp

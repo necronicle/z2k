@@ -77,7 +77,7 @@ fi
 NAT_FN=$(awk '/^z2k_udp_masquerade_fix_start\(\)/{p=1} p{print} p&&/^}/{exit}' "$S99")
 if [ -n "$NAT_FN" ]; then
     nat_rules() {
-        NFQWS2_OPT="$1" Z2K_GV_SERVER_REPLY2="$2" sh -c '
+        NFQWS2_OPT="$1" Z2K_YOUTUBE_VIDEO_ENABLED="$2" sh -c '
             z2k_fw_is_iptables() { return 0; }
             exists() { return 0; }
             get_wan_ifaces4() { printf "ppp0"; }
@@ -128,7 +128,7 @@ if [ -n "$TGFN" ]; then
         ' "$1"
     }
     run_toggle 0 0 && _rc=0 || _rc=1
-    [ "$_rc" = 0 ] && [ "$(tr '\n' ' ' < "$CALLS")" = "flag:Z2K_GV_SERVER_REPLY2=0 regen restart " ] \
+    [ "$_rc" = 0 ] && [ "$(tr '\n' ' ' < "$CALLS")" = "flag:Z2K_YOUTUBE_VIDEO_ENABLED=0 regen restart " ] \
         && ok "тумблер: флаг, пересборка, перезапуск по порядку" \
         || bad "тумблер: rc=$_rc, вызовы: $(tr '\n' ' ' < "$CALLS")"
     : > "$CALLS"
@@ -189,7 +189,8 @@ gen() { # $1 - тег, $2 - строка конфига, $3 - наличие lua
 STEPS=$(z2k_steps_for lib/config_official.sh)
 has "regen-config" "$STEPS" && ok "generator update schedules regen-config" \
     || bad "generator update omitted regen-config"
-REGEN=$(gen task129 'Z2K_GV_SERVER_REPLY2=1
+REGEN=$(gen task129 'Z2K_YOUTUBE_VIDEO_ENABLED=1
+Z2K_YOUTUBE_VIDEO_METHOD=preflight
 NFQWS2_OPT="--filter-tcp=443 --lua-desync=z2k_preflight:pos=none:pieces=6:open=2:openwin=32:keepts:sni=www.google.com:timeout=4:v6"' 1 1) \
     || bad "old step regeneration failed"
 has "z2k_preflight:pos=none:pieces=1:keepts:sni=www.google.com:timeout=4:v6" "$REGEN" \
@@ -197,7 +198,9 @@ has "z2k_preflight:pos=none:pieces=1:keepts:sni=www.google.com:timeout=4:v6" "$R
 has "pieces=6:open=2:openwin=32" "$REGEN" \
     && bad "regeneration retained old step" || ok "regeneration removed old step"
 
-OPT_ON=$(gen on "Z2K_GV_SERVER_REPLY2=1" 1)
+PREFLIGHT_CONF='Z2K_YOUTUBE_VIDEO_ENABLED=1
+Z2K_YOUTUBE_VIDEO_METHOD=preflight'
+OPT_ON=$(gen on "$PREFLIGHT_CONF" 1)
 GV_LINE=$(printf '%s\n' "$OPT_ON" \
     | awk -f "$ROOT/tests/lib/nfqws2_flatten.awk" | grep -F 'key=gv_tcp' | head -1)
 YT_LINE=$(printf '%s\n' "$OPT_ON" | awk -f "$ROOT/tests/lib/nfqws2_flatten.awk" \
@@ -257,10 +260,11 @@ if [ -n "$IPSET_N" ]; then
 else
     bad "нет профиля googlevideo по адресам из ответов DNS"
 fi
-has "--ipset=$Z2K_GVSUB_IPS" "$(gen nosub "Z2K_GV_SUBST=0" 1)" \
+has "--ipset=$Z2K_GVSUB_IPS" "$(gen nosub "$PREFLIGHT_CONF
+Z2K_GV_SUBST=0" 1)" \
     && ok "старый ключ не отключает профиль preflight" \
     || bad "старый ключ отключил нужный профиль"
-has "--ipset=$Z2K_GVSUB_IPS" "$(gen nostep "Z2K_GV_SERVER_REPLY2=0" 1)" \
+has "--ipset=$Z2K_GVSUB_IPS" "$(gen nostep "Z2K_YOUTUBE_VIDEO_ENABLED=0" 1)" \
     && bad "шаг выключен, а профиль по адресам остался" \
     || ok "без шага профиля по адресам нет"
 
@@ -273,40 +277,36 @@ for _p in "yt_tcp:$YT_LINE" "rkn_tcp:$RKN_LINE" "quic:$QUIC_LINE"; do
 done
 
 # --- 5. Выключатель и отсутствующий файл ------------------------------------
-# Умолчание этой версии — включено: без ключа шаг в конфиге есть.
 OPT_ABSENT=$(gen absent "" 1)
 has "z2k_preflight" "$OPT_ABSENT" \
-    && ok "без ключа шаг есть: по умолчанию включено" \
-    || bad "без ключа шага нет (умолчание должно быть включено)"
-OPT_OFF=$(gen off "Z2K_GV_SERVER_REPLY2=0" 1)
+    && bad "без ключей проба включилась" \
+    || ok "без ключей проба выключена"
+OPT_OFF=$(gen off "Z2K_YOUTUBE_VIDEO_ENABLED=0" 1)
 has "z2k_preflight" "$OPT_OFF" \
-    && bad "Z2K_GV_SERVER_REPLY2=0 не убрал шаг из конфига" \
-    || ok "Z2K_GV_SERVER_REPLY2=0 убирает шаг из конфига"
-# Генератор p-87.31 читает только текущий ключ; миграция выполняется при регенерации.
-OPT_OLD0=$(gen old0 "Z2K_GV_PREFLIGHT=0" 1)
-has "z2k_preflight" "$OPT_OLD0" \
-    && ok "старый Z2K_GV_PREFLIGHT=0 не выключает: включено у всех" \
-    || bad "старый Z2K_GV_PREFLIGHT=0 всё ещё выключает шаг"
-# Owner policy 11.11.2026: renames preserve the previous explicit choice.
-# The raw generator reads the current name; full regeneration migrates aliases.
-for _old in Z2K_GV_PREFLIGHT Z2K_GV_SERVER_REPLY; do
-    REGEN=$(gen "regen-$_old" "$_old=0" 1 1) || bad "ошибка регенерации $_old"
+    && bad "Z2K_YOUTUBE_VIDEO_ENABLED=0 не убрал шаг из конфига" \
+    || ok "Z2K_YOUTUBE_VIDEO_ENABLED=0 убирает шаг из конфига"
+# При первом обновлении даже прежнее ручное включение сбрасывается.
+for _old in Z2K_GV_PREFLIGHT Z2K_GV_SERVER_REPLY Z2K_GV_SERVER_REPLY2; do
+    REGEN=$(gen "regen-$_old" "$_old=1
+Z2K_YOUTUBE_VIDEO_MODE=preflight" 1 1) || bad "ошибка регенерации $_old"
     has "--lua-desync=z2k_preflight:" "$REGEN" \
-        && bad "регенерация $_old=0 включила пробу" \
-        || ok "регенерация $_old=0 сохраняет выключение"
-    printf '%s\n' "$REGEN" | grep -Eq '^Z2K_GV_(PREFLIGHT|SERVER_REPLY)=' \
+        && bad "регенерация $_old=1 включила пробу" \
+        || ok "регенерация $_old=1 оставляет пробу выключенной"
+    printf '%s\n' "$REGEN" | grep -Eq '^Z2K_(GV_(PREFLIGHT|SERVER_REPLY2?)|YOUTUBE_VIDEO_MODE)=' \
         && bad "регенерация перенесла устаревший ключ $_old" \
         || ok "регенерация удаляет устаревшие ключи"
-    has "Z2K_GV_SERVER_REPLY2=0" "$REGEN" \
-        && ok "старый ноль перенесён в новый ключ" \
-        || bad "регенерация потеряла старый ноль"
+    has "Z2K_YOUTUBE_VIDEO_ENABLED=0" "$REGEN" && has "Z2K_YOUTUBE_VIDEO_METHOD=ws" "$REGEN" \
+        && ok "после перехода галка снята, выбран WS" \
+        || bad "ошибка перехода на новые настройки"
 done
 for _want in 0 1; do
     # Старые нули не должны перебивать новый осознанный выбор.
-    REGEN=$(gen "regen-new$_want" "Z2K_GV_SERVER_REPLY2=$_want
+    REGEN=$(gen "regen-new$_want" "Z2K_YOUTUBE_VIDEO_ENABLED=$_want
+Z2K_YOUTUBE_VIDEO_METHOD=preflight
+Z2K_GV_SERVER_REPLY2=0
 Z2K_GV_SERVER_REPLY=0
 Z2K_GV_PREFLIGHT=0" 1 1) || bad "ошибка регенерации нового ключа =$_want"
-    printf '%s\n' "$REGEN" | grep -q "^Z2K_GV_SERVER_REPLY2=$_want$" \
+    printf '%s\n' "$REGEN" | grep -q "^Z2K_YOUTUBE_VIDEO_ENABLED=$_want$" \
         && ok "новый ключ =$_want сохраняется при регенерации" \
         || bad "регенерация потеряла новый ключ =$_want"
     if [ "$_want" = 0 ]; then
@@ -320,7 +320,7 @@ Z2K_GV_PREFLIGHT=0" 1 1) || bad "ошибка регенерации новог�
     fi
 done
 
-OPT_NOFILE=$(gen nofile "Z2K_GV_SERVER_REPLY2=1" 0)
+OPT_NOFILE=$(gen nofile "$PREFLIGHT_CONF" 0)
 has "z2k_preflight" "$OPT_NOFILE" \
     && bad "шаг объявлен, хотя lua-файла на диске нет — движок упадёт в error()" \
     || ok "без lua-файла шаг в конфиг не попадает"

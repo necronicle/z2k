@@ -37,29 +37,35 @@ cp files/lua/z2k-youtube-ws.lua "$tmp/lua"
 sed -n '/^safe_read() {/,/^}/p; /^print_video_ws() {/,/^}/p' files/z2k-diag.sh |
     sed "s|/var/run/|$tmp/|g" > "$tmp/diag"
 . "$tmp/diag"
+sed -n '/^if \[ -r "\$Z\/config" \]; then$/,/^fi$/p' lib/openwrt/diag.sh |
+    sed "s|/var/run/|$tmp/|g" > "$tmp/ow-diag"
+openwrt_video() {
+    Z=$tmp sh "$tmp/ow-diag"
+}
 touch "$tmp/z2k-ws.4"
-for mode in ws-disorder ws-disorder2 ws-fake; do
-    case "$mode" in
-        ws-disorder) step=multidisorder:pos=1,midsld-1:ip_id=zero ;;
-        ws-disorder2) step=multidisorder:pos=1,sld+2,midsld+2,endhost-3:ip_id=zero ;;
-        ws-fake) step=fake:blob=0x00000000 ;;
-    esac
-    printf 'Z2K_YOUTUBE_VIDEO_MODE=%s\nNFQWS2_OPT="\n--name=GooglevideoWS --filter-tcp=443 --lua-desync=z2k_ws_window:wsize=1:scale=1 --lua-desync=%s\n"\n' "$mode" "$step" > "$tmp/config"
-    report=$(print_video_ws)
-    echo "$report" | grep -q "WS включён · $mode ·"
-    echo "$report" | grep -q 'IPv4 .*scale=1'
-    echo "$report" | grep -q 'IPv6 .*исходный масштаб'
-done
-printf 'Z2K_GV_SERVER_REPLY2=0\n' > "$tmp/config"
-print_video_ws | grep -q 'Видео YouTube выключено'
+printf 'Z2K_YOUTUBE_VIDEO_ENABLED=1\nZ2K_YOUTUBE_VIDEO_METHOD=ws\nNFQWS2_OPT="\n--name=GooglevideoWS --filter-tcp=443 --lua-desync=z2k_ws_window:wsize=1:scale=1 --in-range=-s5556 --lua-desync=circular:key=gv_tcp:nld=2 --lua-desync=fake:strategy=1\n"\n' > "$tmp/config"
+openwrt_video | grep 'WS и обычная стратегия' >/dev/null
+report=$(print_video_ws)
+echo "$report" | grep -q "WS включён · обычная стратегия"
+echo "$report" | grep -q 'IPv4 .*scale=1'
+echo "$report" | grep -q 'IPv6 .*исходный масштаб'
+printf 'Z2K_YOUTUBE_VIDEO_ENABLED=1\nZ2K_YOUTUBE_VIDEO_METHOD=ws\nNFQWS2_OPT="--name=GooglevideoWS --lua-desync=z2k_ws_retry --lua-desync=z2k_ws_window:wsize=1:scale=1 --lua-desync=fake:blob=0x00000000"\n' > "$tmp/config"
+print_video_ws | grep 'старый профиль' >/dev/null
+openwrt_video | grep 'старый профиль' >/dev/null
+printf 'Z2K_YOUTUBE_VIDEO_ENABLED=0\n' > "$tmp/config"
+print_video_ws | grep 'Видео YouTube выключено' >/dev/null
 printf 'Z2K_CATEGORY_YOUTUBE=0\n' > "$tmp/config"
-print_video_ws | grep -q 'YouTube выключен'
-printf 'NFQWS2_OPT="--lua-desync=z2k_preflight:v6"\n' > "$tmp/config"
-print_video_ws | grep -q 'Preflight включён'
-echo 'Z2K_YOUTUBE_VIDEO_MODE=ws-fake' >> "$tmp/config"
-print_video_ws | grep -q 'РАСХОЖДЕНИЕ'
+print_video_ws | grep 'YouTube выключен' >/dev/null
+printf 'Z2K_YOUTUBE_VIDEO_ENABLED=1\nZ2K_YOUTUBE_VIDEO_METHOD=preflight\nNFQWS2_OPT="--lua-desync=z2k_preflight:v6"\n' > "$tmp/config"
+print_video_ws | grep 'Preflight включён' >/dev/null
+openwrt_video | grep 'Preflight перед обычной стратегией' >/dev/null
+sed 's/^Z2K_YOUTUBE_VIDEO_METHOD=.*/Z2K_YOUTUBE_VIDEO_METHOD=ws/' "$tmp/config" > "$tmp/mismatch"
+mv "$tmp/mismatch" "$tmp/config"
+print_video_ws | grep 'РАСХОЖДЕНИЕ' >/dev/null
 echo 'NFQWS2_OPT="--name=GooglevideoWS --lua-desync=z2k_ws_window:wsize=1:scale=1 --lua-desync=fake:blob=0x00000000"' >> "$tmp/config"
-print_video_ws | grep -q 'РАСХОЖДЕНИЕ'
+print_video_ws | grep 'РАСХОЖДЕНИЕ' >/dev/null
 : > "$tmp/config"
-print_video_ws | grep -q 'РАСХОЖДЕНИЕ'
+print_video_ws | grep 'Видео YouTube выключено' >/dev/null
+echo 'Z2K_YOUTUBE_VIDEO_ENABLED=1' > "$tmp/config"
+print_video_ws | grep 'РАСХОЖДЕНИЕ' >/dev/null
 echo 'PASS: diagnostics show configured mode and per-family readiness'

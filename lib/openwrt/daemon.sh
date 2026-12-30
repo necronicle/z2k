@@ -13,6 +13,7 @@ esac
 if [ "${1:-run}" = run ]; then
     . "$Z/lib/strategies.sh" || exit 1
     ZAPRET_BASE="$Z" _z2k_migrate_pool_renumber_v7 || exit 1
+    ZAPRET_BASE="$Z" _z2k_migrate_pool_renumber_v8 || exit 1
     # Движок после смены uid пишет наблюдаемые имена. Очередь событий
     # DNS ему доступна только на чтение, её наполняет служба от root.
     unset Z2K_META_HOSTS_FILE Z2K_META_DNS_EVENTS_DIR
@@ -44,6 +45,11 @@ for name in zapret-lib zapret-antidpi zapret-auto z2k-alert z2k-quic-silence z2k
     [ ! -s "$Z/lua/$name.lua" ] || set -- "$@" "--lua-init=@$Z/lua/$name.lua"
 done
 while IFS= read -r blob; do
+    # Старый шаблон YouTube нужен только в пользовательских стратегиях.
+    case "$blob" in
+        --blob=tls_clienthello_www_google_com_2:*)
+            case "${NFQWS2_OPT:-} " in *=tls_clienthello_www_google_com_2[![:alnum:]_]*) ;; *) continue ;; esac ;;
+    esac
     set -- "$@" "$blob"
 done < "$Z/etc/nfq-blobs"
 [ -n "$NFQWS2_OPT" ] || exit 1

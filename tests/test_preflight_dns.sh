@@ -153,7 +153,8 @@ run_fw_case() (
     Z2K_GVSUB_QUEUE=210
     Z2K_GVSUB_CHAIN=Z2K_GVSUB
     Z2K_GVSUB_PID="$TMP/no.pid"
-    Z2K_GV_SERVER_REPLY2=1
+    Z2K_YOUTUBE_VIDEO_ENABLED=1
+    Z2K_YOUTUBE_VIDEO_METHOD=preflight
     NFQWS2_OPT="--ipset=/tmp/z2k-gv-ips.txt --lua-desync=z2k_preflight:v6"
     FWTYPE=iptables
     if NFQWS2_OPT="--name=GooglevideoWS " z2k_gvsub_enabled || NFQWS2_OPT="" z2k_gvsub_enabled; then

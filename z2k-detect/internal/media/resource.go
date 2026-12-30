@@ -21,9 +21,9 @@ var ErrResource = errors.New("no public control resource")
 
 // Use a public page fetched on this router. Only directly advertised URLs
 // are usable. Do not store pages, signed links, or user session data.
-func Discover(ctx context.Context, kind, family string) (string, error) {
+func Discover(ctx context.Context, kind, family string, compareVideo bool) (string, error) {
 	if kind == "video" {
-		return discoverVideo(ctx, family)
+		return discoverVideo(ctx, family, compareVideo)
 	}
 	source := map[string]string{"cdninstagram.com": "https://www.instagram.com/", "fbcdn.net": "https://www.facebook.com/instagram/"}[kind]
 	if source == "" {
@@ -49,10 +49,10 @@ func Discover(ctx context.Context, kind, family string) (string, error) {
 	if err != nil {
 		return "", ErrResource
 	}
-	return resource(page, kind)
+	return resource(page, kind, compareVideo)
 }
 
-func resource(page []byte, kind string) (string, error) {
+func resource(page []byte, kind string, compareVideo bool) (string, error) {
 	if kind == "video" {
 		loc := streamField.FindIndex(page)
 		if loc == nil {
@@ -62,7 +62,7 @@ func resource(page []byte, kind string) (string, error) {
 		if json.NewDecoder(bytes.NewReader(page[loc[1]:])).Decode(&streams) != nil {
 			return "", ErrResource
 		}
-		return streams.pick()
+		return streams.pick(compareVideo)
 	}
 	if kind != "cdninstagram.com" && kind != "fbcdn.net" {
 		return "", ErrResource

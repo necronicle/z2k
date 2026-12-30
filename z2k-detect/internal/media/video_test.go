@@ -60,7 +60,7 @@ func TestPlayerLink(t *testing.T) {
 				}
 				return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(b))}, nil
 			})
-			got, e := playerLink(context.Background(), tr)
+			got, e := playerLink(context.Background(), tr, false)
 			if calls != tt.requests || got != tt.want || (tt.want == "" && !errors.Is(e, ErrResource)) || (tt.want != "" && e != nil) {
 				t.Fatalf("unexpected result, requests=%d error=%v", calls, e)
 			}
@@ -69,8 +69,53 @@ func TestPlayerLink(t *testing.T) {
 }
 func TestInvalidVideoLinks(t *testing.T) {
 	for _, link := range []string{"https://a.googlevideo.com/videoplayback?expire=1", "https://a.googlevideo.com/videoplayback?expire=no", "https://x@a.googlevideo.com/videoplayback", "https://a.googlevideo.com:8080/videoplayback", "https://a.googlevideo.com/other", "http://a.googlevideo.com/videoplayback", "https://.googlevideo.com/videoplayback", "https://a.googlevideo.com/videoplayback#fragment"} {
-		if _, e := (videoStreams{Formats: []videoFormat{{URL: link, MimeType: "video/mp4"}}}).pick(); !errors.Is(e, ErrResource) {
+		if _, e := (videoStreams{Formats: []videoFormat{{URL: link, MimeType: "video/mp4"}}}).pick(false); !errors.Is(e, ErrResource) {
 			t.Fatal("unexpected link accepted")
 		}
+	}
+}
+
+// A paced 480p rendition delivered only 3.3 MB within the 40s trial.
+// The final comparison needs a stream with enough advertised throughput.
+func TestComparisonChoosesHigherRateVideo(t *testing.T) {
+	page := []byte(`{"streamingData":{"adaptiveFormats":[
+		{"itag":397,"mimeType":"video/mp4","averageBitrate":333100,"bitrate":636127,"url":"https://rr1.googlevideo.com/videoplayback?itag=397"},
+		{"itag":315,"mimeType":"video/webm","averageBitrate":18517889,"bitrate":26529656,"url":"https://rr1.googlevideo.com/videoplayback?itag=315"},
+		{"itag":401,"mimeType":"video/mp4","averageBitrate":8844395,"bitrate":28529656,"url":"https://rr1.googlevideo.com/videoplayback?itag=401"},
+		{"mimeType":"video/mp4","averageBitrate":30000000,"url":"https://example.org/videoplayback"},
+		{"mimeType":"audio/webm","averageBitrate":30000000,"url":"https://rr1.googlevideo.com/videoplayback?itag=251"}
+	]}}`)
+	short, err := resource(page, "video", false)
+	if err != nil || short != "https://rr1.googlevideo.com/videoplayback?itag=397" {
+		t.Errorf("changed short check: %v", err)
+	}
+	got, err := resource(page, "video", true)
+	if err != nil || got != "https://rr1.googlevideo.com/videoplayback?itag=315" {
+		t.Errorf("comparison used a low-rate or invalid resource: %v", err)
+	}
+}
+
+func TestComparisonRateFallback(t *testing.T) {
+	const low = "https://rr1.googlevideo.com/videoplayback?itag=397"
+	const high = "https://rr1.googlevideo.com/videoplayback?itag=315"
+	for _, tc := range []struct {
+		name             string
+		bitrate, average int64
+		want             string
+	}{
+		{"missing rates", 0, 0, low},
+		{"fallback", 8000000, 0, high},
+		{"tie", 8000000, 8000000, low},
+		{"invalid", -1, 0, low},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			streams := videoStreams{AdaptiveFormats: []videoFormat{
+				{URL: high, MimeType: "video/webm", Bitrate: tc.bitrate},
+				{URL: low, MimeType: "video/mp4", Itag: 397, AverageBitrate: tc.average},
+			}}
+			if got, err := streams.pick(true); err != nil || got != tc.want {
+				t.Errorf("got %q, %v, want %q", got, err, tc.want)
+			}
+		})
 	}
 }

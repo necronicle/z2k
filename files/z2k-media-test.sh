@@ -444,13 +444,14 @@ walk_targets() {
         fi
     fi
 }
-# Same itinerary for planning and execution. Reserve two rounds of up to
-# four finalists and one ordinary-connection check per group.
+# One sweep, two repeats, a series of ranges for TCP video finalists
+# and one ordinary-connection check. At most four finalists per group.
 walk_targets 1 | awk -v start="$started" '
     NR==FNR {pool[$1]=$2; next}
     pool[$2]>0 {
         n=pool[$2]; names[++i]=$1; offset[i]=sum+0
-        sum+=n+2*(n<4?n:4)+1
+        rounds=($1=="video" || $1=="video-v6") ? 3 : 2
+        sum+=n+rounds*(n<4?n:4)+1
     }
     END {for(j=1;j<=i;j++) print names[j],offset[j],sum,start}
 ' "$dir/pools" - > "$dir/plan"

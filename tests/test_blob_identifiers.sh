@@ -175,8 +175,40 @@ fi
 #
 # Стоимость такого груза не в обходе, а в памяти роутера и в трафике каждого
 # обновления, и заметить его можно только этой проверкой.
+# После снятия старой № 1 разрешена регистрация только по ссылке
+# из активного профиля. Исполняем оба блока на реальном имени файла.
+custom_blob() (
+    ZAPRET_BASE=$ROOT
+    NFQWS2_OPT=$1
+    NFQWS2_OPT_BASE=""
+    export ZAPRET_BASE NFQWS2_OPT NFQWS2_OPT_BASE
+    {
+        sed -n '/^TLS_GOOGLE2_BLOB=/,/^TLS_STUN_BLOB=/p' "$INIT"
+        echo 'printf "%s" "$NFQWS2_OPT_BASE"'
+    } | sh
+)
+custom_blob_ow() (
+    NFQWS2_OPT=$1
+    export NFQWS2_OPT
+    {
+        sed -n '/^while IFS= read -r blob; do/,/^done < .*nfq-blobs/p' "$ROOT/lib/openwrt/daemon.sh" |
+            sed '/^done </d'
+        echo "done <<'BLOBS'"
+        printf '%s\n' "--blob=$_legacy:@$ROOT/files/fake/$_legacy.bin"
+        echo 'BLOBS'
+        echo 'printf "%s" "$*"'
+    } | sh
+)
+_legacy=tls_clienthello_www_google_com_2
+for _probe in custom_blob custom_blob_ow; do
+    assert_eq "$_probe без ссылки" "" "$("$_probe" "--lua-desync=fake:blob=rdp:strategy=1")"
+    assert_eq "$_probe с похожим именем" "" "$("$_probe" "--lua-desync=fake:blob=${_legacy}0:strategy=1")"
+    assert_eq "$_probe по ссылке из своей стратегии" "--blob=$_legacy:@$ROOT/files/fake/$_legacy.bin" \
+        "$("$_probe" "--lua-desync=multisplit:seqovl_pattern=$_legacy:strategy=1" | sed 's/^ *//')"
+done
 _unused=""
 for _b in $_reg; do
+    [ "$_b" != "$_legacy" ] || continue
     printf '%s\n' "$_ref" | grep -qx "$_b" || _unused="$_unused $_b"
 done
 if [ -z "$_unused" ]; then

@@ -310,7 +310,8 @@ Z2K_DYNAMIC_TTL=  ""
 Z2K_AU_HOUR='27'
 Z2K_QUIC_OFF=1
 Z2K_YT_QUIC_OFF=1
-Z2K_GV_SERVER_REPLY2=0
+Z2K_GV_SERVER_REPLY2=1
+Z2K_YOUTUBE_VIDEO_MODE=preflight
 Z2K_AUTO_UPDATE_ENABLED=0
 GAME_WARP_ENABLED=0
 FLAGS
@@ -335,17 +336,19 @@ for val in 0 1; do
     OUT=$(cgi GET /status "" | cgi_body)
     assert_eq "nightly switch persisted $val" "$val" "$(jget "$OUT" 'd["toggles"]["media_nightly"]')"
 done
-assert_eq "Video defaults to Preflight" preflight "$(jget "$OUT" 'd["toggles"]["youtube_ws_mode"]')"
+assert_eq "Video default is WS even with an old mode" ws "$(jget "$OUT" 'd["toggles"]["youtube_ws_mode"]')"
 printf 'value=invalid' > "$SB/ws.body"
 resp=$(cgi POST /youtube/ws-mode "" "$SB/ws.body")
 assert_eq "WS rejects invalid mode" 1 "$(printf '%s' "$resp" | grep -c '400 Bad Request')"
-for val in ws-fake ws-disorder2 ws-disorder preflight; do
+for val in ws-fake ws-disorder2 ws-disorder preflight ws preflight; do
+    expected=ws
+    [ "$val" != preflight ] || expected=preflight
     printf 'value=%s' "$val" > "$SB/ws.body"
     js=$(cgi POST /youtube/ws-mode "" "$SB/ws.body" | cgi_body)
     _jid=$(jget "$js" 'd["job"]'); JOB_IDS="$JOB_IDS $_jid"
     _w=0; while [ ! -f "/tmp/z2k-job-$_jid.exit" ] && [ "$_w" -lt 10 ]; do sleep 1; _w=$((_w + 1)); done
     OUT=$(cgi GET /status "" | cgi_body)
-    assert_eq "WS mode persisted $val" "$val" "$(jget "$OUT" 'd["toggles"]["youtube_ws_mode"]')"
+    assert_eq "WS mode persisted $val" "$expected" "$(jget "$OUT" 'd["toggles"]["youtube_ws_mode"]')"
     assert_eq "WS mode does not enable disabled switch" 0 "$(jget "$OUT" 'd["toggles"]["gv_preflight"]')"
 done
 for category in youtube rkn discord_voice; do
@@ -643,8 +646,8 @@ export Z2K_MEDIA_ROOT="$SB/media"
 mkdir "$Z2K_MEDIA_ROOT"
 echo $$ > "$Z2K_MEDIA_ROOT/pid"
 start=$(( $(date +%s) - 60 ))
-printf 'site 0 100 %s\npreview 50 100 %s\n' "$start" "$start" > "$Z2K_MEDIA_ROOT/plan"
-for sample in "site 1 41 0 42 41:41" "site 1 41 1 45 41:43" "site 1 41 2 50 41:47" "site 1 41 apply:49" "preview 0 41 check:50" "preview 1 41 0 3 1:51" "preview 1 41 apply:99" "waiting-tcp16:-1"; do
+printf 'site 0 100 %s\npreview 50 100 %s\nvideo 0 100 %s\nvideo-v6 0 100 %s\n' "$start" "$start" "$start" "$start" > "$Z2K_MEDIA_ROOT/plan"
+for sample in "site 1 41 0 42 41:41" "site 1 41 1 45 41:43" "site 1 41 2 50 41:47" "site 1 41 apply:49" "preview 0 41 check:50" "preview 1 41 0 3 1:51" "preview 1 41 apply:99" "video 2 41 3 50 41:51" "video 1 41 apply:53" "video-v6 1 41 apply:53" "waiting-tcp16:-1"; do
     echo "${sample%:*}" > "$Z2K_MEDIA_ROOT/progress"
     data=$(cgi GET /diag/media "" | cgi_body)
     assert_eq "overall progress $sample" "${sample##*:}" "$(jget "$data" 'd.get("percent",-1)')"

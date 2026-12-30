@@ -1459,7 +1459,11 @@ TLS_GOOGLE_BLOB="$ZAPRET_BASE/files/fake/tls_clienthello_www_google_com.bin"
 [ -s "$TLS_GOOGLE_BLOB" ] && NFQWS2_OPT_BASE="$NFQWS2_OPT_BASE --blob=tls_clienthello_www_google_com:@$TLS_GOOGLE_BLOB"
 
 TLS_GOOGLE2_BLOB="$ZAPRET_BASE/files/fake/tls_clienthello_www_google_com_2.bin"
-[ -s "$TLS_GOOGLE2_BLOB" ] && NFQWS2_OPT_BASE="$NFQWS2_OPT_BASE --blob=tls_clienthello_www_google_com_2:@$TLS_GOOGLE2_BLOB"
+# Удалённая из штатных списков № 1 могла остаться в своих стратегиях.
+case "${NFQWS2_OPT:-} " in
+    *=tls_clienthello_www_google_com_2[![:alnum:]_]*)
+        [ -s "$TLS_GOOGLE2_BLOB" ] && NFQWS2_OPT_BASE="$NFQWS2_OPT_BASE --blob=tls_clienthello_www_google_com_2:@$TLS_GOOGLE2_BLOB" ;;
+esac
 
 TLS_STUN_BLOB="$ZAPRET_BASE/files/fake/stun.bin"
 [ -s "$TLS_STUN_BLOB" ] && NFQWS2_OPT_BASE="$NFQWS2_OPT_BASE --blob=stun:@$TLS_STUN_BLOB"
@@ -2359,6 +2363,7 @@ start_daemons()
     ensure_autocircular_files
     _z2k_migrate_pool_renumber_v6
     _z2k_migrate_pool_renumber_v7
+    _z2k_migrate_pool_renumber_v8
     _z2k_migrate_broad_udp_removal_v1 || return 1
     _z2k_cleanup_retired_role
     _z2k_migrate_rotator_sld || {
@@ -3079,7 +3084,7 @@ z2k_udp_masquerade_fix_start()
     # Таблица nat видит только новые соединения, поэтому фейки плеч в рамках уже
     # установленных соединений правило не затрагивает.
     #
-    # Условие — шаг в СОБРАННОМ конфиге, а не значение Z2K_GV_SERVER_REPLY2: флаг,
+    # Условие — шаг в СОБРАННОМ конфиге, а не значение Z2K_YOUTUBE_VIDEO_ENABLED: флаг,
     # изменённый без пересборки, снял бы правило при живом шаге.
     case "$NFQWS2_OPT" in
         *--lua-desync=z2k_preflight*)

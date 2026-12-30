@@ -22,7 +22,7 @@ const ytOrigin = "https://www.youtube.com"
 var streamField = regexp.MustCompile(`"streamingData"\s*:\s*`)
 var guestField = regexp.MustCompile(`"VISITOR_DATA"\s*:\s*("[^"]{1,1000}")`)
 
-func discoverVideo(ctx context.Context, family string) (string, error) {
+func discoverVideo(ctx context.Context, family string, compareVideo bool) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	network := "tcp4"
@@ -33,16 +33,16 @@ func discoverVideo(ctx context.Context, family string) (string, error) {
 		return (&net.Dialer{}).DialContext(c, network, addr)
 	}}
 	defer tr.CloseIdleConnections()
-	return playerLink(ctx, tr)
+	return playerLink(ctx, tr, compareVideo)
 }
 
-func playerLink(ctx context.Context, tr http.RoundTripper) (string, error) {
+func playerLink(ctx context.Context, tr http.RoundTripper, compareVideo bool) (string, error) {
 	watch, _ := http.NewRequestWithContext(ctx, "GET", ytOrigin+"/watch?v="+videoID, nil)
 	page, err := readPlayer(tr, watch, 3<<20)
 	if err != nil {
 		return "", err
 	}
-	if direct, err := resource(page, "video"); err == nil {
+	if direct, err := resource(page, "video", compareVideo); err == nil {
 		return direct, nil
 	}
 	match := guestField.FindSubmatch(page)
@@ -73,7 +73,7 @@ func playerLink(ctx context.Context, tr http.RoundTripper) (string, error) {
 	if json.Unmarshal(raw, &info) != nil || info.PlayabilityStatus.Status != "OK" || info.VideoDetails.VideoID != videoID {
 		return "", ErrResource
 	}
-	return info.StreamingData.pick()
+	return info.StreamingData.pick(compareVideo)
 }
 
 func readPlayer(tr http.RoundTripper, req *http.Request, max int64) ([]byte, error) {
@@ -110,16 +110,19 @@ func validVideoURL(u *url.URL) bool {
 }
 
 type videoFormat struct {
-	URL, MimeType string
-	Itag          int
+	URL, MimeType           string
+	Itag                    int
+	AverageBitrate, Bitrate int64
 }
 type videoStreams struct{ Formats, AdaptiveFormats []videoFormat }
 
-// Prefer 480p video-only MP4. A muxed format may redirect to a different
-// server. Every measurement in a sweep must address the same object.
-func (s videoStreams) pick() (string, error) {
+// Short checks prefer 480p MP4. Its delivery can be paced too slowly
+// for a sustained TCP comparison, so use the highest advertised rate
+// for that sweep. Keep the same object for all candidates.
+func (s videoStreams) pick(compareVideo bool) (string, error) {
 	best := ""
 	rank := 0
+	var bestRate int64
 	for _, formats := range [][]videoFormat{s.AdaptiveFormats, s.Formats} {
 		for _, f := range formats {
 			mime, _, _ := strings.Cut(f.MimeType, ";")
@@ -140,7 +143,15 @@ func (s videoStreams) pick() (string, error) {
 			if f.Itag == 397 {
 				score = 4
 			}
-			if score > rank {
+			var rate int64
+			if compareVideo {
+				rate = f.AverageBitrate
+				if rate <= 0 {
+					rate = max(f.Bitrate, 0)
+				}
+			}
+			if rate > bestRate || rate == bestRate && score > rank {
+				bestRate = rate
 				rank = score
 				best = f.URL
 			}

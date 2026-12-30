@@ -38,72 +38,79 @@ gen() { # $1 - тег, $2 - строка конфига, $3 - наличие lua
     fi
 }
 
-# p-89.32–34 always wrote the WS selector. It cannot become the new preference.
-for mode in fresh ws-disorder ws-disorder2 ws-fake invalid; do
-    setting="Z2K_YOUTUBE_WS_MODE=$mode"
+# A new install and old config formats must leave the ordinary strategy in place.
+for mode in fresh ws-disorder ws-disorder2 ws-fake preflight ws; do
+    setting="Z2K_GV_SERVER_REPLY2=1
+Z2K_YOUTUBE_WS_MODE=$mode
+Z2K_YOUTUBE_VIDEO_MODE=$mode"
     [ "$mode" != fresh ] || setting=""
-    [ "$mode" != invalid ] || setting="Z2K_YOUTUBE_VIDEO_MODE=$mode"
     opt=$(gen "old-$mode" "$setting" 1 1)
-    has 'Z2K_YOUTUBE_VIDEO_MODE=preflight' "$opt"
+    has 'Z2K_YOUTUBE_VIDEO_ENABLED=0' "$opt"
+    has 'Z2K_YOUTUBE_VIDEO_METHOD=ws' "$opt"
     absent 'Z2K_YOUTUBE_WS_MODE=' "$opt"
+    absent 'Z2K_YOUTUBE_VIDEO_MODE=' "$opt"
+    absent 'Z2K_GV_SERVER_REPLY2=' "$opt"
     absent 'GooglevideoWS' "$opt"
     absent 'z2k_restore_wscale' "$opt"
-    printf '%s\n' "$opt" | grep -q -- '--lua-desync=z2k_preflight:.*--lua-desync=circular:.*key=gv_tcp'
-    echo "[PASS] $mode -> Preflight before rotation"
+    absent 'z2k_preflight' "$opt"
+    has 'key=gv_tcp' "$opt"
+    echo "[PASS] $mode -> ordinary Googlevideo strategy, WS ready"
 done
-for mode in ws-disorder ws-disorder2 ws-fake; do
-    setting="Z2K_YOUTUBE_VIDEO_MODE=$mode"
+for mode in ws invalid; do
+    setting="Z2K_YOUTUBE_VIDEO_ENABLED=1
+Z2K_YOUTUBE_VIDEO_METHOD=$mode"
     opt=$(gen "$mode" "$setting" 1)
     line=$(printf '%s\n' "$opt" | awk -f "$ROOT/tests/lib/nfqws2_flatten.awk" | awk 'NF {print;exit}')
     has '--name=GooglevideoWS --filter-tcp=443 --hostlist-domains=googlevideo.com' "$line"
-    has '--payload=all --in-range=-s1 --lua-desync=z2k_ws_retry --lua-desync=z2k_ws_compensate --in-range=x --lua-desync=z2k_ws_window:wsize=1:scale=1 --payload=tls_client_hello' "$line"
-    absent 'circular' "$line"
+    has '--payload=all --in-range=-s1 --lua-desync=z2k_ws_compensate --in-range=x --lua-desync=z2k_ws_window:wsize=1:scale=1 ' "$line"
+    absent 'z2k_ws_retry' "$line"
     absent 'z2k_restore_wscale' "$line"
+    absent '--filter-l7=' "$line"
     has '--name=TCPWindowRecovery --filter-tcp=443 --filter-l7=tls --lua-desync=z2k_restore_wscale' "$opt"
     printf '%s\n' "$opt" | grep 'key=gv_tcp' | grep -q -- '--lua-desync=z2k_restore_wscale .*--lua-desync=circular'
-    absent 'strategy=' "$line"
+    # При известном имени нужен SYN, при первом ClientHello обычная
+    # стратегия должна выполниться сразу, без второго TLS-обработчика.
+    printf '%s\n' "$line" | grep -q -- 'z2k_ws_window:.*--in-range=-s.*--lua-desync=circular:.*key=gv_tcp:.*--payload=tls_client_hello.*:strategy=1'
     absent '--ipset=' "$line"
     absent 'googleplay' "$line"
     absent 'z2k-gv-ips' "$opt"
     absent 'z2k_preflight' "$opt"
     [ "$(printf '%s\n' "$opt" | grep -c -- '--lua-desync=z2k_ws_window:')" = 1 ]
-    case "$mode" in
-        ws-disorder2) has '--lua-desync=multidisorder:pos=1,sld+2,midsld+2,endhost-3:ip_id=zero' "$line" ;;
-        ws-fake) has '--lua-desync=fake:blob=0x00000000:tcp_seq=-10000:tcp_ack=-66000:ip_id=zero:repeats=5 --lua-desync=multidisorder:pos=1,midsld:ip_id=zero' "$line" ;;
-        *) has '--lua-desync=multidisorder:pos=1,midsld-1:ip_id=zero' "$line" ;;
-    esac
-    if [ "$mode" != ws-fake ]; then absent '--lua-desync=fake' "$line"; fi
     echo "[PASS] $mode"
 done
-off=$(gen off Z2K_GV_SERVER_REPLY2=0 1)
+off=$(gen off Z2K_YOUTUBE_VIDEO_ENABLED=0 1)
 absent 'GooglevideoWS' "$off"
 absent 'z2k_restore_wscale' "$off"
 has 'key=gv_tcp' "$off"
 absent 'z2k_preflight' "$off"
-noyt=$(gen noyt Z2K_CATEGORY_YOUTUBE=0 1)
+noyt=$(gen noyt 'Z2K_CATEGORY_YOUTUBE=0
+Z2K_YOUTUBE_VIDEO_ENABLED=1
+Z2K_YOUTUBE_VIDEO_METHOD=preflight' 1)
 absent 'GooglevideoWS' "$noyt"
 absent 'z2k_preflight' "$noyt"
 absent 'GooglevideoWS' "$(gen noytws 'Z2K_CATEGORY_YOUTUBE=0
-Z2K_YOUTUBE_VIDEO_MODE=ws-fake' 1)"
-absent 'GooglevideoWS' "$(gen nofile '' 0)"
-absent 'GooglevideoWS' "$(gen old '' old)"
+Z2K_YOUTUBE_VIDEO_ENABLED=1
+Z2K_YOUTUBE_VIDEO_METHOD=ws' 1)"
+absent 'GooglevideoWS' "$(gen nofile Z2K_YOUTUBE_VIDEO_ENABLED=1 0)"
+absent 'GooglevideoWS' "$(gen old Z2K_YOUTUBE_VIDEO_ENABLED=1 old)"
 has 'GooglevideoWS' "$(gen merged 'Z2K_REFACTOR_PHASE3=1
-Z2K_YOUTUBE_VIDEO_MODE=ws-disorder' 1)"
-regen=$(gen regen 'Z2K_GV_SERVER_REPLY2=1
-Z2K_YOUTUBE_VIDEO_MODE=ws-fake
+Z2K_YOUTUBE_VIDEO_ENABLED=1
+Z2K_YOUTUBE_VIDEO_METHOD=ws' 1)"
+regen=$(gen regen 'Z2K_YOUTUBE_VIDEO_ENABLED=1
+Z2K_YOUTUBE_VIDEO_METHOD=ws
 NFQWS2_OPT="--ipset=/tmp/z2k-gv-ips.txt --lua-desync=z2k_preflight:pos=none"' 1 1)
-has 'Z2K_YOUTUBE_VIDEO_MODE=ws-fake' "$regen"
-has '--lua-desync=fake:blob=0x00000000:' "$regen"
+has 'Z2K_YOUTUBE_VIDEO_METHOD=ws' "$regen"
+has '--lua-desync=z2k_ws_window:' "$regen"
 absent 'z2k_preflight' "$regen"
 absent 'z2k-gv-ips' "$regen"
-absent 'GooglevideoWS' "$(gen disabled Z2K_GV_SERVER_REPLY2=0 1 1)"
+absent 'GooglevideoWS' "$(gen disabled Z2K_YOUTUBE_VIDEO_ENABLED=0 1 1)"
 echo '[PASS] migration, category and fallback'
 
 # При обновлении с включённым автохостлистом валидатор p-89.32 принимал
 # восстановление окна перед фильтром за пропущенный разделитель профилей.
 both=$(gen auto 'Z2K_AUTOHOSTLIST=1
-Z2K_YOUTUBE_VIDEO_MODE=ws-disorder
-Z2K_GV_SERVER_REPLY2=1' 1 1)
+Z2K_YOUTUBE_VIDEO_METHOD=ws
+Z2K_YOUTUBE_VIDEO_ENABLED=1' 1 1)
 has '--name=GooglevideoWS ' "$both"
 detector=$(printf '%s\n' "$both" | grep -- '--hostlist-auto=')
 has '--lua-desync=z2k_restore_wscale' "$detector"
@@ -133,7 +140,7 @@ done
 for f in files/S99zapret2.new lib/openwrt/daemon.sh; do
     grep -q -- '--ipcache-hostname=1' "$ROOT/$f"
 done
-for key in z2k_ws_window z2k_ws_retry z2k_ws_compensate; do
+for key in z2k_ws_window z2k_ws_compensate z2k_restore_wscale; do
     grep -qw "$key" "$ROOT/files/z2k-config-validator.sh"
 done
 echo '[PASS] installer, startup and release'

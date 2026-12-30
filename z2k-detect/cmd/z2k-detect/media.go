@@ -48,6 +48,7 @@ func mediaCmd(ctx context.Context, args []string) {
 	defer cancel()
 	p := media.Probe{Dir: *dir}
 	t := media.Target{Kind: *kind}
+	compareVideo := *kind == "video" && *count > 0 && !*quicMode
 	switch *kind {
 	case "preview":
 		t.URL = "https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg"
@@ -62,9 +63,9 @@ func mediaCmd(ctx context.Context, args []string) {
 		t.URL = "https://i.instagram.com/api/v1/"
 		t.Pool = "rkn_tcp"
 	case "video", "cdninstagram.com", "fbcdn.net":
-		resource, err := media.Discover(ctx, *kind, *family)
+		resource, err := media.Discover(ctx, *kind, *family, compareVideo)
 		if err != nil && *count > 0 && ctx.Err() == nil {
-			resource, err = media.Discover(ctx, *kind, *family)
+			resource, err = media.Discover(ctx, *kind, *family, compareVideo)
 		}
 		if err != nil {
 			if *summary {
@@ -184,7 +185,7 @@ func mediaCmd(ctx context.Context, args []string) {
 				}
 			}
 			fmt.Fprintln(os.Stderr, "Googlevideo · обновляем ссылку на контрольный фрагмент")
-			link, e := media.Discover(ctx, "video", *family)
+			link, e := media.Discover(ctx, "video", *family, compareVideo)
 			if e != nil {
 				return media.Target{}, e
 			}
@@ -235,10 +236,13 @@ func mediaCmd(ctx context.Context, args []string) {
 		}
 		return
 	}
-	search := media.Search{Count: *count, First: *first, Current: *current, Locked: *locked, Measure: p.Measure, Budget: 32 << 20, Groups: groups}
+	search := media.Search{Count: *count, First: *first, Current: *current, Locked: *locked, Measure: p.Measure, Budget: t.SearchBudget(), Groups: groups}
 	if !*summary {
 		enc.Encode(runSearch(ctx, search, renew))
 		return
+	}
+	if t.Kind == "video" && t.Pool == "gv_tcp" {
+		go watchMediaStop(ctx, cancel, *dir)
 	}
 	path := filepath.Join(*dir, "progress")
 	seen := make(map[int]bool)
@@ -248,7 +252,9 @@ func mediaCmd(ctx context.Context, args []string) {
 		seen[a.Strategy] = true
 		text := fmt.Sprintf("%s %d %d %d %d %d\n", label, a.Strategy, *count, a.Round, len(s.Attempts), len(seen))
 		if console {
-			if a.Round > 0 {
+			if a.Round == media.VideoFinalRound {
+				fmt.Fprintf(os.Stderr, "\rВидео · длинная загрузка · стратегия №%d             ", a.Strategy)
+			} else if a.Round > 0 {
 				fmt.Fprintf(os.Stderr, "\rФиналисты · повтор %d/2 · стратегия №%d          ", a.Round, a.Strategy)
 			} else {
 				width := len(seen) * 16 / *count
@@ -266,7 +272,8 @@ func mediaCmd(ctx context.Context, args []string) {
 	if console {
 		fmt.Fprintln(os.Stderr)
 	}
-	var bytes, ms, passed, rate int
+	var bytes, passed int
+	ms, rate := winnerMetrics(result)
 	failures := map[string]int{}
 	for _, a := range result.Attempts {
 		ok := len(a.Results) > 0
@@ -285,10 +292,6 @@ func mediaCmd(ctx context.Context, args []string) {
 				}
 				failures[strings.TrimPrefix(r.Requested, "TLS ")+"/"+reason]++
 				ok = false
-			}
-			if a.Strategy == result.Winner && a.IP == result.IP && r.Error == "" && int(r.Duration.Milliseconds()) > ms {
-				ms = int(r.Duration.Milliseconds())
-				rate = r.Bytes * 1000 / 1024 / ms
 			}
 		}
 		if ok {
@@ -312,6 +315,50 @@ func mediaCmd(ctx context.Context, args []string) {
 		fmt.Print(" ", strings.Join(details, ","))
 	}
 	fmt.Println()
+}
+
+// The shell job compares short nightly checks with ms. A long winner
+// supplies only the throughput, never the baseline for a 64 KiB request.
+func winnerMetrics(result media.Selection) (ms, rate int) {
+	var streamRate int
+	for _, a := range result.Attempts {
+		if a.Strategy != result.Winner || a.IP != result.IP {
+			continue
+		}
+		for _, r := range a.Results {
+			if r.Error != "" || r.Duration <= 0 {
+				continue
+			}
+			elapsed := max(1, int(r.Duration.Milliseconds()))
+			speed := int(int64(r.Bytes) * 1000 / 1024 / int64(elapsed))
+			if a.Round == media.VideoFinalRound {
+				streamRate = speed
+			} else if elapsed > ms {
+				ms, rate = elapsed, speed
+			}
+		}
+	}
+	if streamRate > 0 {
+		rate = streamRate
+	}
+	return ms, rate
+}
+
+// A stop request should interrupt a long read, even if no data arrives.
+func watchMediaStop(ctx context.Context, cancel context.CancelFunc, dir string) {
+	ticker := time.NewTicker(500 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if _, err := os.Stat(filepath.Join(dir, "stop")); err == nil {
+				cancel()
+				return
+			}
+		}
+	}
 }
 
 // One deadline and one byte budget for all attempts, including discarded

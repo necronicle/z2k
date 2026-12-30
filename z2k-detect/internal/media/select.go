@@ -15,6 +15,18 @@ func (t Target) TLSVersions() []uint16 {
 	return []uint16{tls.VersionTLS13}
 }
 
+// Only TCP video finalists use a fourth, multi-range load. Keep the short
+// sweep budget and allow up to four streams plus a locked failure recheck.
+const VideoFinalRound = 3
+
+func (t Target) SearchBudget() int {
+	const ordinary = 32 << 20
+	if t.Kind == "video" && t.Pool == "gv_tcp" {
+		return ordinary + 5*videoStream
+	}
+	return ordinary
+}
+
 type Pair struct {
 	Strategy int
 	Targets  []Target
@@ -55,6 +67,10 @@ func (s Search) Run(ctx context.Context) Selection {
 		return out
 	}
 	preview := len(s.Groups[0]) > 0 && s.Groups[0][0].Kind == "preview" && s.Groups[0][0].Pool == "yt_tcp" && s.Groups[0][0].IP.Is4()
+	lastRound := 2
+	if len(s.Groups[0]) == 1 && s.Groups[0][0].Kind == "video" && s.Groups[0][0].Pool == "gv_tcp" {
+		lastRound = VideoFinalRound
+	}
 	seed := s.First
 	if s.Locked {
 		if s.Current < 1 || s.Current > s.Count {
@@ -68,12 +84,31 @@ func (s Search) Run(ctx context.Context) Selection {
 	missingReason := "unconfirmed"
 	unconfirmed := false
 	consecutive := 0
+	var videoBytes int
 	measure := func(p Pair, round int) (time.Duration, bool) {
 		a := Attempt{Strategy: p.Strategy, IP: p.Targets[0].IP.String(), Round: round}
+		long := round == VideoFinalRound
+		if long {
+			if budget < videoStream {
+				budget = 0
+				return 0, false
+			}
+			// A long request can be in flight for seconds. Show the actual
+			// strategy being tested, not the previous short measurement.
+			if s.Progress != nil {
+				pending := out
+				pending.Attempts = append(pending.Attempts, a)
+				s.Progress(pending)
+			}
+		}
 		var slow time.Duration
 		ok := true
 		for _, target := range p.Targets {
 			versions := target.TLSVersions()
+			if long {
+				target.longVideo = true
+				versions = []uint16{tls.VersionTLS13}
+			}
 			if len(versions) == 2 && (round+len(out.Attempts))%2 != 0 {
 				versions[0], versions[1] = versions[1], versions[0]
 			}
@@ -86,7 +121,7 @@ func (s Search) Run(ctx context.Context) Selection {
 				}
 				r := s.Measure(ctx, target, p.Strategy, v)
 				budget -= r.Bytes
-				if !(target.Kind == "video" && r.VideoUnavailable()) && (r.Error == "unconfirmed" || r.Error == "bind" || r.Error == "connect") && ctx.Err() == nil && budget > 0 {
+				if !long && !(target.Kind == "video" && r.VideoUnavailable()) && (r.Error == "unconfirmed" || r.Error == "bind" || r.Error == "connect") && ctx.Err() == nil && budget > 0 {
 					retryBytes := r.Bytes
 					r = s.Measure(ctx, target, p.Strategy, v)
 					budget -= r.Bytes
@@ -98,6 +133,14 @@ func (s Search) Run(ctx context.Context) Selection {
 					out.Winner, out.IP = 0, ""
 					out.Attempts = append(out.Attempts, a)
 					return 0, false
+				}
+				if long && r.Error == "" {
+					if r.Count != s.Count || r.Key == "" || r.Duration <= 0 || r.Bytes <= videoPart || r.Bytes > videoStream || (videoBytes > 0 && videoBytes != r.Bytes) {
+						out.Status = "unconfirmed"
+						out.Attempts = append(out.Attempts, a)
+						return 0, false
+					}
+					videoBytes = r.Bytes
 				}
 				if r.Error == "unconfirmed" {
 					consecutive++
@@ -237,13 +280,16 @@ func (s Search) Run(ctx context.Context) Selection {
 			accepted = accepted[:3]
 		}
 	}
-	for round := 1; round <= 2; round++ {
+	for round := 1; round <= lastRound; round++ {
 		for i := range accepted {
 			c := &accepted[(i+round)%len(accepted)]
 			if len(c.times) != round {
 				continue
 			}
 			duration, ok := measure(c.Pair, round)
+			if round == VideoFinalRound && unconfirmed && out.Status == "incomplete" {
+				out.Status = "unconfirmed"
+			}
 			if out.Status != "incomplete" || ctx.Err() != nil || budget <= 0 {
 				return out
 			}
@@ -261,17 +307,22 @@ func (s Search) Run(ctx context.Context) Selection {
 	var oldIP string
 	var winner Pair
 	for _, c := range accepted {
-		if len(c.times) != 3 {
+		if len(c.times) != lastRound+1 {
 			continue
 		}
-		a := c.times
-		sort.Slice(a, func(i, j int) bool { return a[i] < a[j] })
+		// For equal-size sequences of ranges, the shortest total time wins.
+		// Keep the short median for every other target.
+		score := c.times[lastRound]
+		if lastRound != VideoFinalRound {
+			sort.Slice(c.times, func(i, j int) bool { return c.times[i] < c.times[j] })
+			score = c.times[1]
+		}
 		if c.Strategy == s.Current {
-			active = a[1]
+			active = score
 			oldIP = c.Targets[0].IP.String()
 		}
-		if best == 0 || a[1] < best {
-			best = a[1]
+		if best == 0 || score < best {
+			best = score
 			winner = c.Pair
 			out.Winner = c.Strategy
 			out.IP = c.Targets[0].IP.String()
@@ -309,12 +360,12 @@ func (s Search) Run(ctx context.Context) Selection {
 		return out
 	}
 	if active > 0 {
-		// Both medians already include the initial pass and two repeats.
+		// Both strategies passed the complete comparison on this resource.
 		out.Status = "improved"
 		return out
 	}
 
-	// A missing median is not evidence of a worse strategy. Only retry a
+	// A missing measurement is not evidence of a worse strategy. Only retry a
 	// confirmed load failure, on the same resource and address as before.
 	out.Status = "incomplete"
 	for _, a := range out.Attempts {
@@ -324,6 +375,7 @@ func (s Search) Run(ctx context.Context) Selection {
 		s.Progress = nil
 		_, ok := measure(Pair{s.Current, winner.Targets}, a.Round)
 		if out.Status != "incomplete" || ctx.Err() != nil || budget <= 0 || unconfirmed {
+			out.Winner, out.IP = 0, ""
 			return out
 		}
 		if !ok && loadFailure(out.Attempts[len(out.Attempts)-1]) {

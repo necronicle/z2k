@@ -491,7 +491,7 @@ end
 
 -- luacheck: globals z2k_tls_repeat
 -- luacheck: read globals tls_mod_shim
--- У первого варианта YouTube все повторы содержат один и тот же ClientHello.
+-- Для пользовательских списков сохраняем повторы одного и того же ClientHello.
 -- Встроенный fake в нашей сборке заново выполняет rnd при каждом повторе.
 function z2k_tls_repeat(ctx, desync)
     direction_cutoff_opposite(ctx, desync)

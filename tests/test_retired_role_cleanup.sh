@@ -42,8 +42,11 @@ awk '/^start_daemons\(\)/,/^}/' "$ROOT/files/S99zapret2.new" > "$T/start.sh"
 z2k_daemon_fail_reset() { :; }
 stop_all_nfqws() { :; }
 ensure_autocircular_files() { :; }
+z2k_prepare_meta_hosts() { :; }
+z2k_prepare_media() { :; }
 _z2k_migrate_pool_renumber_v6() { :; }
 _z2k_migrate_pool_renumber_v7() { :; }
+_z2k_migrate_pool_renumber_v8() { :; }
 _z2k_migrate_broad_udp_removal_v1() { :; }
 _z2k_migrate_rotator_sld() { :; }
 _z2k_migrate_gv_named_state_v1() { :; }

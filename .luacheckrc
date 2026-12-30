@@ -15,7 +15,7 @@ globals = {
     "z2k_sni_pick", "z2k_sni_pinned", "z2k_sni_for", "z2k_sni_fake",
     "z2k_preflight", "z2k_pf_flows", "z2k_preflight_syn_timer",
     -- Отдельный профиль GooglevideoWS.
-    "z2k_ws_retry", "z2k_ws_compensate", "z2k_ws_window", "z2k_restore_wscale",
+    "z2k_ws_compensate", "z2k_ws_window", "z2k_restore_wscale",
     -- Отказ QUIC (files/lua/z2k-quic-reject.lua): десинк-функцию движок ищет
     -- по имени в _G, сборку пакета бьёт напрямую юнит-тест.
     "z2k_quic_reject", "z2k_quic_reject_packet",
