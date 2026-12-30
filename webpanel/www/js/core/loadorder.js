@@ -22,6 +22,11 @@ export function showMediaWarnings(text) {
     <p>Тест пока не подтвердил замену. Замок сохранён. Снять его можно в <a href="#/state">«Авторотации»</a>.</p>` : "";
 }
 
+// Подписка принадлежит конкретному экрану. У индикаторов и сводки
+// один снимок /status, при смене страницы отписка не нужна.
+const statusViews = new WeakMap();
+export function observeStatus(grid, render) { statusViews.set(grid, render); }
+
 export async function refreshStatus() {
   const grid = document.getElementById("status-grid");
   if (!grid) return;
@@ -62,6 +67,7 @@ export async function refreshStatus() {
     // Кнопки сервиса не прячем: когда отвалился именно CGI состояния,
     // «Перезапустить» — ровно то, что помогает. Вердикт при этом честный.
     syncServiceButtons(undefined);
+    statusViews.get(grid)?.(null);
   }
 }
 
@@ -69,17 +75,17 @@ function renderStatusGrid(s) {
   const grid = document.getElementById("status-grid");
   if (!grid) return;
   const cells = [
-    { label: "Установлен", value: s.installed ? "Да" : "Нет", kind: s.installed ? "good" : "bad" },
-    { label: "Сервис", value: fmtSvc(s.service), kind: s.service === "active" ? "good" : (s.service === "stopped" ? "warn" : "bad") },
-    { label: "Туннель ТГ", value: s.tunnel?.running ? "работает" : "остановлен", kind: s.tunnel?.running ? "good" : "warn" },
-    { label: "WARP", value: bool(s.toggles.game_warp), kind: s.toggles.game_warp === "1" ? "good" : "" },
-    { label: "Автообновление", value: bool(s.toggles.auto_update), kind: s.toggles.auto_update === "1" ? "good" : "warn" },
+    { key: "installed", label: "Установлен", value: s.installed ? "Да" : "Нет", kind: s.installed ? "good" : "bad" },
+    { key: "service", label: "Сервис", value: fmtSvc(s.service), kind: s.service === "active" ? "good" : (s.service === "stopped" ? "warn" : "bad") },
+    { key: "telegram", label: "Туннель ТГ", value: s.tunnel?.running ? "работает" : "остановлен", kind: s.tunnel?.running ? "good" : "warn" },
+    { key: "warp", label: "WARP", value: bool(s.toggles.game_warp), kind: s.toggles.game_warp === "1" ? "good" : "" },
+    { key: "auto_update", label: "Автообновление", value: bool(s.toggles.auto_update), kind: s.toggles.auto_update === "1" ? "good" : "warn" },
     // kind вычисляется, а не зашит: плитка с зашитым "" не получала ни иконки,
     // ни цвета и выглядела сломанной рядом с соседями при том же значении
     // «Вкл» (скриншот с роутера 01.09.2026). Семантика как у WARP, а не как у
     // автообновления: выключенный custom.d — законный выбор, а не тревога,
     // поэтому «выкл» остаётся нейтральным, без warn.
-    { label: "custom.d", value: bool(s.toggles.customd), kind: s.toggles.customd === "1" ? "good" : "" },
+    { key: "customd", label: "custom.d", value: bool(s.toggles.customd), kind: s.toggles.customd === "1" ? "good" : "" },
   ];
   if (s.rutracker) {
     const { mode, live, total } = s.rutracker;
@@ -98,14 +104,15 @@ function renderStatusGrid(s) {
     const count = Number.isInteger(total) && Number.isInteger(live)
       ? " · " + (mode === "proxy" ? "" : "прокси ") + live + "/" + total
       : "";
-    cells.push({ label: "RuTracker", value: route + count, kind, row: "status-rt" });
+    cells.push({ key: "rutracker", label: "RuTracker", value: route + count, kind, row: "status-rt" });
   }
   grid.innerHTML = cells.map(c => {
     const icon = statusIcon(c.kind);
     const classes = ["status-cell", c.kind, c.row].filter(Boolean).join(" ");
-    return `<div class="${classes}"><div class="label">${c.label}</div><div class="value">${icon ? `<span class="status-ico">${icon}</span>` : ""}${escapeHtml(c.value)}</div></div>`;
+    return `<div class="${classes}" data-signal="${c.key}"><div class="label">${c.label}</div><div class="value">${icon ? `<span class="status-ico">${icon}</span>` : ""}${escapeHtml(c.value)}</div></div>`;
   }).join("");
   syncServiceButtons(s.service);
+  statusViews.get(grid)?.(s);
 }
 
 // Скрываем / показываем service-кнопки по реальному состоянию:

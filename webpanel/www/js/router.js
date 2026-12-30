@@ -1,4 +1,3 @@
-import { closeNavMore } from "./chrome.js";
 import { $app, $nav } from "./core/dom.js";
 import { renderCredits, renderStrategies } from "./pages/credits.js";
 import { renderDashboard } from "./pages/dashboard.js";
@@ -33,11 +32,9 @@ const routes = {
   credits: renderCredits,
 };
 
-// Active route highlight для всех `<a>` в #nav (primary + overflow).
-// Highlight «...» кнопки делается через CSS :has() — не нужен JS sync.
 // Page title — per-route, формат "PageName · Z2K" (GitHub/Linear style).
 const ROUTE_TITLES = {
-  dashboard:       "Дашборд",
+  dashboard:       "Обзор",
   toggles:         "Режимы",
   warp:            "WARP",
   // Обе подвкладки «Исключений» — один раздел, значит и один заголовок.
@@ -84,7 +81,6 @@ export function navigate() {
   document.body.setAttribute("data-page", name);
   const pageTitle = ROUTE_TITLES[name] || "antiDPI для Keenetic";
   document.title = `${pageTitle} · Z2K`;
-  closeNavMore();
   document.querySelectorAll(".modal-backdrop:not([data-job-id])").forEach(el => {
     const cancelBtn = el.querySelector("#confirm-cancel, #typed-cancel");
     if (cancelBtn) cancelBtn.click();
@@ -95,4 +91,8 @@ export function navigate() {
   routes[name]();
 }
 
-window.addEventListener("hashchange", navigate);
+// Анимация может отложить отрисовку и отменить устаревший переход
+// при быстром возврате назад. Маршрут всегда определяется адресом.
+let transition = draw => draw();
+export function setPageTransition(fn) { transition = fn; }
+window.addEventListener("hashchange", () => transition(navigate));

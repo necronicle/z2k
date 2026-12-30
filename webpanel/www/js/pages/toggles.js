@@ -519,13 +519,13 @@ export async function renderToggles() {
       openJobModal(title, resp.job, {
         onDone: async () => {
           await pollTgState();
-          if (onTogglesPage()) renderToggles();
+          if (onTogglesPage()) loadTogglesState();
         },
       });
     } else {
       toast(title + " — готово");
       await pollTgState();
-      if (onTogglesPage()) renderToggles();
+      if (onTogglesPage()) loadTogglesState();
       else restoreBtns();
     }
   }

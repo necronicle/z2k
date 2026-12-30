@@ -2,7 +2,8 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
 <title>Z2K — antiDPI для Keenetic</title>
 <script>
   /* No-FOUC theme bootstrap — runs before style.css загружается.
@@ -18,57 +19,17 @@
     } catch (e) { /* localStorage disabled — остаёмся на dark default */ }
   })();
 </script>
-<!-- ВЕБ-ШРИФТЫ НЕ ПОДКЛЮЧАЕМ ИЗВНЕ. НАМЕРЕННО, НЕ ЗАБЫЛИ.
-     Здесь стояли preconnect на fonts.googleapis.com/fonts.gstatic.com и
-     блокирующий <link rel=stylesheet> на Google Fonts. Браузер не рисует
-     НИЧЕГО, пока кросс-доменная таблица стилей не разрешится, а display=swap
-     от этого не спасает: он про второй хоп (сам woff2), а не про первый.
-     Панель живёт на роутере, который стоит ради обхода блокировок, и её
-     открывают ровно тогда, когда с сетью плохо: тихий дроп — это белый экран
-     на десятки секунд у страницы, лежащей в двух метрах. Оба хоста, к слову,
-     есть в наших же списках на обход.
-     Сама Fira никуда не делась — она отгружается вместе с панелью и
-     объявлена через @font-face в style.css (webpanel/www/fonts/). -->
+<!-- Шрифты и анимации поставляются с панелью. Загрузка не зависит от CDN. -->
 <link rel="stylesheet" href="style.css?v=p-89.36">
 <link rel="icon" href="favicon.svg?v=p-89.36" type="image/svg+xml" sizes="any">
 <link rel="mask-icon" href="favicon.svg?v=p-89.36" color="#1AC3B4">
 </head>
 <body>
-<div class="winter-sky" aria-hidden="true"></div>
-<header class="topbar">
-  <svg class="winter-lights" width="100%" height="48" aria-hidden="true">
-    <defs>
-      <radialGradient id="light-halo">
-        <stop stop-color="#ffda89" stop-opacity=".6"/>
-        <stop offset=".48" stop-color="#ffca76" stop-opacity=".12"/>
-        <stop offset="1" stop-color="#ffb34e" stop-opacity="0"/>
-      </radialGradient>
-      <g id="winter-bulb">
-        <circle r="12" fill="url(#light-halo)"/>
-        <circle r="2.3" fill="#fff2c4"/>
-      </g>
-      <g id="winter-star">
-        <circle r="17" fill="url(#light-halo)"/>
-        <path fill="#ffedae" d="M0-9Q1-1 7 0Q1 1 0 9Q-1 1-7 0Q-1-1 0-9Z"/>
-      </g>
-      <pattern id="strand" width="240" height="48" patternUnits="userSpaceOnUse">
-        <path d="M0 0Q120 38 240 0M62 14v14m120-14v8" fill="none" stroke="#c79f61" stroke-opacity=".65"/>
-        <g class="bulbs">
-          <use href="#winter-bulb" x="24" y="7"/>
-          <use href="#winter-star" x="62" y="30"/>
-          <use href="#winter-bulb" x="144" y="18"/>
-          <use href="#winter-bulb" x="218" y="6"/>
-        </g>
-        <g class="bulbs">
-          <use href="#winter-bulb" x="96" y="18"/>
-          <use href="#winter-bulb" x="182" y="23"/>
-        </g>
-      </pattern>
-    </defs>
-    <rect width="100%" height="48" fill="url(#strand)"/>
-  </svg>
+<a class="to-content" href="#app">К содержанию</a>
+<header id="mast">
+ <div class="rail line-top">
   <a href="#/dashboard" class="brand" aria-label="z2k — antiDPI для Keenetic">
-    <svg viewBox="100 20 460 110" width="200" height="48" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <svg viewBox="157 27 287 96" width="115" height="39" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
       <!-- mark (фирменный квадрат с Z-маршрутом) -->
       <g transform="translate(157, 27)">
         <rect width="96" height="96" rx="22" fill="#1AC3B4"/>
@@ -96,7 +57,7 @@
         <polygon points="14,21 14,35 46,56 46,42"/>
       </g>
       <!-- tagline — text-muted -->
-      <text x="278" y="112" class="brand-tagline" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" font-weight="500" letter-spacing="2.6">ANTIDPI · KEENETIC</text>
+
       <g class="winter-logo">
         <path fill="#f4fcff" stroke="#bdddea" stroke-width="1.5" d="M274 41q0-9 9-8t17-2q12-3 16 4t8 2v7q-2 5-6 0-7-4-17 0t-19-1q-6 6-8-2M340 41q-3-8 8-7t14-2q15-2 18 6t-14 4q-9-2-14 3t-12-4"/>
         <g id="winter-hat" transform="translate(0 11) rotate(-12 197 31)">
@@ -115,97 +76,54 @@
       </g>
     </svg>
   </a>
-  <button class="menu-toggle" id="menu-toggle" type="button" aria-label="Открыть меню" aria-expanded="false" aria-controls="nav">
-    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
-  </button>
-  <nav id="nav" aria-label="Основная навигация">
-    <div class="nav-drawer-header">
-      <span class="nav-drawer-title">Меню</span>
-      <button class="nav-drawer-close" id="nav-drawer-close" type="button" aria-label="Закрыть меню">
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-      </button>
-    </div>
-    <a href="#/dashboard" data-route="dashboard">
-      <svg class="nav-ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9"/><rect x="14" y="3" width="7" height="5"/><rect x="14" y="12" width="7" height="9"/><rect x="3" y="16" width="7" height="5"/></svg>
-      <span class="nav-label">Дашборд</span>
-    </a>
-    <a href="#/toggles" data-route="toggles">
-      <svg class="nav-ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
-      <span class="nav-label">Режимы</span>
-    </a>
-    <a href="#/state" data-route="strategies">
-      <svg class="nav-ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h6"/></svg>
-      <span class="nav-label">Стратегии</span>
-    </a>
-    <a href="#/warp" data-route="warp">
-      <svg class="nav-ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>
-      <span class="nav-label">WARP</span>
-    </a>
-    <!-- Один пункт, две подвкладки внутри. href ведёт на «Домены»: это тот же
-         адрес, что был у прежней страницы Whitelist, поэтому старые закладки
-         открывают ровно своё содержимое. Подсветку пункта на обоих адресах
-         обеспечивает data-route (см. NAV_OF_ROUTE в app.js). -->
-    <a href="#/whitelist" data-route="exclude">
-      <svg class="nav-ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="4.9" y1="4.9" x2="19.1" y2="19.1"/></svg>
-      <span class="nav-label">Исключения</span>
-    </a>
-    <a href="#/extra-domains" data-route="extra-domains">
-      <svg class="nav-ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/><circle cx="12" cy="12" r="10"/></svg>
-      <span class="nav-label">Доп. домены</span>
-    </a>
-    <a href="#/diag" data-route="diag">
-      <svg class="nav-ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
-      <span class="nav-label">Диагностика</span>
-    </a>
-    <a href="#/credits" data-route="credits" class="nav-highlight">
-      <svg class="nav-ico" viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
-      <span class="nav-label">Благодарности</span>
-    </a>
-    <!-- Ссылки наружу — подвалом меню, а не карточкой на дашборде: они нужны с
-         любой страницы, а дашборд занят состоянием роутера (issue #59).
-         Значки рисуем свои: панель не тянет ни одного файла извне, и логотипы
-         чужих брендов ей ни к чему. Переход — только по клику человека. -->
-    <div class="nav-external">
-      <a href="https://github.com/necronicle/z2k" target="_blank" rel="noopener noreferrer">
-        <svg class="nav-ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="9" r="3"/><path d="M6 9v6"/><path d="M18 12v1a4 4 0 0 1-4 4H9"/></svg>
-        <span class="nav-label">GitHub</span>
-        <svg class="nav-out" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6"/><path d="M20 4 10 14"/><path d="M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/></svg>
-      </a>
-      <a href="https://t.me/zapret2keenetic" target="_blank" rel="noopener noreferrer">
-        <svg class="nav-ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 4 3 11l6 2 2 6 4-5 4 3z"/><path d="M9 13l7-5"/></svg>
-        <span class="nav-label">Чат в Telegram</span>
-        <svg class="nav-out" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6"/><path d="M20 4 10 14"/><path d="M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/></svg>
-      </a>
-    </div>
-    <button class="sidebar-collapse" id="sidebar-collapse" type="button" aria-label="Свернуть боковую панель">
-      <svg class="nav-ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>
-      <span class="nav-label">Свернуть</span>
-    </button>
-  </nav>
-  <div class="theme-toggle" role="group" aria-label="Тема">
-    <button id="winter-toggle" hidden type="button" aria-label="Праздничное оформление" title="Праздничное оформление">
-      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
-        <path id="ice-axis" d="M12 2v20M9 4l3 3 3-3M9 20l3-3 3 3"/>
-        <use href="#ice-axis" transform="rotate(60 12 12)"/><use href="#ice-axis" transform="rotate(120 12 12)"/>
-      </svg>
-    </button>
-    <button data-theme-btn="light" type="button" aria-label="Светлая тема" title="Светлая">
-      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
-    </button>
-    <button data-theme-btn="auto" type="button" aria-label="Системная (auto)" title="Системная">
-      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
-    </button>
-    <button data-theme-btn="dark" type="button" aria-label="Тёмная тема" title="Тёмная">
-      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
-    </button>
+  <div class="device-brand"><span class="device-host"></span>
+  <button class="release-chip" title="История версий" id="nord-version"><span></span><i data-icon="down"></i></button></div>
+  <div class="festoon" aria-hidden="true"></div>
+  <div class="site-links">
+   <a href="https://github.com/necronicle/z2k" target="_blank" rel="noopener noreferrer"><i data-icon="github"></i>GitHub</a>
+   <a href="https://t.me/zapret2keenetic" target="_blank" rel="noopener noreferrer"><i data-icon="plane"></i>Чат в Telegram</a>
   </div>
+  <button id="last-job" type="button" hidden title="Журнал последней операции" aria-label="Журнал последней операции" aria-haspopup="dialog"><i data-icon="record"></i></button>
+  <div class="theme-toggle" role="group" aria-label="Оформление">
+   <button data-theme-btn="light" type="button" title="Светлая" aria-label="Светлая тема"><i data-icon="sun"></i></button>
+   <button data-theme-btn="auto" type="button" title="Системная" aria-label="Системная тема"><i data-icon="screen"></i></button>
+   <button data-theme-btn="dark" type="button" title="Тёмная" aria-label="Тёмная тема"><i data-icon="moon"></i></button>
+  </div>
+ </div>
+ <div class="line-nav">
+ <nav id="nav" class="rail" aria-label="Разделы">
+  <a href="#/dashboard" data-route="dashboard">Обзор</a>
+  <a href="#/toggles" data-route="toggles">Режимы</a>
+  <a href="#/state" data-route="strategies">Стратегии</a>
+  <a href="#/warp" data-route="warp">WARP</a>
+  <a href="#/whitelist" data-route="exclude">Исключения</a>
+  <a href="#/extra-domains" data-route="extra-domains">Доп. домены</a>
+  <a href="#/diag" data-route="diag">Диагностика</a>
+  <a href="#/credits" data-route="credits"><i data-icon="heart"></i>Благодарности</a>
+  <span class="line-indicator" aria-hidden="true"></span>
+ </nav>
+ </div>
 </header>
-<div class="menu-backdrop" id="menu-backdrop" hidden></div>
-<main id="app"></main>
+<div id="sky" aria-hidden="true"><canvas></canvas></div>
+<main id="app" tabindex="-1"></main>
+<nav class="dock" aria-label="Основные разделы">
+ <a href="#/dashboard" data-route="dashboard"><i data-icon="grid"></i>Обзор</a>
+ <a href="#/toggles" data-route="toggles"><i data-icon="sliders"></i>Режимы</a>
+ <a href="#/state" data-route="strategies"><i data-icon="layers"></i>Стратегии</a>
+ <a href="#/credits" data-route="credits" aria-label="Благодарности"><i data-icon="heart"></i>Спасибо</a>
+ <button id="more-open" aria-controls="pages" aria-expanded="false" aria-haspopup="dialog"><i data-icon="more"></i>Ещё</button>
+ <span class="line-indicator" aria-hidden="true"></span>
+</nav>
+<dialog id="pages" aria-label="Все разделы">
+ <div class="sheet-head"><strong>Разделы</strong><button id="more-close" type="button" aria-label="Закрыть"><i data-icon="x"></i></button></div>
+ <nav class="other-pages" aria-label="Все разделы"></nav>
+ <div class="more-bottom"></div>
+</dialog>
+<aside id="activity" aria-label="Фоновые операции" hidden></aside>
+<dialog id="log-view" aria-labelledby="log-title"></dialog>
+<div class="sr-announce" id="job-announce" role="status" aria-live="polite" aria-atomic="true"></div>
 <div id="toast-stack" class="toast-stack" aria-live="polite" aria-atomic="true"></div>
-<!-- Точка входа — ES-модуль. Вся работа в js/, разложена по слоям; связность
-     мерена по AST, граф ациклический (см. шапку app.js).
-     Модуль откладывается до разбора разметки, как и прежний тег в конце body. -->
+<script src="js/nord/gsap.js"></script>
 <script type="module" src="app.js?v=p-89.36"></script>
 <!-- Браузер без модулей (старше 2018 года) молча не выполнил бы НИЧЕГО и
      показал бы пустую страницу без единого объяснения. -->

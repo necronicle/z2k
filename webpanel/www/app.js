@@ -16,12 +16,12 @@
 // Порядок разрезания задан не на глаз: связность измерена по AST (378
 // обращений в ядро против 92 между фичами), слои идут только вниз, граф
 // ациклический. Точка входа зависит от оболочки и маршрутизатора — и всё.
-import { initDrawer, initSidebar, initTheme } from "./js/chrome.js";
+import { initTheme } from "./js/chrome.js";
 import { navigate } from "./js/router.js";
+import { mountPanel } from "./js/nord/ui.js";
 
 initTheme();
-initSidebar();
-initDrawer();
 
 if (!location.hash) history.replaceState(null, "", "#/dashboard");
 navigate();
+mountPanel();

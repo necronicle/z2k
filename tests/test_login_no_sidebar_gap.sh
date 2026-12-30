@@ -8,11 +8,7 @@
 # headless-браузере: при окне 1280 центр карточки стоял на 760 вместо 640,
 # то есть ровно на половину ширины меню.
 #
-# ПОРЯДОК ПРАВИЛ ЗДЕСЬ ЗАГРУЖЕН. У `body[data-page="login"]` и
-# `body[data-sidebar="collapsed"]` одинаковая специфичность, поэтому побеждает
-# то, что ниже в файле. Если правило входа уедет выше, свёрнутое меню вернёт
-# свой отступ и дефект воскреснет только для тех, у кого меню свёрнуто, —
-# то есть выборочно и незаметно.
+# Проверка расположения карточки в браузере — tests/browser/panel-north.cjs.
 # POSIX sh (busybox ash).
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -32,20 +28,22 @@ else
     bad "экран входа не обнуляет padding-left — страница съедет вправо на ширину меню"
 fi
 
-_login_line=$(grep -n '^body\[data-page="login"\] {' "$CSS" | head -1 | cut -d: -f1)
-_coll_line=$(grep -n '^body\[data-sidebar="collapsed"\] { padding-left' "$CSS" | head -1 | cut -d: -f1)
-if [ -n "$_login_line" ] && [ -n "$_coll_line" ] && [ "$_login_line" -gt "$_coll_line" ]; then
-    ok "правило входа стоит ниже правила свёрнутого меню (специфичность равная, решает порядок)"
+# Старое значение localStorage не должно сдвигать форму.
+if grep -Eq '^body\[data-sidebar[^]]*\].*padding-left' "$CSS"; then
+    bad "состояние старого меню возвращает отступ"
 else
-    bad "правило входа стоит выше свёрнутого меню — у кого меню свёрнуто, отступ вернётся"
+    ok "нет отступа от старого сворачиваемого меню"
 fi
 
-# Меню на входе скрывается — иначе обнулять отступ было бы нельзя.
-if grep -q 'body\[data-page="login"\] #nav' "$CSS"; then
-    ok "боковое меню на экране входа скрыто"
-else
-    bad "меню на входе не скрыто, а место под него убрано — оно ляжет поверх формы"
-fi
+# В новом интерфейсе есть отдельные десктопное и мобильное меню.
+_login_hide=$(grep -F 'body[data-page="login"] :is(' "$CSS" | grep -E 'display: *none')
+for control in .line-nav .dock '#pages'; do
+    if printf '%s\n' "$_login_hide" | grep -qF "$control"; then
+        ok "на входе скрыто $control"
+    else
+        bad "на входе видно $control"
+    fi
+done
 
 echo
 echo "PASSED: $PASS"

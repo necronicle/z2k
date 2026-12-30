@@ -2,10 +2,7 @@ import { apiGet, isRefusal } from "./core/api.js";
 import { _icons, escapeHtml } from "./core/dom.js";
 import { toast } from "./core/toast.js";
 
-// Registry of currently-running jobs. Each entry survives modal close
-// (user clicks "Скрыть") and powers the bottom-right badge — click on
-// the badge re-opens the modal with the same jobId so user can check
-// progress again.
+// Опрос и блокировка действий продолжаются при свёрнутом журнале и смене страницы.
 export const _activeJobs = new Map();
 
 // Чем кончилась фоновая задача. Провал и «мы не знаем, чем кончилось» —
@@ -64,31 +61,11 @@ export async function awaitPanelBack(timeoutMs = 120000) {
   }
 }
 
-// Background pollers — независимы от модалки. Запускаются при первом
-// openJobModal, продолжают работать даже если юзер закрыл модалку. На
-// done централизованно дёргают onDone, чистят registry и разлочивают UI.
-// Модалка — это просто «вью» подписанное на тик через attachers.
+// Один опрос на задачу. Журнал подключается к нему через attachers.
 const _jobPollers = new Map();
 
-function _renderJobBadges() {
-  let container = document.getElementById("job-badges");
-  if (!container) {
-    container = document.createElement("div");
-    container.id = "job-badges";
-    container.className = "job-badges";
-    document.body.appendChild(container);
-  }
-  container.innerHTML = "";
-  for (const [jobId, info] of _activeJobs) {
-    const b = document.createElement("button");
-    b.className = "job-badge";
-    b.title = "Кликни чтобы открыть лог снова";
-    b.innerHTML = `<span class="job-badge-dot"></span>${escapeHtml(info.title)}`;
-    b.addEventListener("click", () => openJobModal(info.title, jobId, info.opts));
-    container.appendChild(b);
-  }
-  _updateGlobalUILock();
-}
+let jobView;
+export function setJobView(view) { jobView = view; }
 
 // Пока есть хотя бы один active job — блокируем ВСЕ toggle switches и
 // service-кнопки. Любое новое действие порождало бы конкурентный
@@ -201,22 +178,18 @@ export function foreignJobsActive(group) {
   return false;
 }
 
-// Задача без модалки: значок в углу и фоновый опрос — то же, что остаётся от
-// модалки после «Скрыть». Для действий, которые следующее нажатие может
-// перебить: модалка поверх страницы закрывала бы ровно те контролы, которыми
-// перебивают. Лог открывается кликом по значку.
+// Журнал не закрывает управление WARP, в том числе пока идёт переключение.
 export function trackJob(title, jobId, opts = {}) {
   if (!_activeJobs.has(jobId)) {
     _activeJobs.set(jobId, { title, opts });
-    _renderJobBadges();
+    _updateGlobalUILock();
   }
-  return _startJobPoller(jobId, opts);
+  const state = _startJobPoller(jobId, opts);
+  if (jobView) jobView(title, state, jobOutcome, opts.showLog);
+  return state;
 }
 
-// Background poller для одного jobId. Живёт независимо от модалки —
-// поэтому даже если юзер кликнул «Скрыть», job дойдёт до done, UI
-// разлочится, opts.onDone сработает. Модалка просто подписывается через
-// attachers и снимает подписку на close.
+// Завершение опроса снимает блокировку и вызывает onDone даже при закрытом журнале.
 function _startJobPoller(jobId, opts) {
   const existing = _jobPollers.get(jobId);
   if (existing) return existing;
@@ -257,7 +230,7 @@ function _startJobPoller(jobId, opts) {
     if (state.timer) { clearTimeout(state.timer); state.timer = null; }
     _jobPollers.delete(jobId);
     _activeJobs.delete(jobId);
-    _renderJobBadges();  // также дёрнет _updateGlobalUILock — кнопки разлочатся
+    _updateGlobalUILock();  // Закончили опрос, можно разблокировать кнопки.
     if (typeof state.opts.onDone === "function") {
       try { state.opts.onDone(d); } catch (_) {}
     }
@@ -403,67 +376,9 @@ if (typeof document !== "undefined" && typeof document.addEventListener === "fun
   });
 }
 
+// Существующие обработчики передают название, предупреждение и onDone.
 export function openJobModal(title, jobId, opts = {}) {
-  // Если уже есть открытая модалка для этого job — не плодить вторую.
-  if (document.querySelector(`.modal-backdrop[data-job-id="${jobId}"]`)) {
-    return;
-  }
-  // Зарегистрировать job так чтобы badge отображался даже если юзер
-  // закроет модалку. Background poller начнёт жить независимо.
-  if (!_activeJobs.has(jobId)) {
-    _activeJobs.set(jobId, { title, opts });
-    _renderJobBadges();
-  }
-  const poller = _startJobPoller(jobId, opts);
-
-  const warning = opts.warning ? `<div class="modal-warning">${escapeHtml(opts.warning)}</div>` : "";
-  const backdrop = document.createElement("div");
-  backdrop.className = "modal-backdrop";
-  backdrop.dataset.jobId = jobId;
-  backdrop.innerHTML = `
-    <div class="modal">
-      <h3>${escapeHtml(title)}</h3>
-      ${warning}
-      <pre class="log" id="job-log">${escapeHtml(poller.lastLog || "Запуск…")}</pre>
-      <div class="modal-footer">
-        <button class="btn" id="job-close">Скрыть</button>
-      </div>
-    </div>
-  `;
-  document.body.appendChild(backdrop);
-  const logEl = backdrop.querySelector("#job-log");
-  const closeBtn = backdrop.querySelector("#job-close");
-  logEl.scrollTop = logEl.scrollHeight;
-
-  // Модалка — подписчик на background poller. На done меняет текст
-  // кнопки на «Готово»/«Закрыть». Если юзер закроет до done — мы
-  // снимаем подписку, poller продолжит крутиться и сам разлочит UI.
-  const onTick = (log, done, d) => {
-    logEl.textContent = log;
-    logEl.scrollTop = logEl.scrollHeight;
-    if (done) {
-      const isLockHeld = (log || "").includes("lock held by pid=");
-      if (d && d.exit === 0) {
-        closeBtn.textContent = "Готово";
-      } else if (isLockHeld) {
-        closeBtn.textContent = "ОК — обновление уже идёт";
-      } else {
-        closeBtn.textContent = "Закрыть";
-      }
-    }
-  };
-  poller.attachers.add(onTick);
-
-  // Если poller уже завершился до того как мы повторно открыли модалку
-  // через badge — мгновенно отрисуем финальное состояние.
-  if (poller.stopped && poller.lastData) {
-    onTick(poller.lastLog, true, poller.lastData);
-  }
-
-  closeBtn.addEventListener("click", () => {
-    poller.attachers.delete(onTick);
-    backdrop.remove();
-  });
+  trackJob(title, jobId, opts);
 }
 
 // Подтверждение со своими подписями кнопок. Нативный confirm() тут не

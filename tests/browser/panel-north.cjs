@@ -1,0 +1,166 @@
+// Run with the same Playwright installation as whitelist.mjs.
+// Only local files and read-only fixtures. No request goes to an actual router.
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { chromium, webkit } = require("playwright");
+
+const www = path.resolve(process.env.Z2K_PANEL_WWW || path.join(__dirname, "../../webpanel/www"));
+const address = "http://router-test.example.invalid";
+const useWebKit = process.env.Z2K_BROWSER === "webkit";
+const engines = useWebKit
+  ? webkit.launch({ executablePath: process.env.WEBKIT_EXECUTABLE_PATH })
+  : chromium.launch({ channel: "chrome" });
+
+async function scenario(browser, width, openwrt) {
+  const phone = width <= 920;
+  const page = await browser.newPage({ viewport: { width, height: 820 }, isMobile: phone, hasTouch: phone });
+  page.setDefaultTimeout(8000);
+  const issues = [];
+  const requests = [];
+  let signedIn = false,
+    available = false,
+    finished = false,
+    resolveCatalog;
+  const catalog = new Promise((resolve) => {
+    resolveCatalog = resolve;
+  });
+  page.on("pageerror", (error) => issues.push(error.message));
+  await page.route("**/*", async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (url.origin !== address || req.method() !== "GET") {
+      issues.push(req.method() + " " + req.url());
+      return route.abort();
+    }
+    if (!url.pathname.startsWith("/cgi-bin/api/")) {
+      const file = path.join(www, url.pathname === "/" ? "index.html" : url.pathname);
+      if (file === path.join(www, "index.html") && openwrt) {
+        const body = fs
+          .readFileSync(file, "utf8")
+          .replace('<html lang="ru">', '<html lang="ru" data-platform="openwrt">');
+        return route.fulfill({ contentType: "text/html", body });
+      }
+      return route.fulfill({ path: file });
+    }
+    const api = url.pathname.slice("/cgi-bin/api".length);
+    requests.push(api);
+    if (!signedIn) return route.fulfill({ status: 401, json: { needauth: true } });
+    if (api === "/status" && !available) return route.fulfill({ status: 503, body: "" });
+    if (api === "/strategy/catalog") return route.fulfill({ contentType: "text/plain", body: await catalog });
+    const data = {
+      "/status": { installed: true, service: "active", toggles: {}, tunnel: { running: true } },
+      "/tcp16": { measured: "0" },
+      "/update/status": { installed: "p-1.7", available: "p-1.7", behind: 0 },
+      "/state": {
+        entries: [
+          { key: "yt_tcp", host: "example.org|4", mode: "auto", strategy: 1 },
+          { key: "udp_misc", host: "old.example|4", mode: "frozen", strategy: 2 },
+          { key: "discord_udp", host: "nohost", mode: "auto", strategy: 1 },
+        ],
+      },
+      "/pools": { pools: { yt_tcp: 2, discord_udp: 1 } },
+      "/job": {
+        status: finished ? "done" : "running",
+        done: finished,
+        exit: finished ? 0 : null,
+        log: "Загрузка <файлов>",
+      },
+    };
+    if (!data[api]) issues.push("unexpected API " + api);
+    return route.fulfill({ json: { ok: true, ...data[api] } });
+  });
+  const at = (q) => page.locator(q);
+  const text = (q) => at(q).innerText();
+  const noOverflow = async () =>
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
+  try {
+    await page.goto(address + "/#/dashboard");
+    await at("#login-go").waitFor();
+    await page.evaluate(() => document.fonts.ready.then(() => true));
+    await page.waitForFunction(() => {
+      const box = document.querySelector(".login-box").getBoundingClientRect();
+      return Math.abs(box.left + box.width / 2 - innerWidth / 2) < 1;
+    });
+    assert.equal(await at("#nav").isVisible(), false);
+    assert.equal(await at(".dock").isVisible(), false);
+    await noOverflow();
+    signedIn = true;
+    await page.reload();
+    await at("#status-retry").waitFor();
+    assert.equal(await text("#service-label"), "Нет связи");
+    assert.equal(await at(".hero").getAttribute("data-running"), "unknown");
+    assert.equal(await at(".service-controls button:visible").count(), 3);
+    assert.ok(
+      await at(".service-controls button").evaluateAll((buttons) =>
+        buttons.every((button) => button.scrollWidth <= button.clientWidth + 1)
+      )
+    );
+    await noOverflow();
+    requests.length = 0;
+    available = true;
+    await at("#status-retry").click();
+    await at(".profile").first().waitFor();
+    assert.equal(requests.filter((x) => x === "/status").length, 1);
+    assert.deepEqual(await at(".metrics b").allTextContents(), ["1", "0"]);
+    assert.equal(await text("#service-label"), "работает");
+    assert.equal(await at("#nord-version span").textContent(), "p-1.7");
+    assert.equal(await at(".device-host").textContent(), new URL(address).hostname);
+    assert.equal(await at('.signal-row[data-service="terminal"]').count(), openwrt ? 0 : 1);
+    assert.equal(await at(".signal-row.status-rt").count(), 0);
+    if (phone) {
+      await at("#more-open").click();
+      assert.deepEqual(
+        await at("#pages .site-links a").evaluateAll((links) => links.map((a) => a.href)),
+        await at("#mast .site-links a").evaluateAll((links) => links.map((a) => a.href))
+      );
+      await at("#more-close").click();
+    }
+    await at('.profile[data-pool-ref="yt_tcp"]').click();
+    await at('[data-library="yt_tcp"][aria-expanded="true"]').waitFor();
+    resolveCatalog(
+      "yt_tcp\t--lua-desync=first:strategy=1\nyt_tcp\t--lua-desync=second:strategy=1\nyt_tcp\t--lua-desync=third:strategy=2\n"
+    );
+    await at("#library-body li").nth(1).waitFor();
+    assert.equal(await at("#library-body li").count(), 2);
+    await at("#library-body summary").first().click();
+    await at("#library-body details[open]:not([data-reveal]) pre").waitFor();
+    assert.match(await text("#library-body details[open] pre"), /first:strategy=1\n--lua-desync=second:strategy=1/);
+    await noOverflow();
+    await page.evaluate(() => sessionStorage.setItem("z2k_apply_job", JSON.stringify({ id: "1", target: "p-1.8" })));
+    await at((phone ? ".dock" : "#nav") + ' [data-route="dashboard"]').click();
+    await at("#upd-resume").click();
+    await at("#log-view[open]").waitFor();
+    await page.waitForFunction(() => document.querySelector("#full-job-log")?.textContent.includes("<файлов>"));
+    await at("#shut-log").click();
+    await at("#upd-resume").click();
+    await at("#log-view[open]").waitFor();
+    assert.equal(await at("#activity .job-pop").count(), 1);
+    finished = true;
+    await at('#log-view[data-stage="ok"]').waitFor();
+    await at("#shut-log").click();
+    assert.equal(await page.evaluate(() => sessionStorage.getItem("z2k_apply_job")), null);
+    assert.deepEqual(issues, []);
+    console.log("PASS", useWebKit ? "WebKit" : "Chrome", width, openwrt ? "OpenWrt" : "Keenetic");
+  } catch (error) {
+    console.error("Issues", issues, "GET", requests.join(" "));
+    throw error;
+  } finally {
+    resolveCatalog("");
+    await page.close();
+  }
+}
+
+(async () => {
+  const browser = await engines;
+  try {
+    await scenario(browser, 1440, false);
+    await scenario(browser, 390, true);
+    await scenario(browser, 320, false);
+  } finally {
+    await browser.close();
+  }
+})().catch((e) => {
+  console.error(e);
+  process.exitCode = 1;
+});

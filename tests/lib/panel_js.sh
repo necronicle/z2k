@@ -57,6 +57,8 @@ _tmp_out="$_out.$$"
 # initialization». Проверки при этом краснели все разом и по одной и той же
 # причине, не имеющей отношения к тому, что они охраняют.
 #
+# Декоративный слой с canvas, диалогами и анимациями тестируется в браузере.
+# В плоской модели DOM остаются сам маршрутизатор и все обработчики страниц.
 # Порядок повторяет слои разбиения: ядро, общие службы, оболочка, страницы,
 # маршрутизатор, запуск. Он же документирует направление зависимостей.
 _layers="js/core js/state-model.js js/job.js js/chrome.js js/pages js/router.js"
@@ -72,7 +74,7 @@ _layers="js/core js/state-model.js js/job.js js/chrome.js js/pages js/router.js"
 } | while IFS= read -r _f; do
         printf '\n// ===== %s =====\n' "${_f#"$_www/"}"
         cat "$_f"
-    done | sed -e '/^import .* from "[^"]*";$/d' -e 's/^export //' \
+    done | sed -e '/^import .* from "[^"]*";$/d' -e 's/^export //' -e '/^mountPanel();$/d' \
   | sed -e 's/^\(.\)/  \1/' > "$_tmp_out"
 
 # ОТСТУП В ДВА ПРОБЕЛА ВОССТАНАВЛИВАЕТСЯ НАМЕРЕННО. До разбиения весь код жил

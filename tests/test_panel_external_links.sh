@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/test_panel_external_links.sh — ссылки наружу в боковом меню (issue #59).
+# tests/test_panel_external_links.sh — ссылки наружу в шапке и мобильном меню (issue #59).
 #
 # Панель открывается на роутере без интернета: шрифты, значки и скрипты лежат на
 # нём же, наружу она не ходит НИ ОДНИМ запросом. Ссылка этого не нарушает —
@@ -11,8 +11,7 @@
 #     заметно только тому, кто кликнул);
 #   * открываются новой вкладкой и с rel=noopener — без него открытая страница
 #     получает доступ к window.opener панели;
-#   * подвал стоит ВЫШЕ кнопки свёртывания: иначе «Свернуть» перестаёт быть
-#     последней строкой, к которой привыкли;
+#   * шапка и мобильное меню показывают один и тот же набор ссылок;
 #   * ни одного внешнего файла в разметке (значки, шрифты, скрипты).
 #
 # POSIX sh.
@@ -47,32 +46,12 @@ _ext=$(grep -c 'href="https://' "$H")
 _safe=$(grep 'href="https://' "$H" | grep -c 'target="_blank" rel="noopener noreferrer"')
 eq "все внешние ссылки открываются новой вкладкой с noopener" "$_ext" "$_safe"
 
-# Подвал — внутри меню и ВЫШЕ кнопки свёртывания.
-_nav_open=$(grep -n '<nav id="nav"' "$H" | head -1 | cut -d: -f1)
-_nav_close=$(grep -n '</nav>' "$H" | head -1 | cut -d: -f1)
-_ext_ln=$(grep -n 'class="nav-external"' "$H" | head -1 | cut -d: -f1)
-_col_ln=$(grep -n 'class="sidebar-collapse"' "$H" | head -1 | cut -d: -f1)
-if [ -n "$_ext_ln" ] && [ -n "$_col_ln" ] && [ -n "$_nav_open" ] && [ -n "$_nav_close" ]; then
-    [ "$_ext_ln" -gt "$_nav_open" ] && [ "$_ext_ln" -lt "$_nav_close" ] \
-        && ok "подвал ссылок внутри бокового меню" \
-        || no "подвал внутри меню" "между $_nav_open и $_nav_close" "$_ext_ln"
-    [ "$_ext_ln" -lt "$_col_ln" ] \
-        && ok "«Свернуть» осталась последней строкой меню" \
-        || no "порядок подвала" "ссылки выше кнопки" "$_ext_ln/$_col_ln"
-else
-    no "подвал и кнопка найдены" "обе строки" "ext=$_ext_ln collapse=$_col_ln"
-fi
-
-# Прижат книзу: auto-отступ переехал с кнопки на подвал, иначе подвал встанет
-# сразу под пунктами меню, а кнопка — в самый низ, и линия разделит не то.
-eq "подвал прижат книзу" "1" \
-    "$(awk '/^#nav \.nav-external \{/,/^\}/' "$C" | grep -c 'margin-top: auto;')"
-eq "auto-отступ снят с кнопки свёртывания" "0" \
-    "$(awk '/^#nav \.sidebar-collapse \{/,/\}/' "$C" | grep -c 'margin-top: auto')"
-
-# В свёрнутом меню строка — один значок: стрелка «новая вкладка» прячется.
-eq "в свёрнутом меню стрелка скрыта" "1" \
-    "$(grep -c 'body\[data-sidebar="collapsed"\] #nav .nav-out { display: none; }' "$C")"
+# Оригинал виден в шапке, копия — в мобильном листе «Ещё».
+_links=$(sed -n '/<div class="site-links">/,/<\/div>/p' "$H")
+eq "обе ссылки в шапке" "2" "$(printf '%s\n' "$_links" | grep -c 'href="https://')"
+eq "в мобильном меню есть место для ссылок" "1" "$(grep -c 'class="more-bottom"' "$H")"
+eq "в «Ещё» используются те же ссылки" "1" \
+    "$(grep -Fc '$(".more-bottom").append($(".site-links").cloneNode(true))' "$HERE/webpanel/www/js/nord/ui.js")"
 
 # НИ ОДНОГО внешнего файла: значки, шрифты и скрипты — только свои.
 _remote=$(grep -oE '(src|href)="https?://[^"]+"' "$H" \

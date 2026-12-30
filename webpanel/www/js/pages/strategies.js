@@ -220,7 +220,7 @@ const stateRowWrites = new Map();
 function stateRowKey(key, host) { return key + "\t" + host; }
 
 // Positional rotators and the broad UDP pool are internal, including cached rows.
-function hiddenStrategyPool(key) {
+export function hiddenStrategyPool(key) {
   return key === "udp_misc" || /^circular_[0-9]+_[0-9]+$/.test(String(key || ""));
 }
 

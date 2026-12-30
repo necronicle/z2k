@@ -401,6 +401,40 @@ strategy_pool_ok() {
     return 1
 }
 
+# Только пронумерованные параметры штатной поставки для справочника панели.
+# Здесь нет пользовательских стратегий, содержимого рабочего конфига и eval.
+# Выдаём по одной паре «пул TAB параметр» за раз, без большой shell-переменной.
+strategy_catalog() {
+    local f
+    set --
+    for f in strats_new2.txt quic_strats.ini lib/config_official.sh; do
+        [ -r "$ZAPRET2_DIR/$f" ] && set -- "$@" "$ZAPRET2_DIR/$f"
+    done
+    [ "$#" -gt 0 ] || return 0
+    LC_ALL=C awk '
+        function emit(pool,    i) {
+            for (i = 1; i <= NF; i++)
+                if ($i ~ /^--lua-desync=[^[:space:]]+:strategy=[0-9]+(:|$)/)
+                    print pool "\t" $i
+        }
+        FILENAME ~ /\/strats_new2[.]txt$/ {
+            if ($1 == "manual_autocircular_rkn") emit("rkn_tcp")
+            if ($1 == "manual_autocircular_yt")  emit("yt_tcp")
+            if ($1 == "manual_autocircular_gv")  emit("gv_tcp")
+            next
+        }
+        FILENAME ~ /\/quic_strats[.]ini$/ {
+            if (/^\[/) quic = ($0 == "[quic_autocircular]")
+            if (quic && sub(/^args=/, "")) { emit("quic"); quic = 0 }
+            next
+        }
+        /^[[:space:]]*discord_udp="[^"]+"$/ {
+            sub(/"$/, "")
+            emit("discord_udp")
+        }
+    ' "$@"
+}
+
 # _strategy_pool_source <пул> — поставляемый файл стратегий этого пула.
 # Те же пути, что читает генератор конфига (lib/config_official.sh).
 _strategy_pool_source() {

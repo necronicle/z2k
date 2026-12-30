@@ -169,6 +169,43 @@ else: print(v)
 ' "$2" 2>/dev/null
 }
 
+printf "\n--- /strategy/catalog ---\n"
+# Запрос панели читает только штатные наборы. Совместно проверяем все
+# поставляемые параметры, повторные действия одного номера и порядок строк.
+RAW=$(ZAPRET2_DIR="$SCRIPT_DIR" cgi GET /strategy/catalog "")
+assert_eq "формат справочника" "text/plain;" "$(printf '%s\n' "$RAW" | cgi_ctype)"
+printf '%s\n' "$RAW" | cgi_body > "$SB/catalog.tsv"
+CATALOG_OK=$(python3 - "$SCRIPT_DIR" "$SB/catalog.tsv" <<'PY'
+from pathlib import Path
+import re,sys
+root=Path(sys.argv[1])
+expected=[]
+def add(key,line):
+    words=[w for w in line.split() if re.search(r":strategy=\d+\b",w)]
+    assert words,key
+    expected.extend(key+"\t"+w for w in words)
+tcp=(root/"strats_new2.txt").read_text().splitlines()
+for pool in ("rkn","yt","gv"):
+    add(pool+"_tcp",next(line for line in tcp if line.startswith("manual_autocircular_"+pool+" ")))
+udp=(root/"quic_strats.ini").read_text().split("[quic_autocircular]")[1]
+add("quic",next(line[5:] for line in udp.splitlines() if line.startswith("args=")))
+voice=re.findall(r'^\s*discord_udp="([^"]+)"$',(root/"lib/config_official.sh").read_text(),re.M)
+add("discord_udp"," ".join(voice))
+actual=Path(sys.argv[2]).read_text().splitlines()
+for key in ("rkn_tcp","yt_tcp","gv_tcp","quic","discord_udp"):
+    assert [w for w in actual if w.startswith(key+"\t")] == [w for w in expected if w.startswith(key+"\t")],key
+assert len(actual)==len(expected)
+print("ok")
+PY
+)
+assert_eq "справочник совпадает с поставкой всех пяти наборов" "ok" "$CATALOG_OK"
+printf '%s\n' '--lua-desync=custom:strategy=1' > "$CUSTOM_STRAT_DIR/yt_tcp.txt"
+printf '%s\n' 'manual_autocircular_yt nfqws2 --lua-desync=stock:strategy=1' > "$ZAPRET2_DIR/strats_new2.txt"
+OUT=$(cgi GET /strategy/catalog "" | cgi_body)
+assert_eq "не подмешивает пользовательские стратегии, переживает неполную установку" \
+    "$(printf 'yt_tcp\t--lua-desync=stock:strategy=1')" "$OUT"
+rm -f "$CUSTOM_STRAT_DIR/yt_tcp.txt" "$ZAPRET2_DIR/strats_new2.txt"
+
 printf "\n--- /strategy/pool/reset: заголовки не затираются выводом restart ---\n"
 # Раньше вывод init шёл перед заголовками и lighttpd отдавал ошибку после
 # успешного сброса. Проверяем и HTTP, и то, какой конфиг прочитала служба.

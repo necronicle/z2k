@@ -994,6 +994,12 @@ EOF_FLAGS
         ;;
 
     # Per-pool strategies: which pools have a user line, and what it is.
+    "GET /strategy/catalog")
+        printf 'Content-Type: text/plain; charset=utf-8\r\n\r\n'
+        strategy_catalog
+        exit 0
+        ;;
+
     "GET /strategy/pools")
         json_header
         printf '{"ok":true,"pools":['

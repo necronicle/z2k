@@ -1374,7 +1374,7 @@ meta "спрашивают на любом тумблере" other_toggle_no_war
 # Прерывание действий WARP — по мутанту на каждую строку, ради которой всё писалось.
 meta "итог перебитого действия снова трогает тумблер" warp_interrupt_toggle 's/^ *if (_warpJob !== jobId) return;$//'
 meta "перечитанный статус снова перетирает нажатое" warp_interrupt_toggle 's/if (!warpActing()) box.checked = enabled;/box.checked = enabled;/'
-meta "WARP-действия снова идут модалкой" warp_interrupt_toggle 's/^\( *\)trackJob(title, jobId, {$/\1openJobModal(title, jobId, {/'
+meta "WARP-действия снова идут модалкой" warp_interrupt_toggle 's/^ *trackJob(title, jobId, {$/document.body.appendChild(Object.assign(document.createElement("div"), {className:"modal-backdrop"})); &/'
 meta "выбор транспорта снова заперт своим же действием" warp_interrupt_transport 's/if (foreignJobsActive("warp")) {/if (_warpJob) {/'
 # Час автообновления: мутант на каждую строку, ради которой сценарий написан.
 meta "селектор перестал показывать сохранённый час" au_hour_pick 's/^ *sel\.value = cur;$//'

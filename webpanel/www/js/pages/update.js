@@ -17,6 +17,8 @@ export async function refreshUpdateBanner(opts = {}) {
     err = e;
   }
   const installed = (d && d.installed) || "?";
+  const version = document.querySelector("#nord-version span");
+  if (version && installed !== "?") version.textContent = installed;
   const available = (d && d.available) || "?";
   const behind = Number((d && d.behind) || 0);
   const ts = Number((d && d.last_check) || 0);
@@ -64,7 +66,7 @@ export async function refreshUpdateBanner(opts = {}) {
       </div>
     `;
     const resumeBtn = document.getElementById("upd-resume");
-    if (resumeBtn) resumeBtn.addEventListener("click", () => openApplyModal(activeJob.id, activeJob.target));
+    if (resumeBtn) resumeBtn.addEventListener("click", () => openApplyModal(activeJob.id, activeJob.target, true));
     return;
   }
 
@@ -196,8 +198,9 @@ async function applyUpdateFlow(target) {
   refreshUpdateBanner();
 }
 
-function openApplyModal(jobId, target) {
+function openApplyModal(jobId, target, showLog = false) {
   openJobModal("Обновление до " + target, jobId, {
+    showLog,
     warning: "Можно скрыть — обновление продолжит идти в фоне. При reinstall'е возможен короткий обрыв соединения с панелью — опрос лога продолжится автоматически.",
     tolerateOutage: true,
     onDone: () => {

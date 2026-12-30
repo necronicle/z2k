@@ -1297,7 +1297,7 @@ download_init_script() {
     local webpanel_dir="${WORK_DIR}/webpanel"
     mkdir -p "$webpanel_dir/cgi" "$webpanel_dir/www" "$webpanel_dir/init.d" \
              "$webpanel_dir/www/fonts" \
-             "$webpanel_dir/www/js/core" "$webpanel_dir/www/js/pages"
+             "$webpanel_dir/www/js/core" "$webpanel_dir/www/js/pages" "$webpanel_dir/www/js/nord"
     # Шрифты панели тянутся сюда же. Они не роскошь: без них панель рисуется
     # системным шрифтом, и это ЗАМЕТНО. Из интернета их не берём принципиально —
     # устройство стоит ради обхода блокировок, и ждать чужой CDN на первом
@@ -1327,6 +1327,23 @@ download_init_script() {
         www/js/core/domain-list-editor.js \
         www/js/core/toast.js \
         www/js/job.js \
+        www/js/nord/animate.js \
+        www/js/nord/aurora.js \
+        www/js/nord/details.js \
+        www/js/nord/fold.js \
+        www/js/nord/gsap.js \
+        www/js/nord/holiday.js \
+        www/js/nord/icons.js \
+        www/js/nord/journal.js \
+        www/js/nord/layout.js \
+        www/js/nord/markers.js \
+        www/js/nord/motion.js \
+        www/js/nord/night.js \
+        www/js/nord/scenes.js \
+        www/js/nord/stage.js \
+        www/js/nord/symbols.js \
+        www/js/nord/transit.js \
+        www/js/nord/ui.js \
         www/js/pages/credits.js \
         www/js/pages/dashboard.js \
         www/js/pages/diag.js \
@@ -1340,6 +1357,8 @@ download_init_script() {
         www/js/pages/warp.js \
         www/js/router.js \
         www/js/state-model.js \
+        www/fonts/jbmono.woff2 \
+        www/fonts/onest.woff2 \
         www/fonts/FiraCode-400-cyrillic.woff2 \
         www/fonts/FiraCode-400-latin.woff2 \
         www/fonts/FiraSans-400-cyrillic.woff2 \

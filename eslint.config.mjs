@@ -16,6 +16,8 @@ import js from "@eslint/js";
 import globals from "globals";
 
 export default [
+  // Оригинальная поставка GSAP, подключается отдельным скриптом.
+  { ignores: ["webpanel/www/js/nord/gsap.js"] },
   {
     // Фронтенд панели: браузер, ES-модули, БЕЗ сборки — файлы отдаются как
     // есть, панель обязана открываться на роутере без интернета и тулчейна.
