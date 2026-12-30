@@ -142,7 +142,6 @@ export function renderTesting() {
         <pre class="log" id="media-output"></pre>
       </details>
     </div>`);
-  document.querySelector(".strat-tab.active")?.scrollIntoView({block:"nearest",inline:"nearest"});
   mediaPanel();
 }
 

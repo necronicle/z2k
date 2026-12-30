@@ -5675,6 +5675,15 @@ body:is([data-page="toggles"], [data-page="credits"]) #sky {
   letter-spacing: -0.048em;
   margin: 0 0 0 -1px;
 }
+#app .view-title .strat-tabhint {
+  display: grid;
+}
+.view-title .strat-tabhint > span {
+  grid-area: 1 / 1;
+}
+.view-title .hint-size {
+  visibility: hidden;
+}
 #app .view-title .strat-tabhint,
 #app .view-title .credits-intro {
   font: 450 15px/1.52 var(--font-sans);

@@ -51,6 +51,8 @@ async function scenario(browser, width, openwrt) {
     const data = {
       "/status": { installed: true, service: "active", toggles: {}, tunnel: { running: true } },
       "/tcp16": { measured: "0" },
+      "/diag/media": { running: false, result: "" },
+      "/strategy/pick": { result: "" },
       "/update/status": { installed: "p-1.7", available: "p-1.7", behind: 0 },
       "/state": {
         entries: [
@@ -127,8 +129,28 @@ async function scenario(browser, width, openwrt) {
     await at("#library-body details[open]:not([data-reveal]) pre").waitFor();
     assert.match(await text("#library-body details[open] pre"), /first:strategy=1\n--lua-desync=second:strategy=1/);
     await noOverflow();
+    // Меняется только вкладка. Проверяем и повторное нажатие, и короткую
+    // страницу, на которой браузер мог сам сбросить прокрутку.
+    const tabTop = () => at(".strat-tabs").evaluate((tabs) => tabs.getBoundingClientRect().top);
+    await page.evaluate(() => window.scrollTo(0, 100));
+    const top = await tabTop();
+    assert.equal(await page.evaluate(() => scrollY), 100);
+    for (const route of ["testing", "pick", "state", "state"]) {
+      const tab = at('.strat-tab[href="#/' + route + '"]');
+      if (phone) await tab.tap();
+      else await tab.click();
+      await page.waitForFunction(
+        (name) => document.body.dataset.page === name && !document.documentElement.classList.contains("nord-transition"),
+        route
+      );
+      assert.equal(await page.evaluate(() => scrollY), 100, "Прокрутка на вкладке " + route);
+      assert.ok(Math.abs((await tabTop()) - top) <= 1, "Сместилось меню на вкладке " + route);
+    }
+
     await page.evaluate(() => sessionStorage.setItem("z2k_apply_job", JSON.stringify({ id: "1", target: "p-1.8" })));
     await at((phone ? ".dock" : "#nav") + ' [data-route="dashboard"]').click();
+    await at("#upd-resume").waitFor();
+    assert.equal(await page.evaluate(() => scrollY), 0, "Новый раздел открывается с начала");
     await at("#upd-resume").click();
     await at("#log-view[open]").waitFor();
     await page.waitForFunction(() => document.querySelector("#full-job-log")?.textContent.includes("<файлов>"));

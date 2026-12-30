@@ -49,7 +49,8 @@ const element = (tag, cls, html = "") => {
   e.innerHTML = html;
   return e;
 };
-let target = null,
+let tabLink = null,
+  target = null,
   dir = 1;
 const title = $("#nord-version span");
 // При прямом переходе на вкладку нет запроса баннера. До его ответа
@@ -90,11 +91,16 @@ $(".to-content").onclick = (e) => {
 document.addEventListener("click", (e) => {
   const link = e.target.closest('a[href^="#/"]');
   if (!link || e.defaultPrevented || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+  tabLink = link.closest(".strat-tabs") ? link : null;
   if (link.dataset.jump) target = link.dataset.jump;
   if (link.dataset.poolRef) target = "pool:" + link.dataset.poolRef;
   if (link.hash === location.hash) {
     e.preventDefault();
     closeSheet();
+    if (tabLink) {
+      tabLink = null;
+      return;
+    }
     window.scrollTo(0, 0);
     handleTarget();
   }
@@ -574,12 +580,19 @@ function credits() {
   refresh();
   renderIcons(filter);
 }
-function show() {
+// В длинной таблице боковое меню закреплено. Начало новой вкладки
+// должно встать рядом с ним, даже если таблицу прокрутили на сотни строк.
+function tabPosition(link) {
+  const menu = link.closest(".strat-tabs");
+  const shift = menu.getBoundingClientRect().top - menu.closest(".workbench").getBoundingClientRect().top;
+  return Math.max(0, window.scrollY - Math.max(0, shift));
+}
+function show(tab = null) {
   aurora(null);
   closeSheet();
   const route = document.body.dataset.page;
   selectRoute();
-  window.scrollTo({ top: 0, behavior: "instant" });
+
   if (route === "dashboard") dashboard();
   else {
     aurora($("#sky canvas"));
@@ -587,11 +600,12 @@ function show() {
     else if (route === "credits") credits();
   }
   app.classList.remove("route-enter");
-  if (!document.documentElement.classList.contains("nord-transition")) {
+  if (!tab && !document.documentElement.classList.contains("nord-transition")) {
     void app.offsetWidth;
     app.classList.add("route-enter");
   }
-  layout(route);
+  layout(route, tab?.focus);
+  window.scrollTo({ top: tab?.top ?? 0, behavior: "instant" });
   present(route);
   holiday();
   renderIcons();
@@ -611,6 +625,8 @@ export function mountPanel() {
     const oldSky = $("#lights") || $("#sky");
     const here = $(".strat-tab.active"),
       there = all(".strat-tab").find((tab) => tab.hash === location.hash);
+    const tab = there && there === tabLink ? { top: tabPosition(there), focus: document.activeElement === there } : null;
+    tabLink = null;
     root.classList.toggle("sub-transition", !!here && !!there);
     root.style.setProperty(
       "--move-dir",
@@ -634,8 +650,11 @@ export function mountPanel() {
     );
     const drawPage = () => {
       if (ticket !== changeId || url !== location.href) return;
+      // Короткая вкладка и ожидание ответа роутера не должны сбросить
+      // прокрутку, пока предыдущая разметка уже снята.
+      document.body.style.minHeight = tab?.top ? "calc(100dvh + " + Math.ceil(tab.top) + "px)" : "";
       navigate();
-      show();
+      show(tab);
     };
     const hadSheet = sheet.open;
     closeSheet();

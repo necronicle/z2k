@@ -268,7 +268,7 @@ function lists(root) {
   selection.before(entries);
   entries.append(count, selection);
 }
-export function layout(route) {
+export function layout(route, focusTab = false) {
   cleanup?.();
   cleanup = null;
   if (route === "dashboard") return;
@@ -279,7 +279,7 @@ export function layout(route) {
     const wait = new MutationObserver(() => {
       if ($(".page-title", a) && document.body.dataset.page === route) {
         wait.disconnect();
-        layout(route);
+        layout(route, focusTab);
       }
     });
     wait.observe(a, { childList: true });
@@ -314,6 +314,19 @@ export function layout(route) {
     body = make("div", "workpane");
   if (tabs) {
     tabs.setAttribute("aria-label", h.textContent);
+    // Подсказки могут занимать разное число строк. Одна ячейка сетки
+    // резервирует высоту самой длинной при текущем шрифте и ширине.
+    if (hint) {
+      const text = make("span", "current-hint");
+      text.append(...hint.childNodes);
+      hint.append(text);
+      for (const tab of all("a[title]:not(.active)", tabs)) {
+        const spacer = make("span", "hint-size");
+        spacer.setAttribute("aria-hidden", "true");
+        spacer.textContent = tab.title;
+        hint.append(spacer);
+      }
+    }
     for (const tab of all("a", tabs)) {
       if (tab.classList.contains("active")) tab.setAttribute("aria-current", "page");
       setMark(tab, routeIcons[tab.hash.slice(2)]);
@@ -328,6 +341,7 @@ export function layout(route) {
     split.classList.add("wide");
   }
   a.append(heading, split);
+  if (tabs && focusTab) $(".strat-tab.active", tabs)?.focus({ preventScroll: true });
   if (settingIndex[route]) groupNav(route, hold, body, heading);
   if (route === "state") catalogue(hold, body);
   if ($("#wl-card", body)) lists(body);
