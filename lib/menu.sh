@@ -64,7 +64,8 @@ show_main_menu() {
 |  WanTBeeR, Kurdt_Kobain, Сергей                   |
 |  За нашу Советскую Родину, здесь был Серж, Jora,  |
 |  Bart555, RuGvid, Добродеятель, Werter1,          |
-|  Джин Тоник, Phenomenon, Татарин                  |
+|  Джин Тоник, Phenomenon, Татарин,                 |
+|  Евгений, pro100AP, @Evgennijjj, ShielD           |
 +===================================================+
 
 MENU

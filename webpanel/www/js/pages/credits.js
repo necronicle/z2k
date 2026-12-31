@@ -9,7 +9,8 @@ export function renderCredits() {
   $app.innerHTML = `
     <h1 class="page-title">Благодарности</h1>
     <p class="credits-intro">
-      Проект живёт благодаря людям, которые вкладывают в него время и ресурсы.
+      Проект живёт благодаря людям, которые вкладывают в него время и ресурсы.<br>
+      <a href="https://github.com/necronicle/z2k#поддержать-проект" target="_blank" rel="noopener noreferrer">Поддержать проект</a>
     </p>
 
     <div class="credits-grid">
@@ -555,6 +556,44 @@ export function renderCredits() {
           Звонок в дверь. «Кто там?» — «От Татарина». Пока мы шли открывать,
           роутер уже открыл YouTube, Instagram и ещё пол-интернета.
           Татарин, спасибо за поддержку z2k! ❤️
+        </p>
+      </div>
+      <div class="card credits-card sponsor-card">
+        <div class="credits-badge sponsor-badge">${_icons.heart} Спонсор проекта</div>
+        <div class="credits-name">Евгений</div>
+        <p class="desc">
+          Ключ подошёл, мебель та же. А когда телефон сам подключился к Wi-Fi,
+          у Жени Лукашина уже не осталось сомнений, что он дома.
+          Евгений, с лёгким паром и спасибо за поддержку z2k! ❤️
+        </p>
+      </div>
+      <div class="card credits-card sponsor-card">
+        <div class="credits-badge sponsor-badge">${_icons.heart} Спонсор проекта</div>
+        <div class="credits-name">pro100AP</div>
+        <p class="desc">
+          — А сложно было сделать, чтобы всё включалось одной кнопкой?<br>
+          — Кнопку за пять минут нарисовали. С остальным до сих пор возимся.<br><br>
+          pro100AP, спасибо, что помогаешь нам делать всё про100! ❤️
+        </p>
+      </div>
+      <div class="card credits-card sponsor-card">
+        <div class="credits-badge sponsor-badge">${_icons.heart} Спонсор проекта</div>
+        <div class="credits-name">@Evgennijjj</div>
+        <p class="desc">
+          — А почему тут три j подряд? Пакеты дублируются?<br>
+          — Руки убери, это ник спонсора!<br><br>
+          @Evgennijjj, докладываем, все три на месте. Спасибо за поддержку z2k! ❤️
+        </p>
+      </div>
+      <div class="card credits-card sponsor-card">
+        <div class="credits-badge sponsor-badge">${_icons.heart} Спонсор проекта</div>
+        <div class="credits-name">ShielD</div>
+        <p class="desc">
+          — Щит взяли?<br>
+          — Взяли.<br>
+          — А стену чем пробивать будем?<br>
+          — Ты первый день в z2k? Мы её обойдём!<br><br>
+          ShielD, спасибо, что прикрываешь нас! ❤️
         </p>
       </div>
     </div>
