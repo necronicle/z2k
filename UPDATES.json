@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "branch": "z2k-enhanced",
-  "seq": 253,
-  "current": "p-89.38",
+  "seq": 254,
+  "current": "p-89.39",
   "install_map": {
   "common/ipt.sh": ["/opt/zapret2/common/ipt.sh"],
   "files/000-zapret2.sh": ["/opt/etc/ndm/netfilter.d/000-zapret2.sh"],
@@ -278,7 +278,7 @@
   "lib/config.sh": "48ce8a12848dc893ff8b102dc607f9079369b17132a440971dd29870ae852614",
   "lib/config_official.sh": "e331299e458134a7a466de56a7c2c88592c1179cdd864bf7101857ad2beac681",
   "lib/install.sh": "971960dedf5e2c36f629dd5403c14dba404a5b6f10ff45a5e6214871f22bc2df",
-  "lib/menu.sh": "bc3be666b2cd118d22c07c3d6f3abf4243e01bfe3ddd0418fa1cfd58446cd8b0",
+  "lib/menu.sh": "98dbcfadb2760639925263cdfe9f1e6419cfc4ce738e4f54189b59041d00f363",
   "lib/openwrt/control.sh": "b24f68a60ea74c80b5a79dedfdca66853ffd4a6ef7804eec6755bb7b2534e2c3",
   "lib/openwrt/daemon.sh": "014112c3da3b2e245bc76b7d53c4aa051bb743ca57f42331c3b91103d68bd845",
   "lib/openwrt/diag.sh": "6b533bebc0d12152cbe69d8ebc70eaff18c213d00fa8844b924e899cc39bb211",
@@ -343,7 +343,7 @@
   "webpanel/www/fonts/FiraSans-700-latin.woff2": "811e73619cc2909792e8fa134c8d1ed714b898310dd4cc218fc29e40a5dc2890",
   "webpanel/www/fonts/jbmono.woff2": "2369887ce034be5a4b3e681c8e1346a62595f004304cd11c0382c0e8a49719d2",
   "webpanel/www/fonts/onest.woff2": "314ff14a2a52ecbdf26734c66969839951d132b4a3e6c929efcf772bd7498a96",
-  "webpanel/www/index.html": "a87f71408a3cc35223fad3c3255f5d26abaaa2e707d8ea310675d0050fea7635",
+  "webpanel/www/index.html": "96ee483a896009d1658537b114d7108830fdf0a734cf19a4490f623d5e09517b",
   "webpanel/www/js/chrome.js": "87ba2e85ac4500fcaf20fb7b6ff8768d3583a8d6f5fb12498d7800c62331181c",
   "webpanel/www/js/core/api.js": "cafb8052f35f6991929c0f76d657d3569b74e544aa3cba84a1449f9818d8e3d4",
   "webpanel/www/js/core/auth.js": "7afe5b139737783402f45fb654b9383b24d68779aae93a0f5f1847608252ad8c",
@@ -371,7 +371,7 @@
   "webpanel/www/js/nord/symbols.js": "b364012a45eae02253b132324c7b828d44140c3485ef67668b24285c6b238c24",
   "webpanel/www/js/nord/transit.js": "0ac583c89657792b1ba76fcf74b3161e3e17031a58fed797c49a2bfaf819257b",
   "webpanel/www/js/nord/ui.js": "7bf55740dcc6a659a560dc9096a651a4b21f23f2e8e025a661563f0d65e0da75",
-  "webpanel/www/js/pages/credits.js": "7377c2fcfa18686415be7894b7dfcb2730a7037c72efdc3ed7581dfcef327147",
+  "webpanel/www/js/pages/credits.js": "306a196cafd7f573871cca5ae5c3658e4c28315d2d960ec0e3bdb72de96479d4",
   "webpanel/www/js/pages/dashboard.js": "f3f8edae1e5652d869decf04666aed5a4fde41e8b47150e52beb215a640c8b33",
   "webpanel/www/js/pages/diag.js": "0b4c25124c1e635c4a478c738f560ac5fbf597faa029516809ada5f404a0f8de",
   "webpanel/www/js/pages/exclude.js": "aea5eb43aa4e3759fcdd7356b88dd016a2e8bf1160de2c624555147ca412fadd",
@@ -811,6 +811,7 @@
 {"v": "p-89.35", "type": "patch", "ts": "2026-12-29T18:49:21Z", "ref": "p-89.35", "desc": "В «Режимах» → «Видео YouTube» вернули Preflight по умолчанию. После пробного подключения работает обычная стратегия Googlevideo с авторотацией или вашим закреплением. При переходе со старых версий выбор сбросится на Preflight один раз, а если снова выбрать WS вручную, следующие обновления его сохранят.", "changed_files": ["webpanel/www/index.html", "files/000-zapret2.sh", "files/S99zapret2.new", "files/lua/z2k-preflight.lua", "files/z2k-config-validator.sh", "files/z2k-diag.sh", "lib/config_official.sh", "lib/install.sh", "lib/openwrt/daemon.sh", "lib/openwrt/diag.sh", "lib/openwrt/network.sh", "webpanel/cgi/actions.sh", "webpanel/cgi/api.sh", "webpanel/www/js/pages/toggles.js", "z2k-detect/builds/z2k-detect-linux-386", "z2k-detect/builds/z2k-detect-linux-amd64", "z2k-detect/builds/z2k-detect-linux-arm", "z2k-detect/builds/z2k-detect-linux-arm64", "z2k-detect/builds/z2k-detect-linux-mips", "z2k-detect/builds/z2k-detect-linux-mips64le", "z2k-detect/builds/z2k-detect-linux-mipsle", "z2k-detect/builds/z2k-detect-linux-ppc64", "z2k-detect/builds/z2k-detect-linux-riscv64", "z2k.sh", "UPDATES.json"], "steps": ["regen-config", "validate-config", "refresh-binaries", "restart-service"], "full_install": false},
 {"v": "p-89.36", "type": "patch", "ts": "2026-12-29T20:29:49Z", "ref": "p-89.36", "desc": "На Keenetic исправили загрузку модулей для режима YouTube WS. Если нужные модули есть в прошивке, роутер подгружает их при запуске и восстановлении правил. Ускорили проверку доменов при запуске Z2K и обновлении списков.", "changed_files": ["webpanel/www/index.html", "files/S99zapret2.new", "files/z2k-geosite.sh", "UPDATES.json"], "steps": ["restart-service"], "full_install": false},
 {"v": "p-89.37", "type": "patch", "ts": "2026-12-30T07:23:32Z", "ref": "p-89.37", "desc": "Обновили веб-панель для компьютера и телефона. Северное сияние показывает состояние сервиса, а журнал можно свернуть и открыть снова, пока идёт операция. В «Стратегиях» можно посмотреть параметры каждого номера, а при переключении вкладок меню остаётся на месте.", "changed_files": ["webpanel/cgi/actions.sh", "webpanel/cgi/api.sh", "webpanel/www/app.js", "webpanel/www/fonts/jbmono.woff2", "webpanel/www/fonts/onest.woff2", "webpanel/www/index.html", "webpanel/www/js/chrome.js", "webpanel/www/js/core/loadorder.js", "webpanel/www/js/job.js", "webpanel/www/js/nord/animate.js", "webpanel/www/js/nord/aurora.js", "webpanel/www/js/nord/details.js", "webpanel/www/js/nord/fold.js", "webpanel/www/js/nord/gsap.js", "webpanel/www/js/nord/holiday.js", "webpanel/www/js/nord/icons.js", "webpanel/www/js/nord/journal.js", "webpanel/www/js/nord/layout.js", "webpanel/www/js/nord/markers.js", "webpanel/www/js/nord/motion.js", "webpanel/www/js/nord/night.js", "webpanel/www/js/nord/scenes.js", "webpanel/www/js/nord/stage.js", "webpanel/www/js/nord/symbols.js", "webpanel/www/js/nord/transit.js", "webpanel/www/js/nord/ui.js", "webpanel/www/js/pages/diag.js", "webpanel/www/js/pages/strategies.js", "webpanel/www/js/pages/toggles.js", "webpanel/www/js/pages/update.js", "webpanel/www/js/router.js", "webpanel/www/style.css", "z2k.sh", "UPDATES.json"], "steps": [], "full_install": false},
-{"v": "p-89.38", "type": "patch", "ts": "2026-12-30T23:10:59Z", "ref": "p-89.38", "desc": "При обновлении «Видео YouTube» один раз выключится у всех, дальше ваш выбор сохранится. Если ролики зависают, включите эту опцию в «Режимах» — теперь она работает вместе с выбранной стратегией Googlevideo. Тестер загружает видео по частям, чтобы заметить обрыв после старта.", "changed_files": ["webpanel/www/index.html", "files/S99zapret2.new", "files/lua/z2k-modern-core.lua", "files/lua/z2k-youtube-ws.lua", "files/z2k-config-validator.sh", "files/z2k-diag.sh", "files/z2k-media-test.sh", "lib/config_official.sh", "lib/openwrt/daemon.sh", "lib/openwrt/diag.sh", "lib/strategies.sh", "strats_new2.txt", "webpanel/cgi/actions.sh", "webpanel/cgi/api.sh", "webpanel/www/js/nord/ui.js", "webpanel/www/js/pages/diag.js", "webpanel/www/js/pages/toggles.js", "z2k-detect/builds/z2k-detect-linux-386", "z2k-detect/builds/z2k-detect-linux-amd64", "z2k-detect/builds/z2k-detect-linux-arm", "z2k-detect/builds/z2k-detect-linux-arm64", "z2k-detect/builds/z2k-detect-linux-mips", "z2k-detect/builds/z2k-detect-linux-mips64le", "z2k-detect/builds/z2k-detect-linux-mipsle", "z2k-detect/builds/z2k-detect-linux-ppc64", "z2k-detect/builds/z2k-detect-linux-riscv64", "UPDATES.json"], "steps": ["regen-strategies", "regen-config", "validate-config", "refresh-binaries", "restart-service"], "full_install": false}
+{"v": "p-89.38", "type": "patch", "ts": "2026-12-30T23:10:59Z", "ref": "p-89.38", "desc": "При обновлении «Видео YouTube» один раз выключится у всех, дальше ваш выбор сохранится. Если ролики зависают, включите эту опцию в «Режимах» — теперь она работает вместе с выбранной стратегией Googlevideo. Тестер загружает видео по частям, чтобы заметить обрыв после старта.", "changed_files": ["webpanel/www/index.html", "files/S99zapret2.new", "files/lua/z2k-modern-core.lua", "files/lua/z2k-youtube-ws.lua", "files/z2k-config-validator.sh", "files/z2k-diag.sh", "files/z2k-media-test.sh", "lib/config_official.sh", "lib/openwrt/daemon.sh", "lib/openwrt/diag.sh", "lib/strategies.sh", "strats_new2.txt", "webpanel/cgi/actions.sh", "webpanel/cgi/api.sh", "webpanel/www/js/nord/ui.js", "webpanel/www/js/pages/diag.js", "webpanel/www/js/pages/toggles.js", "z2k-detect/builds/z2k-detect-linux-386", "z2k-detect/builds/z2k-detect-linux-amd64", "z2k-detect/builds/z2k-detect-linux-arm", "z2k-detect/builds/z2k-detect-linux-arm64", "z2k-detect/builds/z2k-detect-linux-mips", "z2k-detect/builds/z2k-detect-linux-mips64le", "z2k-detect/builds/z2k-detect-linux-mipsle", "z2k-detect/builds/z2k-detect-linux-ppc64", "z2k-detect/builds/z2k-detect-linux-riscv64", "UPDATES.json"], "steps": ["regen-strategies", "regen-config", "validate-config", "refresh-binaries", "restart-service"], "full_install": false},
+{"v": "p-89.39", "type": "patch", "ts": "2026-12-31T17:20:48Z", "ref": "p-89.39", "desc": "С Новым 2027 годом! 🎄 Евгений, pro100AP, @Evgennijjj и ShielD, спасибо за поддержку z2k! ❤️ В «Благодарностях» теперь есть ссылка на страницу с CloudTips от Т-Банка и кошельками проекта.", "changed_files": ["webpanel/www/index.html", "lib/menu.sh", "webpanel/www/js/pages/credits.js", "UPDATES.json"], "steps": [], "full_install": false}
   ]
 }
