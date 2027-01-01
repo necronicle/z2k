@@ -596,6 +596,15 @@ export function renderCredits() {
           ShielD, спасибо, что прикрываешь нас! ❤️
         </p>
       </div>
+      <div class="card credits-card sponsor-card">
+        <div class="credits-badge sponsor-badge">${_icons.heart} Спонсор проекта</div>
+        <div class="credits-name">Evgen LITOVCHENKO</div>
+        <p class="desc">
+          По протоколу TCP на полученный пакет полагается ответить ACK.
+          На такие пакеты, как твой, хочется ответить ОБНЯЛ.<br><br>
+          Evgen LITOVCHENKO, спасибо за поддержку z2k! ❤️
+        </p>
+      </div>
     </div>
   `;
 }
